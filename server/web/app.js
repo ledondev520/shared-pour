@@ -799,7 +799,6 @@ function setDetail(data, reset) {
   const chip = $('brew-bean-chip');
   if (data.bean_card) {
     const parts = [data.bean_card.roast_level, data.bean_card.process, data.bean_card.notes].filter(Boolean);
-    if (data.bean_card.recipe_note) parts.push('共享配方已进化');
     chip.hidden = !parts.length;
     chip.textContent = parts.join(' · ');
   } else {

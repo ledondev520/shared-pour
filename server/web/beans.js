@@ -215,7 +215,7 @@ function renderBeans() {
     }
     if (b.ai_status !== 'pending' && b.recipe) {
       const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');
-      box.append(element('span', 'ai-next-label', b.recipe_note ? '全站共享共创配方' : 'AI 推荐起始配方'));
+      box.append(element('span', 'ai-next-label', b.recipe_note ? '当前推荐配方' : '起始冲煮配方'));
       if (b.recipe_note) box.append(element('p', 'bean-evolve-note', b.recipe_note));
       for (const [k, v] of [['粉量', r.dose_g && `${r.dose_g}g`], ['水量', r.water_g && `${r.water_g}g`], ['比例', r.ratio], ['水温', r.temp_c], ['时长', r.target_time], ['粗细', r.grind]]) {
         if (!v) continue;

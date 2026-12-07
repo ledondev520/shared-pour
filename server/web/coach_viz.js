@@ -462,7 +462,6 @@ const _tasteChangedBrews = new Set();
 function renderReview(data) {
   const sec = $('ai-section');
   const body = $('ai-body');
-  const meta = $('ai-meta');
   const rerun = $('ai-rerun');
   const rv = data.ai_review;
   if (data.practice || (!data.ai_enabled && !rv)) {
@@ -474,7 +473,6 @@ function renderReview(data) {
   const limitReached = Boolean(rv && rv.max_runs > 0 && rv.run_count >= rv.max_runs);
   const running = data.status === 'running';
   if (!rv) {
-    meta.textContent = 'GEMINI 4 NEON';
     rerun.hidden = true;
     rerun.classList.remove('stale');
     if (running) {
@@ -489,10 +487,6 @@ function renderReview(data) {
     }
     return;
   }
-  const tag = rv.model
-    ? rv.model.replace(/^gpt-/i, '').replace(/^gemini-/i, 'GEMINI ').replace(/-/g, ' ').toUpperCase()
-    : 'GEMINI 4 NEON';
-  meta.textContent = rv.effort ? `${tag} · ${rv.effort}` : tag;
   rerun.hidden = !data.ai_enabled || rv.status === 'pending' || running || limitReached;
   rerun.disabled = false;
   const revAt = Number(rv.updated_ms || 0);
