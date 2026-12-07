@@ -322,11 +322,33 @@
   </div>
 </div>
 
+<div id="weight-sheet-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-label="修改整袋净重">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3 id="weight-sheet-title">修改整袋净重</h3>
+      <button id="weight-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form id="weight-form" class="guest-form">
+      <input id="weight-input" type="number" inputmode="decimal" min="1" max="5000" step="0.1" placeholder="例如：100、200（单位：克）">
+      <p class="guest-hint">用于自动计算剩余克重与剩余杯数，留空可清除库存记录。</p>
+      <div class="guest-actions">
+        <button id="weight-save-btn" class="primary" type="submit">保存克重</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div id="lightbox" class="lightbox" hidden>
   <img id="lightbox-img" alt="豆卡大图">
   <div id="lightbox-bar" class="lightbox-bar" hidden>
     <span id="lightbox-caption"></span>
-    <button id="lightbox-switch" class="lightbox-switch" type="button" hidden></button>
+    <div class="lightbox-btns">
+      <button id="lightbox-switch" class="lightbox-switch" type="button" hidden></button>
+      <div id="lightbox-actions" class="lightbox-actions" hidden></div>
+    </div>
   </div>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>

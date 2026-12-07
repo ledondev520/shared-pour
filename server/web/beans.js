@@ -98,17 +98,45 @@ function openPairLightbox(pair, showAlt) {
   const both = Boolean(pair.url && pair.altUrl);
   $('lightbox-switch').hidden = !both;
   if (both) $('lightbox-switch').textContent = showingAlt ? pair.toMain : pair.toAlt;
+  const actBox = $('lightbox-actions');
+  if (actBox) {
+    actBox.replaceChildren();
+    const acts = Array.isArray(pair.actions) ? pair.actions : [];
+    actBox.hidden = !acts.length;
+    for (const a of acts) {
+      const b = element('button', 'lightbox-act-btn', a.label);
+      b.type = 'button';
+      b.addEventListener('click', () => { $('lightbox').hidden = true; a.onClick(); });
+      actBox.append(b);
+    }
+  }
   $('lightbox-bar').hidden = false;
   $('lightbox').hidden = false;
 }
 function openLightbox(bean, mode) {
+  const actions = [
+    {
+      label: bean.has_image ? '换图' : '拍卡',
+      onClick: () => { uploadTargetBeanId = bean.id; $('bean-file').value = ''; $('bean-file').click(); },
+    },
+  ];
+  if (bean.art_status !== 'pending') {
+    actions.push({
+      label: bean.has_art ? '重绘插画' : '绘插画',
+      onClick: async () => {
+        try { await api(`/api/beans/${bean.id}/illustrate`, {}); toast('开始研判风味并绘制手绘插画...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      },
+    });
+  }
   openPairLightbox({
     url: bean.art_url || bean.image_url,
-    caption: bean.art_url ? (bean.art_summary || 'AI 手绘风味插画') : '豆卡原图',
+    caption: bean.art_url ? (bean.art_summary || '手绘风味插画') : '豆卡原图',
     altUrl: bean.art_url && bean.image_url ? bean.image_url : null,
     altCaption: '豆卡原图',
     toAlt: '看原图',
     toMain: '看插画',
+    actions,
   }, mode === 'orig' && bean.art_url && bean.image_url);
 }
 $('lightbox').addEventListener('click', () => { $('lightbox').hidden = true; });
@@ -118,13 +146,60 @@ $('lightbox-switch').addEventListener('click', () => {
   openPairLightbox(lightboxState.pair, !lightboxState.showAlt);
 });
 
-function beanActionBtn(icon, label, onClick) {
-  const btn = element('button', 'quiet-btn');
-  btn.type = 'button';
-  if (icon) btn.append(svgIcon(icon, false), element('span', '', label));
-  else btn.textContent = label;
-  btn.addEventListener('click', onClick);
-  return btn;
+let weightEditBeanId = null;
+function closeWeightSheet() {
+  const bd = $('weight-sheet-backdrop');
+  if (!bd) return;
+  bd.hidden = true;
+  bd.setAttribute('aria-hidden', 'true');
+  weightEditBeanId = null;
+}
+function openWeightSheet(bean) {
+  const bd = $('weight-sheet-backdrop'), inp = $('weight-input'), title = $('weight-sheet-title');
+  if (!bd || !inp) return;
+  weightEditBeanId = bean.id;
+  if (title) title.textContent = `${bean.name || '豆子'} · 整袋净重`;
+  inp.value = bean.weight_g != null ? String(bean.weight_g) : '';
+  bd.hidden = false;
+  bd.setAttribute('aria-hidden', 'false');
+  setTimeout(() => { try { inp.focus({preventScroll: true}); inp.select(); } catch { inp.focus(); } }, 40);
+}
+if ($('weight-form')) {
+  $('weight-sheet-close').addEventListener('click', closeWeightSheet);
+  $('weight-sheet-backdrop').addEventListener('click', ev => { if (ev.target === $('weight-sheet-backdrop')) closeWeightSheet(); });
+  $('weight-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (!weightEditBeanId) return;
+    const raw = ($('weight-input').value || '').trim();
+    const val = raw === '' ? null : Number(raw);
+    if (val !== null && (!Number.isFinite(val) || val <= 0 || val > 5000)) { toast('请输入 1–5000 之间的克数'); return; }
+    const btn = $('weight-save-btn');
+    btn.disabled = true;
+    try {
+      await api(`/api/beans/${weightEditBeanId}`, {weight_g: val});
+      closeWeightSheet();
+      toast('库存克重已更新');
+      await forceRefresh();
+      renderBeans();
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+  });
+}
+
+function tinyIcon(kind) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('class', 'ic');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  if (kind === 'pencil') {
+    for (const d of ['M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'M15 5l4 4']) {
+      const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', d); s.append(p);
+    }
+  } else if (kind === 'refresh') {
+    const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', 'M21 12a9 9 0 1 1-2.64-6.36'); s.append(p);
+    const pl = document.createElementNS(SVG_NS, 'polyline'); pl.setAttribute('points', '21 3 21 9 15 9'); s.append(pl);
+  }
+  return s;
 }
 
 function renderBeans() {
@@ -137,8 +212,8 @@ function renderBeans() {
     const head = element('div', 'bean-head');
     const showingArt = Boolean(b.has_art && (b.show_art || !b.has_image));
     const displayUrl = showingArt ? b.art_url : b.image_url;
+    const media = element('div', 'bean-media');
     if (displayUrl) {
-      const media = element('div', 'bean-media');
       const img = element('img', 'bean-thumb');
       img.src = displayUrl; img.alt = b.name; img.loading = 'lazy';
       img.addEventListener('click', () => openLightbox(b, showingArt ? 'art' : 'orig'));
@@ -159,15 +234,33 @@ function renderBeans() {
         }
         media.append(tog);
       }
-      head.append(media);
+    } else {
+      const emptyThumb = element('button', 'bean-thumb bean-thumb-empty');
+      emptyThumb.type = 'button';
+      emptyThumb.setAttribute('aria-label', '上传豆卡照片');
+      emptyThumb.append(svgIcon('camera', false));
+      emptyThumb.addEventListener('click', () => { uploadTargetBeanId = b.id; $('bean-file').value = ''; $('bean-file').click(); });
+      media.append(emptyThumb);
     }
+    head.append(media);
+
     const info = element('div', 'bean-info');
     const topRow = element('div', 'bean-top-row');
     const titleWrap = document.createElement('div');
     titleWrap.append(element('h3', 'bean-name', b.name || `豆子 #${b.id}`));
     if (b.roaster) titleWrap.append(element('p', 'bean-roaster', b.roaster));
     topRow.append(titleWrap);
-    if (b.active) topRow.append(element('span', 'bean-active-tag', '正在喝'));
+    if (b.active) {
+      topRow.append(element('span', 'bean-active-tag', '正在喝'));
+    } else {
+      const actBtn = element('button', 'bean-set-active-btn', '设为正在喝');
+      actBtn.type = 'button';
+      actBtn.addEventListener('click', async () => {
+        try { await api(`/api/beans/${b.id}/activate`, {}); toast(`已将「${b.name}」设为正在喝`); await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      });
+      topRow.append(actBtn);
+    }
     info.append(topRow);
 
     const tagVals = [b.origin, b.variety, b.process, b.roast_level, b.roast_date ? `烘于 ${b.roast_date}` : '', b.brew_count ? `已冲 ${b.brew_count} 杯` : ''].filter(Boolean);
@@ -179,43 +272,66 @@ function renderBeans() {
     }
     if (b.card_hint) info.append(element('p', 'bean-hint', b.card_hint));
     if (b.notes) info.append(element('p', 'bean-flavors', b.notes));
+
+    const stock = element('div', 'bean-stock');
+    const row = element('div', 'bean-stock-row');
+    const leftStock = element('span', 'bean-stock-main');
+    const editBtn = element('button', 'bean-wt-edit');
+    editBtn.type = 'button';
+    editBtn.setAttribute('aria-label', '修改整袋净重');
+    editBtn.title = '修改整袋净重';
+    editBtn.append(tinyIcon('pencil'));
+    editBtn.addEventListener('click', () => openWeightSheet(b));
     if (b.weight_g) {
-      const stock = element('div', 'bean-stock');
       const pct = Math.max(0, Math.min(100, (b.remaining_g / b.weight_g) * 100));
       const low = b.remaining_g <= 35;
-      const row = element('div', 'bean-stock-row');
       const cupTag = b.remaining_cups == null ? '' : (b.remaining_cups > 0 ? ` · 约 ${b.remaining_cups} 杯` : (b.remaining_g > 0 ? ' · 零头豆' : ' · 已喝完'));
-      row.append(
-        element('span', low ? 'bean-stock-low' : '', `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag),
-        element('span', '', `已用 ${b.used_g}g`),
-      );
+      leftStock.append(element('span', low ? 'bean-stock-low' : '', `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag), editBtn);
+      row.append(leftStock, element('span', '', `已用 ${b.used_g}g`));
       const bar = element('div', 'stock-bar');
       const fill = element('div', 'stock-fill' + (low ? ' low' : ''));
       fill.style.width = `${pct.toFixed(0)}%`;
       bar.append(fill);
       stock.append(row, bar);
-      info.append(stock);
+    } else {
+      leftStock.append(element('span', 'muted-sm', '未记整袋克重'), editBtn);
+      row.append(leftStock);
+      stock.append(row);
     }
+    info.append(stock);
     head.append(info);
     card.append(head);
 
     if (b.ai_status === 'pending') {
       const p = element('div', 'ai-pending');
-      p.append(element('span', 'ai-spinner'), element('span', '', 'AI 正在识别豆卡并生成专属冲煮配方...'));
+      p.append(element('span', 'ai-spinner'), element('span', '', '正在识别豆卡并生成专属冲煮配方...'));
       card.append(p);
     } else if (b.ai_status === 'error') {
-      card.append(element('p', 'ai-error', '识别失败：' + (b.ai_error || '请点重新识别')));
+      card.append(element('p', 'ai-error', '识别失败：' + (b.ai_error || '请重试')));
     }
     if (b.art_status === 'pending') {
       const p = element('div', 'ai-pending');
-      p.append(element('span', 'ai-spinner'), element('span', '', 'AI 正在研判风味并绘制手绘插画（约 25 秒）...'));
+      p.append(element('span', 'ai-spinner'), element('span', '', '正在绘制手绘风味插画（约 25 秒）...'));
       card.append(p);
     } else if (b.art_status === 'error') {
-      card.append(element('p', 'ai-error', '插画绘制失败：' + (b.art_error || '请点重试')));
+      card.append(element('p', 'ai-error', '插画绘制失败：' + (b.art_error || '请点大图重试')));
     }
     if (b.ai_status !== 'pending' && b.recipe) {
       const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');
-      box.append(element('span', 'ai-next-label', b.recipe_note ? '当前推荐配方' : '起始冲煮配方'));
+      const rHead = element('div', 'bean-recipe-head');
+      rHead.append(element('span', 'ai-next-label', b.recipe_note ? '当前推荐配方' : '起始冲煮配方'));
+      const recalBtn = element('button', 'icon-btn recipe-rerun-btn');
+      recalBtn.type = 'button';
+      recalBtn.setAttribute('aria-label', '重新生成推荐配方');
+      recalBtn.title = '重新生成推荐配方';
+      recalBtn.append(tinyIcon('refresh'));
+      recalBtn.addEventListener('click', async () => {
+        recalBtn.disabled = true;
+        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在重新生成推荐配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); recalBtn.disabled = false; }
+      });
+      rHead.append(recalBtn);
+      box.append(rHead);
       if (b.recipe_note) box.append(element('p', 'bean-evolve-note', b.recipe_note));
       for (const [k, v] of [['粉量', r.dose_g && `${r.dose_g}g`], ['水量', r.water_g && `${r.water_g}g`], ['比例', r.ratio], ['水温', r.temp_c], ['时长', r.target_time], ['粗细', r.grind]]) {
         if (!v) continue;
@@ -231,39 +347,16 @@ function renderBeans() {
       }
       if (r.tip) box.append(element('p', 'bean-tip', r.tip));
       card.append(box);
+    } else if (b.ai_status !== 'pending' && !b.recipe) {
+      const retry = element('button', 'quiet-btn copy-btn', '生成推荐配方');
+      retry.type = 'button';
+      retry.addEventListener('click', async () => {
+        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在识别豆卡并生成配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      });
+      card.append(retry);
     }
 
-    const foot = element('div', 'bean-foot');
-    if (!b.active) {
-      foot.append(beanActionBtn('check', '设为正在喝', async () => {
-        try { await api(`/api/beans/${b.id}/activate`, {}); toast(`已将「${b.name}」设为正在喝`); await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
-      }));
-    }
-    foot.append(beanActionBtn('camera', b.has_image ? '换图' : '拍卡', () => {
-      uploadTargetBeanId = b.id; $('bean-file').value = ''; $('bean-file').click();
-    }));
-    if (b.art_status !== 'pending') {
-      foot.append(beanActionBtn('brush', b.has_art ? '重绘插画' : '绘插画', async () => {
-        try { await api(`/api/beans/${b.id}/illustrate`, {}); toast('开始研判风味并绘制手绘插画...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
-      }));
-    }
-    foot.append(beanActionBtn(null, b.weight_g ? `库存 ${b.weight_g}g` : '记整袋克重', async () => {
-      const raw = prompt('输入这袋豆子的初始净重（克，如 200）：', b.weight_g != null ? String(b.weight_g) : '200');
-      if (raw === null) return;
-      const val = raw.trim() === '' ? null : Number(raw.trim());
-      if (val !== null && (!Number.isFinite(val) || val <= 0 || val > 5000)) { toast('请输入 1–5000 之间的克数'); return; }
-      try { await api(`/api/beans/${b.id}`, {weight_g: val}); toast('库存克重已更新'); await forceRefresh(); renderBeans(); }
-      catch (err) { toast(err.message); }
-    }));
-    if (b.ai_status !== 'pending') {
-      foot.append(beanActionBtn('spark', b.recipe ? '重算' : '识别', async () => {
-        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在重新识别豆卡与生成配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
-      }));
-    }
-    card.append(foot);
     container.append(card);
   }
 }
