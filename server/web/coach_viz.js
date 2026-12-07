@@ -457,6 +457,8 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
   nextBox.append(viz);
 }
 
+const _tasteChangedBrews = new Set();
+
 function renderReview(data) {
   const sec = $('ai-section');
   const body = $('ai-body');
@@ -474,6 +476,7 @@ function renderReview(data) {
   if (!rv) {
     meta.textContent = 'GEMINI 4 NEON';
     rerun.hidden = true;
+    rerun.classList.remove('stale');
     if (running) {
       const box = element('div', 'ai-pending');
       box.append(element('span', '', '冲煮结束后 Leon 将自动分析曲线并给出下一杯建议。'));
@@ -492,6 +495,11 @@ function renderReview(data) {
   meta.textContent = rv.effort ? `${tag} · ${rv.effort}` : tag;
   rerun.hidden = !data.ai_enabled || rv.status === 'pending' || running || limitReached;
   rerun.disabled = false;
+  const revAt = Number(rv.updated_ms || 0);
+  const hasNewComment = (data.comments || []).some(c => Number(c.created_ms || 0) > revAt);
+  const isStale = Boolean(!rerun.hidden && rv.status === 'ready' && (hasNewComment || _tasteChangedBrews.has(data.id)));
+  rerun.classList.toggle('stale', isStale);
+  rerun.title = isStale ? '有新味道或品鉴记录，点此立即更新下一杯配方' : '重新生成下一杯配方';
 
   if (rv.status === 'pending') {
     if (rv.triage && typeof renderTriageBars === 'function') {
@@ -537,7 +545,7 @@ function renderReview(data) {
   }
 
   const ta = rv.taste_adjustments || {};
-  const fb = (brew.taste_feedback || '').trim();
+  const fb = (data.taste_feedback || '').trim();
   const hasTasteTips = Boolean(ta.if_sour_or_weak || ta.if_bitter_or_astringent);
   if (hasTasteTips || fb) {
     const opts = [
@@ -549,7 +557,7 @@ function renderReview(data) {
     const head = element('div', 'ai-taste-head');
     head.append(
       element('span', 'ai-next-label', '按喝到的味道微调'),
-      element('span', 'ai-taste-hint', fb ? '已记为下杯参照' : '点选作为下杯参照'),
+      element('span', 'ai-taste-hint', fb ? '已记住，下杯自动参照' : '点选记为下杯参照'),
     );
     box.append(head);
 
@@ -561,7 +569,7 @@ function renderReview(data) {
       btn.setAttribute('aria-pressed', String(active));
       if (active) btn.append(svgIcon('check', false));
       btn.append(element('span', '', o.label));
-      btn.addEventListener('click', () => selectTasteFeedback(brew.id, active ? '' : o.key, o.label));
+      btn.addEventListener('click', () => selectTasteFeedback(data.id, active ? '' : o.key, o.label));
       bar.append(btn);
     }
     box.append(bar);
@@ -570,15 +578,6 @@ function renderReview(data) {
     if (picked) {
       const panel = element('div', 'taste-cal-panel');
       panel.append(element('p', 'taste-cal-tip', picked.tip));
-      if (brew.ai_enabled) {
-        const foot = element('div', 'taste-cal-foot');
-        const recal = element('button', 'quiet-btn copy-btn taste-recal-btn');
-        recal.type = 'button';
-        recal.append(svgIcon('spark', false), element('span', '', '按此重算下一杯'));
-        recal.addEventListener('click', () => triggerReview(brew.id));
-        foot.append(recal);
-        panel.append(foot);
-      }
       box.append(panel);
     } else {
       for (const o of [opts[0], opts[2]]) {
@@ -586,7 +585,7 @@ function renderReview(data) {
         const r = element('button', 'ai-taste-row ai-taste-pick');
         r.type = 'button';
         r.append(element('span', 'ai-taste-tag', o.label), element('span', 'ai-taste-text', o.tip));
-        r.addEventListener('click', () => selectTasteFeedback(brew.id, o.key, o.label));
+        r.addEventListener('click', () => selectTasteFeedback(data.id, o.key, o.label));
         box.append(r);
       }
     }
@@ -632,15 +631,17 @@ async function selectTasteFeedback(id, value, label) {
   if (!current || current.id !== id) return;
   const prev = current.taste_feedback || '';
   current.taste_feedback = value;
+  if (value) _tasteChangedBrews.add(id); else _tasteChangedBrews.delete(id);
   renderReview(current);
   try {
     const data = normalizeDetail(await api(`/api/brews/${id}?compact=1`, {taste_feedback: value}));
     detailCache.set(id, data);
     if (current && current.id === id) setDetail(data, false);
-    toast(value ? `已记为「${label}」，下杯将以此参照调整` : '已取消味道标记');
+    toast(value ? `已记住「${label}」，下杯冲煮将自动参照` : '已取消味道标记');
   } catch (error) {
     if (current && current.id === id) {
       current.taste_feedback = prev;
+      if (prev) _tasteChangedBrews.add(id); else _tasteChangedBrews.delete(id);
       renderReview(current);
     }
     toast(error.message);
@@ -650,6 +651,7 @@ async function selectTasteFeedback(id, value, label) {
 async function triggerReview(id) {
   const rerun = $('ai-rerun');
   rerun.disabled = true;
+  _tasteChangedBrews.delete(id);
   try {
     const data = normalizeDetail(await api(`/api/brews/${id}/review`, {}));
     detailCache.delete(id);

@@ -202,12 +202,6 @@
                   </button>
                 </div>
               </form>
-              <div class="tasting-actions">
-                <button id="reflect-btn" class="reflect-btn" type="button" hidden>
-                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/></svg>
-                  <span>结合品鉴重算下一杯</span>
-                </button>
-              </div>
             </section>
 
             <form id="notes-form" class="notes">
@@ -321,10 +315,10 @@
     <form id="guest-form" class="guest-form">
       <input id="guest-nick-input" type="text" maxlength="30" autocomplete="nickname" placeholder="例如：阿明、Helena">
       <p class="guest-hint">绑定当前浏览器，切换 WiFi / 5G 换 IP 也会自动认出你。</p>
-      <label id="guest-claim-row" class="guest-claim-row" hidden>
-        <input id="guest-claim-ip" type="checkbox">
-        <span id="guest-claim-label"></span>
-      </label>
+      <div id="guest-claim-box" class="guest-claim-box" hidden>
+        <span class="guest-claim-title">勾选归并你过往的匿名记录</span>
+        <div id="guest-claim-list" class="guest-claim-list"></div>
+      </div>
       <div class="guest-actions">
         <button id="guest-save-btn" class="primary" type="submit">保存昵称</button>
       </div>

@@ -710,15 +710,8 @@ function renderComments(comments) {
     for (const c of items) if (c.taste_label) counts[c.taste_label] = (counts[c.taste_label] || 0) + 1;
     for (const [lb, cnt] of Object.entries(counts)) tsum.append(element('span', 'taste-pill', `${lb} ${cnt}`));
   }
-  const rv = current?.ai_review;
-  const canReflect = Boolean(
-    current && !current.practice && current.ai_enabled && items.length > 0 &&
-    current.status !== 'running' && (!rv || (rv.status !== 'pending' && (!(rv.max_runs > 0) || rv.run_count < rv.max_runs)))
-  );
-  $('reflect-btn').hidden = !canReflect;
-  if ($('reflect-btn').parentElement) $('reflect-btn').parentElement.hidden = !canReflect;
   if (!items.length) {
-    list.append(element('p', 'comment-empty', `不填昵称将自动署名「${guestName}」，写下喝后感即可。`));
+    list.append(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或拍粉层即可。`));
     return;
   }
   const rootIds = new Set(items.filter(c => !c.parent_id).map(c => c.id));
@@ -800,8 +793,6 @@ function renderComments(comments) {
     if (selPos != null) try { focusInput.setSelectionRange(selPos, selPos); } catch {}
   }
 }
-
-$('reflect-btn').addEventListener('click', () => { if (current && typeof triggerReview === 'function') triggerReview(current.id); });
 
 function setDetail(data, reset) {
   if (reset && activeThreadReply.brewId !== data.id) {

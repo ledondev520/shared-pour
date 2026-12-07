@@ -198,23 +198,23 @@ class NotebookHTTPTests(unittest.TestCase):
                 )
 
             cid = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-            # 1. Guest visits from IP ending .227 -> sees claimable_ip_count == 1
-            code, st = req('/api/status', None, {'X-Guest-Id': cid, 'X-Real-IP': '1.2.3.227'})
+            # 1. Guest visits from another IP (.099) -> still sees legacy 咖友227 in claimable_legacy!
+            code, st = req('/api/status', None, {'X-Guest-Id': cid, 'X-Real-IP': '9.8.7.099'})
             self.assertEqual(code, 200)
-            self.assertEqual(st['guest']['ip_name'], '咖友227')
-            self.assertEqual(st['guest']['claimable_ip_count'], 1)
+            self.assertEqual(st['guest']['claimable_legacy'], [{'author': '咖友227', 'count': 1}])
 
-            # 2. Guest posts a comment, then renames to "Helena" & claims IP legacy
+            # 2. Guest posts a comment, then renames to "Helena" & explicitly claims 咖友227
             code, d1 = req(f'/api/brews/{brew_id}/comments?compact=1', {'content': '花香明显'},
                            {'X-Guest-Id': cid, 'X-Real-IP': '1.2.3.227'})
             self.assertEqual(code, 200)
             self.assertTrue(d1['comments'][-1]['is_mine'])
 
-            code, prof = req('/api/guest', {'nickname': 'Helena', 'claim_ip_legacy': True},
-                             {'X-Guest-Id': cid, 'X-Real-IP': '1.2.3.227'})
+            code, prof = req('/api/guest', {'nickname': 'Helena', 'claim_legacy_authors': ['咖友227']},
+                             {'X-Guest-Id': cid, 'X-Real-IP': '9.8.7.099'})
             self.assertEqual(code, 200)
             self.assertEqual(prof['name'], 'Helena')
             self.assertEqual(prof['updated_comments'], 2)
+            self.assertEqual(prof['claimable_legacy'], [])
 
             # 3. Same browser switches to a brand-new 5G IP (.099) -> identity stays Helena!
             code, st2 = req('/api/status', None, {'X-Guest-Id': cid, 'X-Real-IP': '9.8.7.099'})

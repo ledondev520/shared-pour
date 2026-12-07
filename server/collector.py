@@ -566,6 +566,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                             db, cid, body.get('nickname', ''), ip_name,
                             claim_ids=body.get('claim_comment_ids'),
                             claim_ip_legacy=bool(body.get('claim_ip_legacy')),
+                            claim_legacy_authors=body.get('claim_legacy_authors'),
                         )
                     self.reply(200, prof, cookie=g_cookie)
                 elif re.fullmatch(r'/api/brews/[1-9][0-9]*',route):

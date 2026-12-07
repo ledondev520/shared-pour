@@ -536,24 +536,27 @@ def get_guest_profile(db, client_id: str, ip_name: str) -> dict:
         row = db.execute('SELECT nickname FROM guests WHERE client_id=?', (client_id,)).fetchone()
         if row:
             nick = (row['nickname'] or '').strip()
-    claimable = 0
-    if ip_name:
-        r2 = db.execute(
-            "SELECT count(*) AS c FROM brew_comments WHERE COALESCE(client_id, '')='' AND author=?",
-            (ip_name,),
-        ).fetchone()
-        claimable = int(r2['c'] or 0) if r2 else 0
+    legacy_rows = db.execute(
+        """SELECT author, count(*) AS c FROM brew_comments
+           WHERE COALESCE(client_id, '')='' AND author != ''
+           GROUP BY author ORDER BY (author = ?) DESC, c DESC, author ASC LIMIT 12""",
+        (ip_name or '',),
+    ).fetchall()
+    claimable_legacy = [{'author': r['author'], 'count': int(r['c'])} for r in legacy_rows]
+    claimable = next((x['count'] for x in claimable_legacy if x['author'] == ip_name), 0)
     return {
         'client_id': client_id,
         'name': nick or ip_name or '咖友',
         'custom': bool(nick),
         'ip_name': ip_name or '咖友',
         'claimable_ip_count': claimable,
+        'claimable_legacy': claimable_legacy,
     }
 
 
 def save_guest_profile(db, client_id: str, nickname: str, ip_name: str,
-                       claim_ids=None, claim_ip_legacy: bool = False) -> dict:
+                       claim_ids=None, claim_ip_legacy: bool = False,
+                       claim_legacy_authors=None) -> dict:
     if not client_id:
         raise ValueError('invalid guest id')
     if not isinstance(nickname, str):
@@ -591,15 +594,21 @@ def save_guest_profile(db, client_id: str, nickname: str, ip_name: str,
                 (client_id, display_name, *clean_ids),
             ).rowcount
 
-        if claim_ip_legacy and ip_name:
+        target_authors = [
+            a.strip() for a in (claim_legacy_authors or [])
+            if isinstance(a, str) and 0 < len(a.strip()) <= 30
+        ][:12]
+        if claim_ip_legacy and ip_name and ip_name not in target_authors:
+            target_authors.append(ip_name)
+        for legacy_author in target_authors:
             for r in db.execute(
                 "SELECT DISTINCT brew_id FROM brew_comments WHERE COALESCE(client_id, '')='' AND author=?",
-                (ip_name,),
+                (legacy_author,),
             ):
                 affected_brews.add(int(r['brew_id']))
             updated_comments += db.execute(
                 "UPDATE brew_comments SET client_id=?, author=? WHERE COALESCE(client_id, '')='' AND author=?",
-                (client_id, display_name, ip_name),
+                (client_id, display_name, legacy_author),
             ).rowcount
 
         for bid in affected_brews:

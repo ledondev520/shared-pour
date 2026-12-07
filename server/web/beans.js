@@ -311,16 +311,23 @@ function openGuestSheet() {
   if (!bd || !inp) return;
   inp.value = guestInfo.custom ? guestInfo.name : '';
   inp.placeholder = guestInfo.ip_name ? `当前默认：${guestInfo.ip_name}` : '例如：阿明、Helena';
-  const row = $('guest-claim-row'), chk = $('guest-claim-ip'), lbl = $('guest-claim-label');
-  const cnt = Number(guestInfo.claimable_ip_count || 0);
-  if (row && chk && lbl) {
-    if (cnt > 0 && guestInfo.ip_name) {
-      row.hidden = false;
-      chk.checked = false;
-      lbl.textContent = `同时将历史「${guestInfo.ip_name}」（${cnt} 条）归并到我名下`;
+  const box = $('guest-claim-box'), list = $('guest-claim-list');
+  const legacy = Array.isArray(guestInfo.claimable_legacy) ? guestInfo.claimable_legacy : [];
+  if (box && list) {
+    list.replaceChildren();
+    if (legacy.length) {
+      box.hidden = false;
+      for (const item of legacy) {
+        const lbl = element('label', 'guest-claim-chip');
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.value = item.author;
+        chk.checked = item.author === guestInfo.ip_name;
+        lbl.append(chk, element('span', '', `${item.author} · ${item.count}条`));
+        list.append(lbl);
+      }
     } else {
-      row.hidden = true;
-      chk.checked = false;
+      box.hidden = true;
     }
   }
   bd.hidden = false;
@@ -336,18 +343,18 @@ if ($('guest-btn')) {
     ev.preventDefault();
     const btn = $('guest-save-btn');
     const nickname = ($('guest-nick-input').value || '').trim();
-    const claimIp = Boolean($('guest-claim-ip')?.checked);
+    const claimAuthors = [...document.querySelectorAll('#guest-claim-list input:checked')].map(el => el.value);
     btn.disabled = true;
     try {
       const prof = await api('/api/guest', {
         nickname,
         claim_comment_ids: [...myCommentIds],
-        claim_ip_legacy: claimIp,
+        claim_legacy_authors: claimAuthors,
       });
       applyGuestProfile(prof);
       closeGuestSheet();
       const n = Number(prof.updated_comments || 0);
-      toast(nickname ? (n > 0 ? `昵称已设为「${prof.name}」，同步了 ${n} 条历史记录` : `昵称已设为「${prof.name}」`) : `已恢复默认名称「${prof.name}」`);
+      toast(nickname ? (n > 0 ? `昵称已设为「${prof.name}」，归并了 ${n} 条历史记录` : `昵称已设为「${prof.name}」`) : `已恢复默认名称「${prof.name}」`);
       await forceRefresh();
     } catch (err) {
       toast(err.message);
