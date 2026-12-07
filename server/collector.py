@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -339,22 +340,71 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
     if len(token) < 32 or not ID.fullmatch(device_id):
         raise ValueError("strong token and valid device ID required")
     store = Store(path)
-    if reviewer is not None:
-        reviewer.store = store
-        if reviewer.enabled:
-            store.on_brew_finished = lambda bid: reviewer.schedule(bid, auto=True)
-    if bean_analyzer is not None:
-        bean_analyzer.store = store
-    if bean_illustrator is not None:
-        bean_illustrator.store = store
-    if comment_coach is not None:
-        comment_coach.store = store
     usage_ledger.backfill_legacy_reviews(store)
     sol_model = os.environ.get("BOOKOO_SOL_MODEL", ai_review.DEFAULT_SOL_MODEL)
     if notebook_token is not None and len(notebook_token) < 32:
         raise ValueError("strong notebook token required")
     static_assets, asset_ver, html_template = _load_static_assets(Path(__file__).parent / 'web')
-    advisor_lock = [False]
+    advisor_mu = threading.Lock()
+    advisor_state = {'running': False, 'dirty': False}
+
+    def schedule_advisor() -> bool:
+        if not (reviewer and reviewer.enabled and (reviewer.api_key or getattr(reviewer, 'schema_caller', None))):
+            return False
+        with closing(store.connect()) as db:
+            if not db.execute("SELECT 1 FROM beans LIMIT 1").fetchone():
+                return False
+        with advisor_mu:
+            if advisor_state['running']:
+                advisor_state['dirty'] = True
+                return True
+            advisor_state['running'] = True
+            advisor_state['dirty'] = False
+
+        def _worker():
+            while True:
+                try:
+                    ai_review.generate_bean_advisor(
+                        store, reviewer.api_key, model=sol_model,
+                        caller=getattr(reviewer, 'schema_caller', None),
+                    )
+                except Exception:
+                    logging.exception("auto bean advisor refresh failed")
+                with advisor_mu:
+                    if advisor_state['dirty']:
+                        advisor_state['dirty'] = False
+                        continue
+                    advisor_state['running'] = False
+                    return
+
+        threading.Thread(target=_worker, daemon=True, name="bean-advisor-auto").start()
+        return True
+
+    def maybe_schedule_daily_advisor(db, adv: dict | None) -> None:
+        if not db.execute("SELECT 1 FROM beans LIMIT 1").fetchone():
+            return
+        if not adv or not adv.get("pick_today"):
+            schedule_advisor()
+            return
+        updated_ms = int(adv.get("updated_ms") or 0)
+        if not updated_ms or ai_review._fmt_cn(updated_ms)[:10] < ai_review._today_cn():
+            schedule_advisor()
+
+    if reviewer is not None:
+        reviewer.store = store
+        if reviewer.enabled:
+            def _on_brew_finished(bid):
+                res = reviewer.schedule(bid, auto=True)
+                if res != 'skipped':
+                    schedule_advisor()
+            store.on_brew_finished = _on_brew_finished
+    if bean_analyzer is not None:
+        bean_analyzer.store = store
+        bean_analyzer.on_ready = schedule_advisor
+    if bean_illustrator is not None:
+        bean_illustrator.store = store
+    if comment_coach is not None:
+        comment_coach.store = store
 
     def _build_bootstrap(db, query: str, ai_on: bool, guest_profile: dict) -> dict:
         qs = parse_qs(query)
@@ -369,6 +419,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             result['detail']['ai_enabled'] = ai_on
             result['detail']['share_card'] = ai_review.read_kv(db, f"share_card:{result['detail']['id']}")
         result['advisor'] = ai_review.read_kv(db, 'bean_advisor')
+        maybe_schedule_daily_advisor(db, result['advisor'])
         return result
 
     class Handler(BaseHTTPRequestHandler):
@@ -489,7 +540,9 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         elif route == '/api/beans':
                             result = beans.list_beans(db)
                         elif route == '/api/beans/advisor':
-                            result = ai_review.read_kv(db, 'bean_advisor') or {}
+                            adv = ai_review.read_kv(db, 'bean_advisor')
+                            maybe_schedule_daily_advisor(db, adv)
+                            result = adv or {}
                         elif re.fullmatch(r'/api/beans/[1-9][0-9]*', route):
                             result = beans.get_bean(db, int(route.rsplit('/', 1)[1]))
                         elif re.fullmatch(r'/api/beans/[1-9][0-9]*/image', route):
@@ -577,6 +630,8 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
                         result['ai_enabled'] = bool(reviewer and reviewer.enabled)
                         result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
+                    if isinstance(body, dict) and ('dose_g' in body or 'bean_id' in body):
+                        schedule_advisor()
                     self.reply(200, result)
                 elif re.fullmatch(r'/api/brews/[1-9][0-9]*/comments',route):
                     brew_id = int(route.split('/')[3])
@@ -634,23 +689,29 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     if not reviewer or not reviewer.enabled:
                         self.reply(503, {'error': 'AI 管家尚未启用'})
                         return
-                    if advisor_lock[0]:
-                        self.reply(429, {'error': '管家正在思考中，请稍候几秒'})
-                        return
-                    advisor_lock[0] = True
+                    with advisor_mu:
+                        if advisor_state['running']:
+                            self.reply(429, {'error': '管家正在思考中，请稍候几秒'})
+                            return
+                        advisor_state['running'] = True
                     try:
                         res = ai_review.generate_bean_advisor(store, reviewer.api_key, model=sol_model, caller=getattr(reviewer, 'schema_caller', None))
                     finally:
-                        advisor_lock[0] = False
+                        with advisor_mu:
+                            advisor_state['running'] = False
                     self.reply(200, res)
                 elif route == '/api/beans':
                     with closing(store.connect()) as db:
                         bean, has_img = beans.create_bean(db, store.path, body)
+                    scheduled_ocr = False
                     if (has_img or body.get('analyze', True)) and bean_analyzer and bean_analyzer.enabled:
                         try:
                             bean_analyzer.schedule(bean['id'])
+                            scheduled_ocr = True
                         except PermissionError:
                             pass
+                    if not scheduled_ocr:
+                        schedule_advisor()
                     with closing(store.connect()) as db:
                         result = beans.get_bean(db, bean['id'])
                     self.reply(200, result)
@@ -658,11 +719,15 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     bean_id = int(route.rsplit('/', 1)[1])
                     with closing(store.connect()) as db:
                         bean, new_img = beans.update_bean(db, store.path, bean_id, body)
+                    scheduled_ocr = False
                     if new_img and bean_analyzer and bean_analyzer.enabled:
                         try:
                             bean_analyzer.schedule(bean_id)
+                            scheduled_ocr = True
                         except PermissionError:
                             pass
+                    if not scheduled_ocr and isinstance(body, dict) and (set(body) & {'weight_g', 'roast_date', 'name', 'roast_level', 'notes', 'active'}):
+                        schedule_advisor()
                     with closing(store.connect()) as db:
                         result = beans.get_bean(db, bean_id)
                     self.reply(200, result)
@@ -670,6 +735,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     bean_id = int(route.split('/')[3])
                     with closing(store.connect()) as db:
                         result = beans.activate_bean(db, bean_id)
+                    schedule_advisor()
                     self.reply(200, result)
                 elif re.fullmatch(r'/api/beans/[1-9][0-9]*/analyze', route):
                     bean_id = int(route.split('/')[3])

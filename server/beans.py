@@ -504,6 +504,7 @@ class BeanAnalyzer:
         self.triage_caller = triage_caller or (decisions.triage_bean_card if caller is None else None)
         self.freshness_caller = freshness_caller or (decisions.assess_bean_freshness if caller is None else None)
         self.max_per_day = max_per_day
+        self.on_ready = None
         self._lock = threading.Lock()
         self._inflight: set[int] = set()
 
@@ -633,6 +634,11 @@ class BeanAnalyzer:
                 except Exception as fe:
                     logging.warning("Bean freshness check skipped for bean %d: %s", bean_id, fe)
             logging.info("Bean analysis ready for bean %d (%s)", bean_id, vals["name"])
+            if self.on_ready:
+                try:
+                    self.on_ready()
+                except Exception:
+                    logging.warning("Bean post-analysis hook failed for bean %d", bean_id)
         except Exception as e:
             logging.exception("Bean analysis failed for bean %d", bean_id)
             usage_ledger.record_usage(

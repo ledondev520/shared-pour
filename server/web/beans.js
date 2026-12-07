@@ -81,27 +81,14 @@ $('bean-file').addEventListener('change', async () => {
 
 function renderAdvisor(adv) {
   const card = $('advisor-card');
-  if (!adv || !adv.pick_today) { card.hidden = true; return; }
+  if (!beanList.length || !adv || !adv.pick_today) { card.hidden = true; return; }
   card.hidden = false;
   $('advisor-pick').textContent = `今日优先：${adv.pick_today}`;
   $('advisor-reason').textContent = adv.reason || '';
   $('advisor-leftover').textContent = adv.leftover_plan || '';
+  const st = $('advisor-status');
+  if (st) st.textContent = adv.updated_ms ? `自动同步 · ${date(adv.updated_ms)}` : '自动同步';
 }
-
-async function runAdvisor() {
-  const btn = $('bean-advisor-btn'), ref = $('advisor-refresh');
-  btn.disabled = ref.disabled = true;
-  toast('正在盘点豆库赏味期与余量...');
-  try {
-    cachedAdvisor = await api('/api/beans/advisor', {});
-    renderAdvisor(cachedAdvisor);
-    toast('已生成今日豆库建议');
-  } catch (err) { toast(err.message); }
-  finally { btn.disabled = ref.disabled = false; }
-}
-
-$('bean-advisor-btn').addEventListener('click', runAdvisor);
-$('advisor-refresh').addEventListener('click', runAdvisor);
 
 function openPairLightbox(pair, showAlt) {
   lightboxState = {pair, showAlt: Boolean(showAlt && pair.altUrl)};

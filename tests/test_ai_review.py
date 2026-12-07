@@ -196,9 +196,12 @@ class AIReviewTests(unittest.TestCase):
         self.assertEqual(ctx["liked_benchmark"]["id"], 1)
         self.assertEqual(ctx["liked_benchmark"]["temp_c"], 92)
 
+        advisor_calls = []
+
         def fake_schema_caller(api_key, sys_p, user_p, name, schema, **kwargs):
             if name == "bean_advisor":
-                return {"pick_today": "花神", "reason": "烘焙第 5 天进入赏味期。", "leftover_plan": "余量充足，可按 15g 常规冲。"}
+                advisor_calls.append(user_p)
+                return {"pick_today": "花神", "reason": f"烘焙第 {len(advisor_calls)} 次刷新。", "leftover_plan": "余量充足，可按 15g 常规冲。"}
             return {
                 "headline": "花神 · 明亮柑橘与干净回甘",
                 "consensus": "大家一致觉得这杯柑橘酸质清透。",
@@ -240,6 +243,16 @@ class AIReviewTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn("points_packed", updated)
             self.assertEqual(updated["share_card"]["headline"], card["headline"])
+
+            # Updating brew dose_g auto-refreshes bean_advisor in the background without manual click.
+            before_calls = len(advisor_calls)
+            code, _ = req("/api/brews/2?compact=1", {"dose_g": 18})
+            self.assertEqual(code, 200)
+            for _ in range(40):
+                if len(advisor_calls) > before_calls:
+                    break
+                time.sleep(0.05)
+            self.assertGreater(len(advisor_calls), before_calls)
         finally:
             server.shutdown()
             server.server_close()

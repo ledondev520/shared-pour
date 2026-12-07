@@ -818,9 +818,11 @@ def overview(db):
     c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(id), 0) AS mx, COALESCE(MAX(ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(author)), 0) AS asig, COALESCE(SUM(CASE WHEN ai_reply_status='pending' OR guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments").fetchone()
     r_agg = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews").fetchone()
     b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans").fetchone()
+    adv_row = db.execute("SELECT updated_ms FROM kv_cache WHERE key='bean_advisor'").fetchone()
+    adv_ms = int(adv_row['updated_ms']) if adv_row else 0
     active_bean = beans.get_active_bean(db)
     brews_ver = f"{agg['all_total']}:{agg['max_brew_id'] or 0}:{agg['max_brew_ms'] or 0}:{agg['liked']}:{agg['meta_sig']}:{agg['param_sig']}:{c_agg['c']}:{c_agg['mx']}:{c_agg['rmx']}:{c_agg['asig']}:{r_agg['mx']}"
-    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{active_bean['used_g'] if active_bean else 0}"
+    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{active_bean['used_g'] if active_bean else 0}:{adv_ms}"
     now_ms = int(time.time() * 1000)
     pending_dose = None
     for sr in db.execute('SELECT value FROM brew_state').fetchall():

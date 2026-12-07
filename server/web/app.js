@@ -474,7 +474,10 @@ async function pollStatus() {
     const prevTopId = brews.reduce((m, b) => Math.max(m, b.id || 0), 0);
     const jobs = [];
     if (brewsChanged) jobs.push(api('/api/brews').then(list => { brews = list; detailCache.clear(); }));
-    if (beansChanged) jobs.push(api('/api/beans').then(list => { beanList = list; }));
+    if (beansChanged) {
+      jobs.push(api('/api/beans').then(list => { beanList = list; }));
+      jobs.push(api('/api/beans/advisor').then(adv => { if (adv && adv.pick_today) cachedAdvisor = adv; }).catch(() => {}));
+    }
     const needDetail = current && !playing && (brewsChanged || detailIsPending(current) || st.running_brew_id === current.id);
     if (needDetail) {
       jobs.push(api(`/api/brews/${current.id}?compact=1`).then(d => {
