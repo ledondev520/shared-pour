@@ -5,7 +5,8 @@ const AUTHOR_KEY = 'coffee_notebook_author';
 const GUEST_ID_KEY = 'coffee_notebook_client_id';
 const MY_COMMENTS_KEY = 'coffee_notebook_my_comments';
 const BOOT_CACHE_KEY = 'coffee_notebook_boot_v1';
-let sharePosterPromise = null;
+let sharePosterPromise = null, shareWarmTimer = 0;
+const warmedImages = new Set();
 let myCommentIds = new Set((() => { try { return JSON.parse(localStorage.getItem(MY_COMMENTS_KEY) || '[]'); } catch { return []; } })());
 let guestInfo = {client_id: (() => { try { return localStorage.getItem(GUEST_ID_KEY) || ''; } catch { return ''; } })(), name: '咖友', custom: false, ip_name: '咖友', claimable_ip_count: 0};
 function rememberMyComment(id) {
@@ -536,6 +537,22 @@ async function selectBrew(id) {
   }
 }
 
+function scheduleShareWarm(brew) {
+  if (!brew || brew.practice || brew.status === 'running') return;
+  const bInfo = beanList.find(b => b.id === brew.bean_id) || brew.bean_card || null;
+  const artUrl = bInfo?.has_art ? (bInfo.art_url || '') : (bInfo?.has_image ? (bInfo.image_url || '') : '');
+  if (artUrl && !warmedImages.has(artUrl)) {
+    warmedImages.add(artUrl);
+    const im = new Image(); im.decoding = 'async'; im.src = artUrl;
+  }
+  clearTimeout(shareWarmTimer);
+  shareWarmTimer = setTimeout(() => {
+    loadSharePoster().then(() => {
+      if (typeof warmSharePosterImage === 'function' && bInfo) warmSharePosterImage(bInfo);
+    }).catch(() => {});
+  }, 700);
+}
+
 function loadSharePoster() {
   if (typeof openBrewShareSheet === 'function') return Promise.resolve();
   if (sharePosterPromise) return sharePosterPromise;
@@ -828,6 +845,7 @@ function setDetail(data, reset) {
   $('timeline').max = max;
   if (reset || data.status === 'running') $('timeline').value = max;
   drawChart();
+  scheduleShareWarm(data);
 }
 
 function getSmoothedFlow(rawPoints) {

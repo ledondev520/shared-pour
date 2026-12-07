@@ -616,6 +616,7 @@ def save_guest_profile(db, client_id: str, nickname: str, ip_name: str,
 
     prof = get_guest_profile(db, client_id, ip_name)
     prof['updated_comments'] = updated_comments
+    prof['affected_brews'] = sorted(affected_brews, reverse=True)
     return prof
 
 

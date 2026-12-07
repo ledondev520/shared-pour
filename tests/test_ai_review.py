@@ -197,13 +197,15 @@ class AIReviewTests(unittest.TestCase):
         self.assertEqual(ctx["liked_benchmark"]["temp_c"], 92)
 
         advisor_calls = []
+        share_calls = []
 
         def fake_schema_caller(api_key, sys_p, user_p, name, schema, **kwargs):
             if name == "bean_advisor":
                 advisor_calls.append(user_p)
                 return {"pick_today": "花神", "reason": f"烘焙第 {len(advisor_calls)} 次刷新。", "leftover_plan": "余量充足，可按 15g 常规冲。"}
+            share_calls.append(user_p)
             return {
-                "headline": "花神 · 明亮柑橘与干净回甘",
+                "headline": f"花神 · 明亮柑橘与干净回甘 ({len(share_calls)})",
                 "consensus": "大家一致觉得这杯柑橘酸质清透。",
                 "next_pot": "维持 93°C，闷蒸延长 5 秒更甜。",
                 "copy_text": "分杯今日一壶：花神\n柑橘清透、尾韵干净",
@@ -253,6 +255,19 @@ class AIReviewTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertGreater(len(advisor_calls), before_calls)
+
+            # Adding a comment auto-prewarms share_card in the background so Share opens instantly.
+            before_share = len(share_calls)
+            code, _ = req("/api/brews/2/comments?compact=1", {"author": "咖友008", "content": "冷后更甜"})
+            self.assertEqual(code, 200)
+            for _ in range(40):
+                if len(share_calls) > before_share:
+                    break
+                time.sleep(0.05)
+            self.assertGreater(len(share_calls), before_share)
+            code, detail2 = req("/api/brews/2?compact=1")
+            self.assertEqual(code, 200)
+            self.assertIn(f"({len(share_calls)})", detail2["share_card"]["headline"])
         finally:
             server.shutdown()
             server.server_close()

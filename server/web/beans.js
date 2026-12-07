@@ -215,7 +215,7 @@ function renderBeans() {
     const media = element('div', 'bean-media');
     if (displayUrl) {
       const img = element('img', 'bean-thumb');
-      img.src = displayUrl; img.alt = b.name; img.loading = 'lazy';
+      img.src = displayUrl; img.alt = b.name; img.loading = b.active ? 'eager' : 'lazy'; img.decoding = 'async';
       img.addEventListener('click', () => openLightbox(b, showingArt ? 'art' : 'orig'));
       media.append(img);
       if (b.has_image && b.has_art) {

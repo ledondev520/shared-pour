@@ -380,6 +380,49 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         threading.Thread(target=_worker, daemon=True, name="bean-advisor-auto").start()
         return True
 
+    share_mu = threading.Lock()
+    share_running: set[int] = set()
+    share_dirty: set[int] = set()
+
+    def schedule_share_card(brew_id: int) -> bool:
+        if not (reviewer and reviewer.enabled and (reviewer.api_key or getattr(reviewer, 'schema_caller', None))):
+            return False
+        with closing(store.connect()) as db:
+            cnt = db.execute("SELECT COUNT(*) FROM brew_comments WHERE brew_id=?", (brew_id,)).fetchone()[0]
+            if not cnt:
+                db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{brew_id}',))
+                db.commit()
+                return False
+        with share_mu:
+            if brew_id in share_running:
+                share_dirty.add(brew_id)
+                return True
+            share_running.add(brew_id)
+            share_dirty.discard(brew_id)
+
+        def _worker():
+            while True:
+                try:
+                    ai_review.generate_share_card(
+                        store, brew_id, reviewer.api_key, model=sol_model,
+                        caller=getattr(reviewer, 'schema_caller', None),
+                    )
+                except ValueError:
+                    with closing(store.connect()) as db:
+                        db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{brew_id}',))
+                        db.commit()
+                except Exception:
+                    logging.exception("auto share card refresh failed for brew %s", brew_id)
+                with share_mu:
+                    if brew_id in share_dirty:
+                        share_dirty.discard(brew_id)
+                        continue
+                    share_running.discard(brew_id)
+                    return
+
+        threading.Thread(target=_worker, daemon=True, name=f"share-card-{brew_id}").start()
+        return True
+
     def maybe_schedule_daily_advisor(db, adv: dict | None) -> None:
         if not db.execute("SELECT 1 FROM beans LIMIT 1").fetchone():
             return
@@ -417,7 +460,10 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         result['status']['guest'] = guest_profile
         if result['detail']:
             result['detail']['ai_enabled'] = ai_on
-            result['detail']['share_card'] = ai_review.read_kv(db, f"share_card:{result['detail']['id']}")
+            sc = ai_review.read_kv(db, f"share_card:{result['detail']['id']}")
+            result['detail']['share_card'] = sc
+            if sc is None and result['detail'].get('comments'):
+                schedule_share_card(int(result['detail']['id']))
         result['advisor'] = ai_review.read_kv(db, 'bean_advisor')
         maybe_schedule_daily_advisor(db, result['advisor'])
         return result
@@ -536,7 +582,10 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                             bid = int(route.rsplit('/',1)[1])
                             result = notebook.brew_detail(db, bid, compact=compact, client_id=cid)
                             result['ai_enabled'] = ai_on
-                            result['share_card'] = ai_review.read_kv(db, f'share_card:{bid}')
+                            sc = ai_review.read_kv(db, f'share_card:{bid}')
+                            result['share_card'] = sc
+                            if sc is None and result.get('comments'):
+                                schedule_share_card(bid)
                         elif route == '/api/beans':
                             result = beans.list_beans(db)
                         elif route == '/api/beans/advisor':
@@ -621,6 +670,8 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                             claim_ip_legacy=bool(body.get('claim_ip_legacy')),
                             claim_legacy_authors=body.get('claim_legacy_authors'),
                         )
+                    for bid in (prof.pop('affected_brews', None) or [])[:3]:
+                        schedule_share_card(int(bid))
                     self.reply(200, prof, cookie=g_cookie)
                 elif re.fullmatch(r'/api/brews/[1-9][0-9]*',route):
                     brew_id = int(route.rsplit('/',1)[1])
@@ -655,6 +706,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
                         result['ai_enabled'] = bool(reviewer and reviewer.enabled)
                         result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
+                    schedule_share_card(brew_id)
                     self.reply(200, result, cookie=g_cookie)
                 elif re.fullmatch(r'/api/brews/[1-9][0-9]*/comments/[1-9][0-9]*/delete', route):
                     parts_r = route.split('/')
@@ -665,6 +717,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
                         result['ai_enabled'] = bool(reviewer and reviewer.enabled)
                         result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
+                    schedule_share_card(brew_id)
                     self.reply(200, result)
                 elif re.fullmatch(r'/api/brews/[1-9][0-9]*/review',route):
                     brew_id = int(route.split('/')[3])
