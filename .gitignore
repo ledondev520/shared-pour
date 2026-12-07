@@ -1,0 +1,8 @@
+.venv/
+.pio/
+__pycache__/
+*.pyc
+*.sqlite3*
+.env
+.local/
+firmware/include/secrets.h

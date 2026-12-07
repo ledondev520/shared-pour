@@ -1,0 +1,74 @@
+limit_req_zone $binary_remote_addr zone=bookoo_ingest:1m rate=5r/s;
+map $http_x_real_ip $bookoo_api_key {
+    default $http_x_real_ip;
+    "" $remote_addr;
+}
+limit_req_zone $bookoo_api_key zone=bookoo_api:2m rate=20r/s;
+
+upstream bookoo_backend {
+    server 127.0.0.1:8920;
+    keepalive 8;
+    keepalive_requests 1000;
+    keepalive_timeout 12s;
+}
+
+server {
+    listen 80;
+    server_name coffee.example.com;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name coffee.example.com;
+    ssl_certificate /etc/letsencrypt/live/bookoo-collector/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/bookoo-collector/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:BOOKOO_SSL:10m;
+    ssl_session_timeout 10m;
+    client_max_body_size 2m;
+    client_body_timeout 20s;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 256;
+    gzip_http_version 1.1;
+    gzip_types text/plain text/css application/json application/javascript text/javascript image/svg+xml;
+
+    location = /v1/samples {
+        limit_req zone=bookoo_ingest burst=30 nodelay;
+        limit_req_status 429;
+        limit_except POST { deny all; }
+        proxy_pass http://bookoo_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_read_timeout 20s;
+        proxy_set_header Host $host;
+    }
+    location = /healthz {
+        limit_req zone=bookoo_ingest burst=5 nodelay;
+        proxy_pass http://bookoo_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+    location /api/ {
+        limit_req zone=bookoo_api burst=40 nodelay;
+        limit_req_status 429;
+        proxy_pass http://bookoo_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_read_timeout 65s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $bookoo_api_key;
+    }
+    location / {
+        proxy_pass http://bookoo_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+    }
+}

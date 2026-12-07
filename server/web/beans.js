@@ -1,0 +1,369 @@
+'use strict';
+let uploadTargetBeanId = null;
+let lightboxState = null;
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('无法读取本地图片文件'));
+    r.readAsDataURL(file);
+  });
+}
+
+function drawToJpeg(source, w, h) {
+  const scale = Math.min(1, 1280 / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  let out = canvas.toDataURL('image/jpeg', 0.82);
+  if (out.length > 900_000) out = canvas.toDataURL('image/jpeg', 0.65);
+  if (out.length > 1_200_000) out = canvas.toDataURL('image/jpeg', 0.45);
+  return out;
+}
+
+async function compressImage(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(file);
+      try { return drawToJpeg(bmp, bmp.width, bmp.height); }
+      finally { bmp.close(); }
+    } catch {}
+  }
+  const rawUrl = await fileToDataUrl(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('图片解码失败'));
+      i.src = rawUrl;
+    });
+    return drawToJpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+  } catch {
+    if (file.size <= 950_000 && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawUrl)) {
+      return rawUrl;
+    }
+    throw new Error('当前图片格式暂无法解析，请用手机直接拍照或选 JPG/PNG 图片');
+  }
+}
+
+$('bean-scan-btn').addEventListener('click', () => {
+  uploadTargetBeanId = null;
+  $('bean-file').value = '';
+  $('bean-file').click();
+});
+
+$('bean-file').addEventListener('change', async () => {
+  const file = $('bean-file').files[0];
+  if (!file) return;
+  const btn = $('bean-scan-btn');
+  btn.disabled = true;
+  toast('正在压缩并上传豆卡...');
+  try {
+    const dataUrl = await compressImage(file);
+    if (uploadTargetBeanId) {
+      await api(`/api/beans/${uploadTargetBeanId}`, {image_data: dataUrl});
+      toast('已更新豆卡，AI 正在重新识别...');
+    } else {
+      await api('/api/beans', {image_data: dataUrl, active: true});
+      toast('豆卡已上传，AI 正在识卡并生成配方...');
+    }
+    pollDelayMs = 4000;
+    await forceRefresh();
+    renderBeans();
+  } catch (error) { toast(error.message); }
+  finally { uploadTargetBeanId = null; btn.disabled = false; }
+});
+
+function renderAdvisor(adv) {
+  const card = $('advisor-card');
+  if (!adv || !adv.pick_today) { card.hidden = true; return; }
+  card.hidden = false;
+  $('advisor-pick').textContent = `今日优先：${adv.pick_today}`;
+  $('advisor-reason').textContent = adv.reason || '';
+  $('advisor-leftover').textContent = adv.leftover_plan || '';
+}
+
+async function runAdvisor() {
+  const btn = $('bean-advisor-btn'), ref = $('advisor-refresh');
+  btn.disabled = ref.disabled = true;
+  toast('正在盘点豆库赏味期与余量...');
+  try {
+    cachedAdvisor = await api('/api/beans/advisor', {});
+    renderAdvisor(cachedAdvisor);
+    toast('已生成今日豆库建议');
+  } catch (err) { toast(err.message); }
+  finally { btn.disabled = ref.disabled = false; }
+}
+
+$('bean-advisor-btn').addEventListener('click', runAdvisor);
+$('advisor-refresh').addEventListener('click', runAdvisor);
+
+function openPairLightbox(pair, showAlt) {
+  lightboxState = {pair, showAlt: Boolean(showAlt && pair.altUrl)};
+  const showingAlt = lightboxState.showAlt;
+  $('lightbox-img').src = showingAlt ? pair.altUrl : pair.url;
+  $('lightbox-caption').textContent = showingAlt ? pair.altCaption : pair.caption;
+  const both = Boolean(pair.url && pair.altUrl);
+  $('lightbox-switch').hidden = !both;
+  if (both) $('lightbox-switch').textContent = showingAlt ? pair.toMain : pair.toAlt;
+  $('lightbox-bar').hidden = false;
+  $('lightbox').hidden = false;
+}
+function openLightbox(bean, mode) {
+  openPairLightbox({
+    url: bean.art_url || bean.image_url,
+    caption: bean.art_url ? (bean.art_summary || 'AI 手绘风味插画') : '豆卡原图',
+    altUrl: bean.art_url && bean.image_url ? bean.image_url : null,
+    altCaption: '豆卡原图',
+    toAlt: '看原图',
+    toMain: '看插画',
+  }, mode === 'orig' && bean.art_url && bean.image_url);
+}
+$('lightbox').addEventListener('click', () => { $('lightbox').hidden = true; });
+$('lightbox-bar').addEventListener('click', e => e.stopPropagation());
+$('lightbox-switch').addEventListener('click', () => {
+  if (!lightboxState) return;
+  openPairLightbox(lightboxState.pair, !lightboxState.showAlt);
+});
+
+function beanActionBtn(icon, label, onClick) {
+  const btn = element('button', 'quiet-btn');
+  btn.type = 'button';
+  if (icon) btn.append(svgIcon(icon, false), element('span', '', label));
+  else btn.textContent = label;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function renderBeans() {
+  renderAdvisor(cachedAdvisor);
+  const container = $('bean-list');
+  container.replaceChildren();
+  $('bean-empty').hidden = beanList.length > 0;
+  for (const b of beanList) {
+    const card = element('article', 'bean-card' + (b.active ? ' active' : ''));
+    const head = element('div', 'bean-head');
+    const showingArt = Boolean(b.has_art && (b.show_art || !b.has_image));
+    const displayUrl = showingArt ? b.art_url : b.image_url;
+    if (displayUrl) {
+      const media = element('div', 'bean-media');
+      const img = element('img', 'bean-thumb');
+      img.src = displayUrl; img.alt = b.name; img.loading = 'lazy';
+      img.addEventListener('click', () => openLightbox(b, showingArt ? 'art' : 'orig'));
+      media.append(img);
+      if (b.has_image && b.has_art) {
+        const tog = element('div', 'media-toggle');
+        for (const [isArtMode, label] of [[true, '插画'], [false, '原图']]) {
+          const tb = document.createElement('button');
+          tb.type = 'button'; tb.textContent = label;
+          tb.setAttribute('aria-pressed', String(showingArt === isArtMode));
+          tb.addEventListener('click', async () => {
+            if (showingArt === isArtMode) return;
+            b.show_art = isArtMode; renderBeans();
+            try { await api(`/api/beans/${b.id}`, {show_art: isArtMode}); }
+            catch (err) { toast(err.message); }
+          });
+          tog.append(tb);
+        }
+        media.append(tog);
+      }
+      head.append(media);
+    }
+    const info = element('div', 'bean-info');
+    const topRow = element('div', 'bean-top-row');
+    const titleWrap = document.createElement('div');
+    titleWrap.append(element('h3', 'bean-name', b.name || `豆子 #${b.id}`));
+    if (b.roaster) titleWrap.append(element('p', 'bean-roaster', b.roaster));
+    topRow.append(titleWrap);
+    if (b.active) topRow.append(element('span', 'bean-active-tag', '正在喝'));
+    info.append(topRow);
+
+    const tagVals = [b.origin, b.variety, b.process, b.roast_level, b.roast_date ? `烘于 ${b.roast_date}` : '', b.brew_count ? `已冲 ${b.brew_count} 杯` : ''].filter(Boolean);
+    if (tagVals.length || b.freshness_label) {
+      const tags = element('div', 'bean-tags');
+      if (b.freshness_label) tags.append(element('span', 'bean-fresh' + (b.freshness_stage === 'declining' ? ' warn' : ''), b.freshness_label));
+      for (const t of tagVals) tags.append(element('span', 'bean-tag', t));
+      info.append(tags);
+    }
+    if (b.card_hint) info.append(element('p', 'bean-hint', b.card_hint));
+    if (b.notes) info.append(element('p', 'bean-flavors', b.notes));
+    if (b.weight_g) {
+      const stock = element('div', 'bean-stock');
+      const pct = Math.max(0, Math.min(100, (b.remaining_g / b.weight_g) * 100));
+      const low = b.remaining_g <= 35;
+      const row = element('div', 'bean-stock-row');
+      const cupTag = b.remaining_cups == null ? '' : (b.remaining_cups > 0 ? ` · 约 ${b.remaining_cups} 杯` : (b.remaining_g > 0 ? ' · 零头豆' : ' · 已喝完'));
+      row.append(
+        element('span', low ? 'bean-stock-low' : '', `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag),
+        element('span', '', `已用 ${b.used_g}g`),
+      );
+      const bar = element('div', 'stock-bar');
+      const fill = element('div', 'stock-fill' + (low ? ' low' : ''));
+      fill.style.width = `${pct.toFixed(0)}%`;
+      bar.append(fill);
+      stock.append(row, bar);
+      info.append(stock);
+    }
+    head.append(info);
+    card.append(head);
+
+    if (b.ai_status === 'pending') {
+      const p = element('div', 'ai-pending');
+      p.append(element('span', 'ai-spinner'), element('span', '', 'AI 正在识别豆卡并生成专属冲煮配方...'));
+      card.append(p);
+    } else if (b.ai_status === 'error') {
+      card.append(element('p', 'ai-error', '识别失败：' + (b.ai_error || '请点重新识别')));
+    }
+    if (b.art_status === 'pending') {
+      const p = element('div', 'ai-pending');
+      p.append(element('span', 'ai-spinner'), element('span', '', 'AI 正在研判风味并绘制手绘插画（约 25 秒）...'));
+      card.append(p);
+    } else if (b.art_status === 'error') {
+      card.append(element('p', 'ai-error', '插画绘制失败：' + (b.art_error || '请点重试')));
+    }
+    if (b.ai_status !== 'pending' && b.recipe) {
+      const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');
+      box.append(element('span', 'ai-next-label', b.recipe_note ? '全站共享共创配方' : 'AI 推荐起始配方'));
+      if (b.recipe_note) box.append(element('p', 'bean-evolve-note', b.recipe_note));
+      for (const [k, v] of [['粉量', r.dose_g && `${r.dose_g}g`], ['水量', r.water_g && `${r.water_g}g`], ['比例', r.ratio], ['水温', r.temp_c], ['时长', r.target_time], ['粗细', r.grind]]) {
+        if (!v) continue;
+        const sp = document.createElement('span');
+        sp.append(element('b', '', v), document.createTextNode(' ' + k));
+        grid.append(sp);
+      }
+      box.append(grid);
+      if (r.steps?.length) {
+        const ol = document.createElement('ol');
+        for (const s of r.steps) ol.append(element('li', '', s));
+        box.append(ol);
+      }
+      if (r.tip) box.append(element('p', 'bean-tip', r.tip));
+      card.append(box);
+    }
+
+    const foot = element('div', 'bean-foot');
+    if (!b.active) {
+      foot.append(beanActionBtn('check', '设为正在喝', async () => {
+        try { await api(`/api/beans/${b.id}/activate`, {}); toast(`已将「${b.name}」设为正在喝`); await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      }));
+    }
+    foot.append(beanActionBtn('camera', b.has_image ? '换图' : '拍卡', () => {
+      uploadTargetBeanId = b.id; $('bean-file').value = ''; $('bean-file').click();
+    }));
+    if (b.art_status !== 'pending') {
+      foot.append(beanActionBtn('brush', b.has_art ? '重绘插画' : '绘插画', async () => {
+        try { await api(`/api/beans/${b.id}/illustrate`, {}); toast('开始研判风味并绘制手绘插画...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      }));
+    }
+    foot.append(beanActionBtn(null, b.weight_g ? `库存 ${b.weight_g}g` : '记整袋克重', async () => {
+      const raw = prompt('输入这袋豆子的初始净重（克，如 200）：', b.weight_g != null ? String(b.weight_g) : '200');
+      if (raw === null) return;
+      const val = raw.trim() === '' ? null : Number(raw.trim());
+      if (val !== null && (!Number.isFinite(val) || val <= 0 || val > 5000)) { toast('请输入 1–5000 之间的克数'); return; }
+      try { await api(`/api/beans/${b.id}`, {weight_g: val}); toast('库存克重已更新'); await forceRefresh(); renderBeans(); }
+      catch (err) { toast(err.message); }
+    }));
+    if (b.ai_status !== 'pending') {
+      foot.append(beanActionBtn('spark', b.recipe ? '重算' : '识别', async () => {
+        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在重新识别豆卡与生成配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
+        catch (err) { toast(err.message); }
+      }));
+    }
+    card.append(foot);
+    container.append(card);
+  }
+}
+
+function applyGuestProfile(prof) {
+  if (!prof || typeof prof !== 'object') return;
+  guestInfo = {...guestInfo, ...prof};
+  guestName = guestInfo.name || guestName;
+  if (guestInfo.client_id) {
+    try { localStorage.setItem(GUEST_ID_KEY, guestInfo.client_id); } catch {}
+  }
+  if (guestInfo.custom && guestInfo.name) {
+    try { localStorage.setItem(AUTHOR_KEY, guestInfo.name); } catch {}
+  }
+  const lbl = $('guest-label'), btn = $('guest-btn');
+  if (lbl) lbl.textContent = guestName;
+  if (btn) {
+    btn.classList.toggle('named', Boolean(guestInfo.custom));
+    btn.title = guestInfo.custom ? `当前昵称：${guestName}（点此修改）` : '点此设置我的昵称';
+  }
+}
+
+function closeGuestSheet() {
+  const bd = $('guest-sheet-backdrop');
+  if (!bd) return;
+  bd.hidden = true;
+  bd.setAttribute('aria-hidden', 'true');
+}
+
+function openGuestSheet() {
+  const bd = $('guest-sheet-backdrop'), inp = $('guest-nick-input');
+  if (!bd || !inp) return;
+  inp.value = guestInfo.custom ? guestInfo.name : '';
+  inp.placeholder = guestInfo.ip_name ? `当前默认：${guestInfo.ip_name}` : '例如：阿明、Helena';
+  const row = $('guest-claim-row'), chk = $('guest-claim-ip'), lbl = $('guest-claim-label');
+  const cnt = Number(guestInfo.claimable_ip_count || 0);
+  if (row && chk && lbl) {
+    if (cnt > 0 && guestInfo.ip_name) {
+      row.hidden = false;
+      chk.checked = false;
+      lbl.textContent = `同时将历史「${guestInfo.ip_name}」（${cnt} 条）归并到我名下`;
+    } else {
+      row.hidden = true;
+      chk.checked = false;
+    }
+  }
+  bd.hidden = false;
+  bd.setAttribute('aria-hidden', 'false');
+  setTimeout(() => { try { inp.focus({preventScroll: true}); } catch { inp.focus(); } }, 40);
+}
+
+if ($('guest-btn')) {
+  $('guest-btn').addEventListener('click', openGuestSheet);
+  $('guest-sheet-close').addEventListener('click', closeGuestSheet);
+  $('guest-sheet-backdrop').addEventListener('click', ev => { if (ev.target === $('guest-sheet-backdrop')) closeGuestSheet(); });
+  $('guest-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const btn = $('guest-save-btn');
+    const nickname = ($('guest-nick-input').value || '').trim();
+    const claimIp = Boolean($('guest-claim-ip')?.checked);
+    btn.disabled = true;
+    try {
+      const prof = await api('/api/guest', {
+        nickname,
+        claim_comment_ids: [...myCommentIds],
+        claim_ip_legacy: claimIp,
+      });
+      applyGuestProfile(prof);
+      closeGuestSheet();
+      const n = Number(prof.updated_comments || 0);
+      toast(nickname ? (n > 0 ? `昵称已设为「${prof.name}」，同步了 ${n} 条历史记录` : `昵称已设为「${prof.name}」`) : `已恢复默认名称「${prof.name}」`);
+      await forceRefresh();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+(async () => {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const key = fragment.get('key');
+  if (key) {
+    history.replaceState(null, '', location.pathname);
+    try { await login(key); return; }
+    catch (error) { showLogin(); $('login-error').textContent = error.message; return; }
+  }
+  await bootstrapLoad();
+})();

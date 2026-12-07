@@ -1,0 +1,667 @@
+'use strict';
+let showGhostCurve = true;
+let pacerTimer = 0;
+
+function stopPacer() {
+  if (pacerTimer) { clearInterval(pacerTimer); pacerTimer = 0; }
+}
+
+function parseClockSec(str) {
+  const m = String(str || '').match(/^(\d{1,2}):(\d{2})$/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function parseStepsToTimeline(steps) {
+  if (!Array.isArray(steps) || !steps.length) return [];
+  const segs = [];
+  let prevEnd = 0, prevG = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const s = String(steps[i] || '');
+    const times = [...s.matchAll(/(\d{1,2}:\d{2})/g)].map(m => parseClockSec(m[1])).filter(v => v != null);
+    const gramsM = [...s.matchAll(/(?:累计|至|到|约)\s*(\d+(?:\.\d+)?)\s*(?:克|g)/gi)].map(m => Number(m[1]));
+    const fallbackG = gramsM.length ? gramsM[gramsM.length - 1] : ((s.match(/(\d+(?:\.\d+)?)\s*(?:克|g)(?!\/)/i) || [])[1] ? Number(s.match(/(\d+(?:\.\d+)?)\s*(?:克|g)(?!\/)/i)[1]) : 0);
+    const targetG = Math.max(prevG, fallbackG || 0);
+    if (!targetG) continue;
+    const flowM = s.match(/(?:每秒|约)\s*(\d+(?:\.\d+)?)\s*(?:克|g)|(\d+(?:\.\d+)?)\s*g\/s/i);
+    let flow = flowM ? Number(flowM[1] || flowM[2]) : 4.0;
+    const startS = times.length ? Math.max(prevEnd, times[0]) : prevEnd;
+    let pourEndS = times.length >= 2 ? times[1] : Math.round(startS + Math.max(8, (targetG - prevG) / Math.max(1.5, flow)));
+    let holdEndS = times.length >= 3 ? times[times.length - 1] : (i === steps.length - 1 ? pourEndS + 35 : pourEndS + 15);
+    if (pourEndS <= startS) pourEndS = startS + Math.max(8, Math.round((targetG - prevG) / Math.max(1.5, flow)));
+    if (holdEndS < pourEndS) holdEndS = pourEndS;
+    if (!flowM && pourEndS > startS) flow = Number(((targetG - prevG) / (pourEndS - startS)).toFixed(1));
+    const style = /闷蒸/.test(s) ? 'center_spiral' : (/中心/.test(s) ? 'center_steady' : (/小圈|绕圈/.test(s) ? 'tight_spiral' : 'gentle_pour'));
+    const label = i === 0 && /闷蒸/.test(s) ? '闷蒸' : (i === 0 ? '一段' : (i === 1 ? '二段' : (i === 2 ? '三段' : `第${i + 1}段`)));
+    segs.push({label, start_s: startS, pour_end_s: pourEndS, hold_end_s: holdEndS, target_g: targetG, flow_gps: flow, style});
+    prevEnd = holdEndS;
+    prevG = targetG;
+  }
+  return segs;
+}
+
+function getCoachingTimeline(review) {
+  const nr = review?.next_recipe;
+  if (!nr) return [];
+  if (Array.isArray(nr.timeline) && nr.timeline.length >= 1) {
+    return nr.timeline.filter(x => x && Number(x.target_g) > 0);
+  }
+  return parseStepsToTimeline(nr.steps);
+}
+
+function buildGhostSeries(tl, metricMode) {
+  if (!tl.length) return [];
+  const pts = [];
+  let prevG = 0;
+  if (metricMode === 'w') {
+    pts.push({t: 0, v: 0});
+    for (const s of tl) {
+      if (s.start_s > pts[pts.length - 1].t) pts.push({t: s.start_s, v: prevG});
+      pts.push({t: s.pour_end_s, v: s.target_g, mark: `${Math.round(s.target_g)}g`});
+      if (s.hold_end_s > s.pour_end_s) pts.push({t: s.hold_end_s, v: s.target_g});
+      prevG = s.target_g;
+    }
+  } else {
+    pts.push({t: 0, v: 0});
+    for (const s of tl) {
+      const rate = s.flow_gps || Number(((s.target_g - prevG) / Math.max(1, s.pour_end_s - s.start_s)).toFixed(1));
+      pts.push({t: s.start_s, v: 0}, {t: s.start_s, v: rate}, {t: s.pour_end_s, v: rate, mark: `${rate}g/s`}, {t: s.pour_end_s, v: 0});
+      if (s.hold_end_s > s.pour_end_s) pts.push({t: s.hold_end_s, v: 0});
+      prevG = s.target_g;
+    }
+  }
+  return pts;
+}
+
+function renderTriageBars(triage) {
+  if (!triage || triage.bloom_score == null) return null;
+  const wrap = element('div', 'triage-bars');
+  const items = [
+    ['闷蒸', triage.bloom_score],
+    ['稳流', triage.flow_stability],
+    ['收尾', triage.finish_cleanliness],
+  ];
+  for (const [label, sc] of items) {
+    const val = Math.max(1, Math.min(5, Number(sc) || 3));
+    const cell = element('div', 'triage-cell');
+    const head = element('div', 'triage-head');
+    head.append(element('span', '', label), element('b', '', `${val}/5`));
+    const track = element('div', 'triage-track');
+    const fill = element('div', 'triage-fill' + (val <= 2 ? ' low' : ''));
+    fill.style.width = `${val * 20}%`;
+    track.append(fill);
+    cell.append(head, track);
+    wrap.append(cell);
+  }
+  return wrap;
+}
+
+function pacerStateAt(tl, sec) {
+  let prevG = 0;
+  for (let i = 0; i < tl.length; i++) {
+    const s = tl[i];
+    if (sec <= s.hold_end_s || i === tl.length - 1) {
+      const pourDur = Math.max(1, s.pour_end_s - s.start_s);
+      const holdDur = Math.max(0, s.hold_end_s - s.pour_end_s);
+      const rate = s.flow_gps || Number(((s.target_g - prevG) / pourDur).toFixed(1));
+      if (sec < s.start_s) {
+        return {
+          idx: i, pouring: false, g: prevG, flow: 0, seg: s, segFrac: 0, phaseFrac: 0,
+          remS: Math.ceil(s.start_s - sec), badge: `准备 ${s.label}`,
+          action: `${Math.ceil(s.start_s - sec)}秒后起手注水`,
+        };
+      }
+      if (sec <= s.pour_end_s) {
+        const frac = Math.min(1, Math.max(0, (sec - s.start_s) / pourDur));
+        const rem = Math.max(0, Math.ceil(s.pour_end_s - sec));
+        const styleText = {
+          center_spiral: '中心缓绕润湿',
+          tight_spiral: '贴近液面绕小圈',
+          center_steady: '中心细流稳注',
+          gentle_pour: '压低壶嘴轻柔慢绕',
+        }[s.style] || '轻柔稳定绕圈';
+        const segTotal = Math.max(1, s.hold_end_s - s.start_s);
+        return {
+          idx: i, pouring: true, g: prevG + (s.target_g - prevG) * frac, flow: rate, seg: s,
+          segFrac: Math.min(1, (sec - s.start_s) / segTotal), phaseFrac: frac, remS: rem,
+          badge: `正在注水 · ${s.label}`,
+          action: `${styleText}至 ${Math.round(s.target_g)}g（还剩 ${rem} 秒停手）`,
+        };
+      }
+      const holdFrac = holdDur > 0 ? Math.min(1, Math.max(0, (sec - s.pour_end_s) / holdDur)) : 1;
+      const rem = Math.max(0, Math.ceil(s.hold_end_s - sec));
+      const isBloom = i === 0 && /闷蒸/.test(s.label || '');
+      const isLast = i === tl.length - 1;
+      const segTotal = Math.max(1, s.hold_end_s - s.start_s);
+      const nextLbl = !isLast ? tl[i + 1].label : '';
+      return {
+        idx: i, pouring: false, g: s.target_g, flow: 0, seg: s,
+        segFrac: Math.min(1, (sec - s.start_s) / segTotal), phaseFrac: holdFrac, remS: rem,
+        badge: isLast ? '静待滴滤收尾' : (isBloom ? '停水闷蒸排气' : '停水等液面回落'),
+        action: isLast
+          ? (rem > 0 ? `不用再倒水，静待约 ${rem} 秒滴完` : '滴滤完成，移杯享用')
+          : `停手等水位下落 · ${rem} 秒后进${nextLbl}`,
+      };
+    }
+    prevG = s.target_g;
+  }
+  const last = tl[tl.length - 1];
+  return {
+    idx: tl.length - 1, pouring: false, g: last.target_g, flow: 0, seg: last,
+    segFrac: 1, phaseFrac: 1, remS: 0, badge: '冲煮完成', action: '滴滤完成，移杯享用',
+  };
+}
+
+function drawDripperSvg(svgEl, state, sec, maxG) {
+  const cx = 50, cy = 50;
+  let ribs = '';
+  for (let k = 0; k < 12; k++) {
+    const a = (k * Math.PI) / 6;
+    const x1 = (cx + Math.cos(a) * 32).toFixed(1), y1 = (cy + Math.sin(a) * 32).toFixed(1);
+    const x2 = (cx + Math.cos(a) * 43).toFixed(1), y2 = (cy + Math.sin(a) * 43).toFixed(1);
+    ribs += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#d5d8cc" stroke-width="1.2" stroke-linecap="round"/>`;
+  }
+  const fillRatio = Math.min(1, Math.max(0.15, (state.g || 0) / Math.max(60, maxG || 300)));
+  const waterR = state.pouring ? (22 + fillRatio * 10) : (21 + fillRatio * 7 * (1 - 0.35 * (state.phaseFrac || 0)));
+  let inner = `<circle cx="${cx}" cy="${cy}" r="45" fill="#fffef9" stroke="#c5cbbd" stroke-width="1.6"/>`
+    + ribs
+    + `<circle cx="${cx}" cy="${cy}" r="33" fill="#f3f1e9" stroke="#d5d8cc" stroke-width="1"/>`
+    + `<circle cx="${cx}" cy="${cy}" r="30" fill="#6b4b35" opacity="0.16"/>`
+    + `<circle cx="${cx}" cy="${cy}" r="${waterR.toFixed(1)}" fill="${state.pouring ? '#385b43' : '#b8763e'}" opacity="${state.pouring ? '0.14' : '0.11'}"/>`;
+
+  const style = state.seg?.style || 'tight_spiral';
+  const guideR = style === 'center_steady' ? 5 : (style === 'center_spiral' ? 14 : 18);
+  inner += `<circle cx="${cx}" cy="${cy}" r="${guideR}" fill="none" stroke="#9aa895" stroke-width="1" stroke-dasharray="2.5 3"/>`;
+
+  if (state.pouring) {
+    const rad = style === 'center_steady'
+      ? 2.5 + 1.5 * Math.sin(sec * 3)
+      : (style === 'tight_spiral' ? 9 + 7 * Math.sin(sec * 1.9) : 8 + 10 * Math.sin(sec * 1.6));
+    const ang = sec * 3.0;
+    const px = cx + Math.cos(ang) * rad;
+    const py = cy + Math.sin(ang) * rad;
+    const rip1 = 6 + ((sec * 14) % 10);
+    const ripOp = Math.max(0.08, 0.55 - (rip1 - 6) * 0.045);
+    const dotR = Math.min(6.2, Math.max(3.8, 2.8 + (state.flow || 4) * 0.4));
+    inner += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${rip1.toFixed(1)}" fill="none" stroke="#385b43" stroke-width="1.3" opacity="${ripOp.toFixed(2)}"/>`
+      + `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(dotR + 3).toFixed(1)}" fill="#385b43" opacity="0.2"/>`
+      + `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${dotR.toFixed(1)}" fill="#385b43" stroke="#fffef9" stroke-width="1.6"/>`;
+  } else {
+    const pulse = 10 + 5 * Math.sin(sec * 2.2);
+    inner += `<circle cx="${cx}" cy="${cy}" r="${pulse.toFixed(1)}" fill="none" stroke="#c27d38" stroke-width="1.5" opacity="0.65"/>`
+      + `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#c27d38" opacity="0.85"/>`;
+  }
+  svgEl.innerHTML = inner;
+}
+
+function _holdShortVerb(idx, total, label) {
+  if (idx === total - 1) return '滤';
+  if (idx === 0 && /闷蒸/.test(label || '')) return '闷';
+  return '停';
+}
+
+function _holdFullVerb(idx, total, label) {
+  if (idx === total - 1) return '滴滤';
+  if (idx === 0 && /闷蒸/.test(label || '')) return '闷蒸';
+  return '停水';
+}
+
+function _segDetailText(tl, idx) {
+  const s = tl[idx];
+  const pourDur = Math.max(1, Math.round(s.pour_end_s - s.start_s));
+  const holdDur = Math.max(0, Math.round(s.hold_end_s - s.pour_end_s));
+  const prevG = idx > 0 ? tl[idx - 1].target_g : 0;
+  const flow = s.flow_gps || Number(((s.target_g - prevG) / Math.max(1, pourDur)).toFixed(1));
+  const holdPart = holdDur > 0 ? ` · ${_holdFullVerb(idx, tl.length, s.label)} ${holdDur}秒` : '';
+  return `${s.label}（${duration(s.start_s * 1000)}起）· 注水 ${pourDur}秒至 ${Math.round(s.target_g)}g（${flow}g/s）${holdPart}`;
+}
+
+function _vizNavIcon(kind) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'ic');
+  s.setAttribute('aria-hidden', 'true');
+  if (kind === 'play') {
+    const p = document.createElementNS(SVG_NS, 'polygon');
+    p.setAttribute('points', '6 4 20 12 6 20 6 4');
+    s.append(p);
+  } else if (kind === 'pause') {
+    for (const x of [6, 14]) {
+      const r = document.createElementNS(SVG_NS, 'rect');
+      r.setAttribute('x', String(x)); r.setAttribute('y', '4'); r.setAttribute('width', '4'); r.setAttribute('height', '16');
+      s.append(r);
+    }
+  } else if (kind === 'reset') {
+    const p1 = document.createElementNS(SVG_NS, 'path');
+    p1.setAttribute('d', 'M3 12a9 9 0 1 0 3-6.7L3 8');
+    const p2 = document.createElementNS(SVG_NS, 'polyline');
+    p2.setAttribute('points', '3 3 3 8 8 8');
+    s.append(p1, p2);
+  } else {
+    const p = document.createElementNS(SVG_NS, 'polyline');
+    p.setAttribute('points', kind === 'prev' ? '15 18 9 12 15 6' : '9 18 15 12 9 6');
+    s.append(p);
+  }
+  return s;
+}
+
+function renderRecipeVisualizer(nextBox, tl, stepListEl) {
+  stopPacer();
+  if (!tl.length) return;
+  const totalS = Math.max(30, tl[tl.length - 1].hold_end_s);
+  const maxG = Math.max(60, tl[tl.length - 1].target_g);
+  const many = tl.length >= 5;
+  const viz = element('div', 'viz-wrap');
+
+  const top = element('div', 'viz-top');
+  top.append(element('span', 'viz-sub', `分段节奏 · ${tl.length}段 · ${Math.round(maxG)}g / ${duration(totalS * 1000)}`));
+  const paceBtn = element('button', 'viz-demo-btn');
+  paceBtn.type = 'button';
+  const paceBtnLbl = element('span', '', '领航冲煮');
+  paceBtn.append(_vizNavIcon('play'), paceBtnLbl);
+  top.append(paceBtn);
+  viz.append(top);
+
+  const legend = element('div', 'viz-legend');
+  const kPour = element('span', 'viz-key');
+  kPour.append(element('i', 'viz-sw viz-sw-pour'), document.createTextNode('注水（克重）'));
+  const kHold = element('span', 'viz-key');
+  kHold.append(element('i', 'viz-sw viz-sw-hold'), document.createTextNode('停水 / 滴滤（秒）'));
+  legend.append(kPour, kHold);
+  viz.append(legend);
+
+  const bar = element('div', 'viz-bar' + (many ? ' multi' : '') + (tl.length === 3 ? ' odd3' : ''));
+  const segEls = [];
+  let activeIdx = 0;
+
+  for (let i = 0; i < tl.length; i++) {
+    const s = tl[i];
+    const pourDur = Math.max(3, s.pour_end_s - s.start_s);
+    const holdDur = Math.max(0, s.hold_end_s - s.pour_end_s);
+    const group = element('button', 'viz-seg');
+    group.type = 'button';
+    if (!many) group.style.flex = String(pourDur + holdDur);
+    group.setAttribute('aria-label', _segDetailText(tl, i));
+    group.title = _segDetailText(tl, i);
+    const track = element('div', 'viz-seg-track');
+    const pEl = element('span', 'viz-pour');
+    pEl.style.flex = String(pourDur);
+    pEl.textContent = `${Math.round(s.target_g)}g`;
+    track.append(pEl);
+    if (holdDur > 0) {
+      const hEl = element('span', 'viz-hold');
+      hEl.style.flex = String(holdDur);
+      hEl.textContent = `${_holdShortVerb(i, tl.length, s.label)}${Math.round(holdDur)}s`;
+      track.append(hEl);
+    }
+    const cap = element('span', 'viz-cap', `${s.label} ${duration(s.start_s * 1000)}`);
+    group.append(track, cap);
+    group.addEventListener('click', () => onPickSeg(i));
+    bar.append(group);
+    segEls.push(group);
+  }
+  viz.append(bar);
+
+  const inspect = element('div', 'viz-inspect');
+  inspect.hidden = true;
+  const inspectText = element('span', 'viz-inspect-text', _segDetailText(tl, 0));
+  inspect.append(inspectText);
+  viz.append(inspect);
+
+  const stage = element('div', 'pacer-stage');
+  stage.hidden = true;
+  const main = element('div', 'pacer-main');
+  const dsvg = document.createElementNS(SVG_NS, 'svg');
+  dsvg.setAttribute('viewBox', '0 0 100 100');
+  dsvg.setAttribute('class', 'pacer-svg');
+  dsvg.setAttribute('aria-hidden', 'true');
+
+  const hud = element('div', 'pacer-hud');
+  const badge = element('span', 'pacer-badge', '准备注水');
+  const scaleRow = element('div', 'pacer-scale');
+  const pTime = element('strong', 'pacer-time', '0:00');
+  const pGramWrap = element('span', 'pacer-gram');
+  const pGramNum = element('b', '', '0.0');
+  pGramWrap.append(pGramNum, element('small', '', 'g'));
+  const pFlowWrap = element('span', 'pacer-flow');
+  const pFlowNum = element('b', '', '0.0');
+  pFlowWrap.append(pFlowNum, element('small', '', 'g/s'));
+  scaleRow.append(pTime, pGramWrap, pFlowWrap);
+
+  const pAct = element('p', 'pacer-act', '');
+  const segBar = element('div', 'pacer-seg-bar');
+  const segFill = element('i', '');
+  segBar.append(segFill);
+  hud.append(badge, scaleRow, pAct, segBar);
+  main.append(dsvg, hud);
+
+  const foot = element('div', 'pacer-foot');
+  const scrub = document.createElement('input');
+  scrub.type = 'range';
+  scrub.className = 'pacer-scrub';
+  scrub.min = '0';
+  scrub.max = String(totalS);
+  scrub.step = '0.5';
+  scrub.value = '0';
+  scrub.setAttribute('aria-label', '演示进度');
+
+  const ctrl = element('div', 'pacer-ctrl');
+  const btnPlay = element('button', 'viz-ctl-btn');
+  btnPlay.type = 'button';
+  btnPlay.setAttribute('aria-label', '暂停演示');
+  btnPlay.append(_vizNavIcon('pause'));
+  const speedSeg = element('div', 'pacer-speeds');
+  speedSeg.setAttribute('role', 'group');
+  speedSeg.setAttribute('aria-label', '演示倍速');
+  const SPEEDS = [[1, '1x', '1倍实速'], [3, '3x', '3倍节奏'], [6, '6x', '6倍速览']];
+  const speedBtns = SPEEDS.map(([val, lbl, tip]) => {
+    const b = element('button', 'pacer-spd', lbl);
+    b.type = 'button';
+    b.title = tip;
+    b.setAttribute('aria-pressed', String(val === 1));
+    speedSeg.append(b);
+    return [val, b];
+  });
+  const btnReset = element('button', 'viz-ctl-btn');
+  btnReset.type = 'button';
+  btnReset.setAttribute('aria-label', '重播演示');
+  btnReset.append(_vizNavIcon('reset'));
+  ctrl.append(btnPlay, scrub, speedSeg, btnReset);
+  foot.append(ctrl);
+  stage.append(main, foot);
+  viz.append(stage);
+
+  let sec = 0, running = false, speed = 1;
+  function setPlayBtn(isRun) {
+    btnPlay.replaceChildren(_vizNavIcon(isRun ? 'pause' : 'play'));
+    btnPlay.setAttribute('aria-label', isRun ? '暂停演示' : '继续演示');
+  }
+  function highlightSeg(idx, showDetail = false) {
+    activeIdx = idx;
+    segEls.forEach((el, k) => {
+      el.classList.toggle('active', k === idx);
+      el.classList.toggle('done', !stage.hidden && k < idx);
+    });
+    inspectText.textContent = _segDetailText(tl, idx);
+    if (showDetail) inspect.hidden = false;
+    if (stepListEl) {
+      const sameCount = stepListEl.children.length === tl.length;
+      [...stepListEl.children].forEach((li, k) => li.classList.toggle('active', sameCount && k === idx));
+    }
+  }
+  function updatePacerUi() {
+    const st = pacerStateAt(tl, sec);
+    pTime.textContent = duration(sec * 1000);
+    pGramNum.textContent = st.g.toFixed(1);
+    pFlowNum.textContent = st.flow.toFixed(1);
+    badge.textContent = st.badge;
+    badge.className = 'pacer-badge ' + (st.pouring ? 'pouring' : 'holding');
+    pAct.textContent = st.action;
+    pAct.classList.toggle('soon', !st.pouring && st.remS > 0 && st.remS <= 3 && st.idx < tl.length - 1);
+    segFill.style.width = `${Math.round((st.phaseFrac || 0) * 100)}%`;
+    segFill.className = st.pouring ? 'pouring' : 'holding';
+    scrub.value = String(sec.toFixed(1));
+    highlightSeg(st.idx, false);
+    drawDripperSvg(dsvg, st, sec, maxG);
+  }
+  function startLoop() {
+    stopPacer();
+    running = true;
+    setPlayBtn(true);
+    pacerTimer = setInterval(() => {
+      sec = Math.min(totalS, sec + 0.1 * speed);
+      updatePacerUi();
+      if (sec >= totalS) { stopPacer(); running = false; setPlayBtn(false); }
+    }, 100);
+  }
+  function onPickSeg(idx) {
+    if (!stage.hidden) {
+      sec = tl[idx].start_s;
+      updatePacerUi();
+      return;
+    }
+    highlightSeg(idx, true);
+  }
+
+  paceBtn.addEventListener('click', () => {
+    if (!stage.hidden) {
+      stopPacer(); running = false; stage.hidden = true;
+      paceBtn.classList.remove('open');
+      paceBtnLbl.textContent = '领航冲煮';
+      highlightSeg(activeIdx, false);
+      return;
+    }
+    stage.hidden = false;
+    inspect.hidden = true;
+    paceBtn.classList.add('open');
+    paceBtnLbl.textContent = '收起演示';
+    sec = 0;
+    updatePacerUi();
+    startLoop();
+  });
+  btnPlay.addEventListener('click', () => {
+    if (running) { stopPacer(); running = false; setPlayBtn(false); }
+    else { if (sec >= totalS) sec = 0; startLoop(); }
+  });
+  scrub.addEventListener('input', () => {
+    sec = Number(scrub.value) || 0;
+    updatePacerUi();
+  });
+  for (const [val, b] of speedBtns) {
+    b.addEventListener('click', () => {
+      speed = val;
+      for (const [v, ob] of speedBtns) ob.setAttribute('aria-pressed', String(v === val));
+    });
+  }
+  btnReset.addEventListener('click', () => { sec = 0; updatePacerUi(); if (!running) startLoop(); });
+
+  nextBox.append(viz);
+}
+
+function renderReview(data) {
+  const sec = $('ai-section');
+  const body = $('ai-body');
+  const meta = $('ai-meta');
+  const rerun = $('ai-rerun');
+  const rv = data.ai_review;
+  if (data.practice || (!data.ai_enabled && !rv)) {
+    sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+  body.replaceChildren();
+  const limitReached = Boolean(rv && rv.max_runs > 0 && rv.run_count >= rv.max_runs);
+  const running = data.status === 'running';
+  if (!rv) {
+    meta.textContent = 'GEMINI 4 NEON';
+    rerun.hidden = true;
+    if (running) {
+      const box = element('div', 'ai-pending');
+      box.append(element('span', '', '冲煮结束后 Leon 将自动分析曲线并给出下一杯建议。'));
+      body.append(box);
+    } else {
+      const btn = element('button', 'primary ai-trigger', '请 Leon 看这杯曲线');
+      btn.type = 'button';
+      btn.addEventListener('click', () => triggerReview(data.id));
+      body.append(btn);
+    }
+    return;
+  }
+  const tag = rv.model
+    ? rv.model.replace(/^gpt-/i, '').replace(/^gemini-/i, 'GEMINI ').replace(/-/g, ' ').toUpperCase()
+    : 'GEMINI 4 NEON';
+  meta.textContent = rv.effort ? `${tag} · ${rv.effort}` : tag;
+  rerun.hidden = !data.ai_enabled || rv.status === 'pending' || running || limitReached;
+  rerun.disabled = false;
+
+  if (rv.status === 'pending') {
+    if (rv.triage && typeof renderTriageBars === 'function') {
+      const tb = renderTriageBars(rv.triage);
+      if (tb) body.append(tb);
+    }
+    const box = element('div', 'ai-pending');
+    box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在结合曲线、豆卡与品鉴琢磨下一壶...'));
+    body.append(box);
+    return;
+  }
+  if (rv.status === 'skipped') {
+    body.append(element('p', 'muted-sm', rv.summary || '识别为非正式手冲，已自动省去深度点评；如需点评请点右上角重评。'));
+    return;
+  }
+  if (rv.status === 'error') {
+    body.append(element('p', 'ai-error', '点评暂时失败：' + (rv.error || '请稍后重试')));
+    return;
+  }
+
+  const nr = rv.next_recipe;
+  if (nr && (nr.focus || (nr.steps && nr.steps.length))) {
+    const nextBox = element('div', 'ai-next');
+    nextBox.append(element('span', 'ai-next-label', '下一杯照着冲'));
+    if (nr.focus) nextBox.append(element('p', 'ai-next-focus', nr.focus));
+    if (nr.params) nextBox.append(element('p', 'ai-next-params', nr.params));
+    let ol = null;
+    if (nr.steps && nr.steps.length) {
+      ol = document.createElement('ol');
+      for (const step of nr.steps) ol.append(element('li', '', step));
+    }
+    const tl = typeof getCoachingTimeline === 'function' ? getCoachingTimeline(rv) : [];
+    if (tl.length && typeof renderRecipeVisualizer === 'function') renderRecipeVisualizer(nextBox, tl, ol);
+    if (ol) nextBox.append(ol);
+    body.append(nextBox);
+  } else if (rv.next_steps && rv.next_steps.length) {
+    const nextBox = element('div', 'ai-next');
+    nextBox.append(element('span', 'ai-next-label', '下一杯调优'));
+    const ul = document.createElement('ul');
+    for (const step of rv.next_steps) ul.append(element('li', '', step));
+    nextBox.append(ul);
+    body.append(nextBox);
+  }
+
+  const ta = rv.taste_adjustments || {};
+  const fb = (brew.taste_feedback || '').trim();
+  const hasTasteTips = Boolean(ta.if_sour_or_weak || ta.if_bitter_or_astringent);
+  if (hasTasteTips || fb) {
+    const opts = [
+      {key: 'sour_weak', label: '偏酸 / 淡', tip: ta.if_sour_or_weak || '下杯可适当提温 2°C 或延长闷蒸 5 秒，拉高甜感与醇厚度。'},
+      {key: 'balanced', label: '均衡刚好', tip: '这杯风味已落进甜区，下杯先稳住这套参数做复现，或按上方建议微调提香。'},
+      {key: 'bitter_astringent', label: '偏苦 / 涩', tip: ta.if_bitter_or_astringent || '下杯可降温 2°C、放低放柔后段水流，减少细粉扰动与尾段涩感。'},
+    ];
+    const box = element('div', 'ai-taste');
+    const head = element('div', 'ai-taste-head');
+    head.append(
+      element('span', 'ai-next-label', '按喝到的味道微调'),
+      element('span', 'ai-taste-hint', fb ? '已记为下杯参照' : '点选作为下杯参照'),
+    );
+    box.append(head);
+
+    const bar = element('div', 'taste-cal-bar');
+    for (const o of opts) {
+      const active = fb === o.key;
+      const btn = element('button', 'taste-cal-btn' + (active ? ' active' : ''));
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(active));
+      if (active) btn.append(svgIcon('check', false));
+      btn.append(element('span', '', o.label));
+      btn.addEventListener('click', () => selectTasteFeedback(brew.id, active ? '' : o.key, o.label));
+      bar.append(btn);
+    }
+    box.append(bar);
+
+    const picked = opts.find(o => o.key === fb);
+    if (picked) {
+      const panel = element('div', 'taste-cal-panel');
+      panel.append(element('p', 'taste-cal-tip', picked.tip));
+      if (brew.ai_enabled) {
+        const foot = element('div', 'taste-cal-foot');
+        const recal = element('button', 'quiet-btn copy-btn taste-recal-btn');
+        recal.type = 'button';
+        recal.append(svgIcon('spark', false), element('span', '', '按此重算下一杯'));
+        recal.addEventListener('click', () => triggerReview(brew.id));
+        foot.append(recal);
+        panel.append(foot);
+      }
+      box.append(panel);
+    } else {
+      for (const o of [opts[0], opts[2]]) {
+        if ((o.key === 'sour_weak' && !ta.if_sour_or_weak) || (o.key === 'bitter_astringent' && !ta.if_bitter_or_astringent)) continue;
+        const r = element('button', 'ai-taste-row ai-taste-pick');
+        r.type = 'button';
+        r.append(element('span', 'ai-taste-tag', o.label), element('span', 'ai-taste-text', o.tip));
+        r.addEventListener('click', () => selectTasteFeedback(brew.id, o.key, o.label));
+        box.append(r);
+      }
+    }
+    body.append(box);
+  }
+
+  const hasDiag = Boolean(rv.summary || (rv.diagnosis && rv.diagnosis.length) || rv.triage);
+  if (hasDiag) {
+    const fold = document.createElement('details');
+    fold.className = 'ai-fold';
+    const sum = document.createElement('summary');
+    sum.className = 'ai-fold-head';
+    const left = element('span', 'ai-fold-left');
+    left.append(element('span', 'ai-fold-title', '这壶点评'));
+    if (rv.extraction_tendency) left.append(element('span', 'ai-tendency', rv.extraction_tendency));
+    const chev = document.createElementNS(SVG_NS, 'svg');
+    chev.setAttribute('class', 'ic ai-fold-chev');
+    chev.setAttribute('viewBox', '0 0 24 24');
+    chev.setAttribute('aria-hidden', 'true');
+    const pl = document.createElementNS(SVG_NS, 'polyline');
+    pl.setAttribute('points', '6 9 12 15 18 9');
+    chev.append(pl);
+    sum.append(left, chev);
+    fold.append(sum);
+
+    const inner = element('div', 'ai-fold-body');
+    if (rv.triage && typeof renderTriageBars === 'function') {
+      const tb = renderTriageBars(rv.triage);
+      if (tb) inner.append(tb);
+    }
+    if (rv.summary) inner.append(element('p', 'ai-summary', rv.summary));
+    if (rv.diagnosis && rv.diagnosis.length) {
+      const ul = element('ul', 'ai-list');
+      for (const line of rv.diagnosis) ul.append(element('li', '', line));
+      inner.append(ul);
+    }
+    fold.append(inner);
+    body.append(fold);
+  }
+}
+
+async function selectTasteFeedback(id, value, label) {
+  if (!current || current.id !== id) return;
+  const prev = current.taste_feedback || '';
+  current.taste_feedback = value;
+  renderReview(current);
+  try {
+    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1`, {taste_feedback: value}));
+    detailCache.set(id, data);
+    if (current && current.id === id) setDetail(data, false);
+    toast(value ? `已记为「${label}」，下杯将以此参照调整` : '已取消味道标记');
+  } catch (error) {
+    if (current && current.id === id) {
+      current.taste_feedback = prev;
+      renderReview(current);
+    }
+    toast(error.message);
+  }
+}
+
+async function triggerReview(id) {
+  const rerun = $('ai-rerun');
+  rerun.disabled = true;
+  try {
+    const data = normalizeDetail(await api(`/api/brews/${id}/review`, {}));
+    detailCache.delete(id);
+    if (current && current.id === id) setDetail(data, false);
+    pollDelayMs = 4000;
+    schedulePoll();
+    toast('Leon 正在重新看这杯曲线...');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    rerun.disabled = false;
+  }
+}
+
+if ($('ai-rerun')) $('ai-rerun').addEventListener('click', () => { if (current) triggerReview(current.id); });
