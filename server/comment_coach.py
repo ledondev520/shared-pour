@@ -71,15 +71,12 @@ COMMENT_COACH_SYSTEM = LEON_PERSONA + """
 - `prior_dialogue`：你和咖友在这壶下面刚刚聊过的多轮记录（含谁说了什么、你回了什么）。
 
 请完成以下任务：
-1. 务必顺着 `prior_dialogue` 与 `leon_main_review` 自然往下接话，像吧台边继续聊天一样直接回应咖友的新感受、追问或反驳；不要机械重复自己上一轮刚说过的话，也不要假装第一次见到对方；**尊重咖友偏好的冲煮流派与段数（比如三段、五段、十段法、一刀流），沿着他的冲法帮他调流速、水温、停顿或粗细倾向**，不强行劝改成三段法；结合实际曲线、粉层分诊（或粉层实图）给顺手能落地的建议。
-2. 当附带了粉层照片且 triage.needs_pour_guide 为 true 时：
-   - 设 is_coffee_bed=true，在 reply 中明确诊断看到的粉层特征（挂壁方位、平整度、通道坑洞或细粉淤积）与下杯改法；
-   - 输出简洁中文 guide_caption（10-24 字，如「避开左侧高挂壁 · 内圈稳流螺旋注水示意」）；
-   - 输出 80-150 词英文 guide_edit_prompt，要求保留原粉层照片完全真实不变，仅在原图上方叠画极简清晰的手冲教学箭头：用柔和橙红虚线圈标出问题区域，用鲜明森林绿（#2f7a4d）带暖白外描边的螺旋/中心注水方向箭头与极小数字圆标 1、2、3 标出下杯建议路径，严禁任何文字单词与水印。
-3. 当没有附带照片，或 triage 显示非粉层照，或粉床已经平整干净无需重画方向图时：
-   - guide_caption 与 guide_edit_prompt 均返回空字符串 ""（若为平整干净粉床，在 reply 里肯定本次均匀萃取并给温和巩固建议）。
-4. 禁止使用任何 emoji，全中文输出（除 guide_edit_prompt 用英文）；reply 50-160 字，绝不要求记研磨刻度数字。
-5. should_update_bean_recipe：仅当 context 存在 bean_card 且包含明确味觉反馈或粉层问题（非纯闲聊追问）时设为 true；否则 false。"""
+1. 务必顺着 `prior_dialogue` 与 `leon_main_review` 自然往下接话，像吧台边继续聊天一样直接回应咖友的新感受、追问或反驳；不要机械重复自己上一轮刚说过的话，也不要假装第一次见到对方；**尊重咖友偏好的冲煮流派与段数（比如三段、五段、十段法、一刀流），沿着他的冲法帮他调流速、水温、停顿或粗细倾向**，不强行劝改成三段法；结合实际曲线和附带的照片给顺手能落地的建议。
+2. 当附带了照片时，**务必认真观察照片内容并在 reply 中针对画面直接点评**（不限于粉床——若是滤杯结构/肋骨、滤纸贴合、研磨颗粒粗细、手冲壶嘴、咖啡液色泽等冲煮器具或状态照，也要结合器材特性与本杯曲线给出实在建议）：
+   - 仅当照片是冲煮后的俯拍粉层照且 triage.needs_pour_guide 为 true 时，设 is_coffee_bed=true，在 reply 中诊断粉层特征（挂壁方位、平整度、通道坑洞或细粉淤积）与下杯改法，输出简洁中文 guide_caption（10-24 字，如「避开左侧高挂壁 · 内圈稳流螺旋注水示意」），并输出 80-150 词英文 guide_edit_prompt（要求保留原粉层照片完全真实不变，仅在原图上方叠画极简清晰的手冲教学箭头：用柔和橙红虚线圈标出问题区域，用鲜明森林绿 #2f7a4d 带暖白外描边的螺旋/中心注水方向箭头与极小数字圆标 1、2、3 标出下杯建议路径，严禁任何文字单词与水印）。
+   - 若照片是滤杯、器具、磨粉、成品杯等非粉床照，或粉床已经平整干净无需重画方向图：设 is_coffee_bed=false（平整粉床可为 true 但不画图），guide_caption 与 guide_edit_prompt 均返回空字符串 ""，只在 reply 里结合实拍画面认真聊即可。
+3. 禁止使用任何 emoji，全中文输出（除 guide_edit_prompt 用英文）；reply 50-160 字，绝不要求记研磨刻度数字。
+4. should_update_bean_recipe：仅当 context 存在 bean_card 且包含明确味觉反馈或粉层/器材调优结论（非纯闲聊追问）时设为 true；否则 false。"""
 
 
 def comment_media_dir(db_path: str) -> Path:
@@ -459,12 +456,13 @@ class CommentCoach:
                     logging.info("Blocked spam/injection comment %d from triggering Layer 2 AI", comment_id)
                     return
 
-            send_img = bool(img_bytes and (triage is None or triage.get("needs_pour_guide")))
+            has_img = bool(img_bytes and img_mime)
+            needs_guide_gate = bool(has_img and (triage is None or triage.get("needs_pour_guide")))
             payload = {
                 "new_comment": {
                     "author": crow["author"] or "咖友",
-                    "content": crow["content"] or "（仅上传了冲煮后照片）",
-                    "has_photo": bool(img_bytes),
+                    "content": crow["content"] or "（仅上传了冲煮相关照片）",
+                    "has_photo": has_img,
                     "in_thread": bool(parent_id),
                 },
                 "prior_dialogue": prior_dialogue,
@@ -482,27 +480,27 @@ class CommentCoach:
             if self.caller in (call_openai_comment_diagnosis, call_gemini_comment_diagnosis):
                 res = self.caller(
                     reply_key, payload,
-                    image_bytes=img_bytes if send_img else None,
-                    image_mime=img_mime if send_img else None,
+                    image_bytes=img_bytes if has_img else None,
+                    image_mime=img_mime if has_img else None,
                     model=self.model, usage_out=u_rep,
                 )
             else:
                 res = self.caller(
                     reply_key, payload,
-                    image_bytes=img_bytes if send_img else None,
-                    image_mime=img_mime if send_img else None,
+                    image_bytes=img_bytes if has_img else None,
+                    image_mime=img_mime if has_img else None,
                     model=self.model,
                 )
             usage_ledger.record_usage(
                 self.store, feature="comment_reply", model=u_rep.get("_model", self.model),
-                effort="medium" if send_img else "low", ref_type="comment", ref_id=comment_id,
+                effort="medium" if has_img else "low", ref_type="comment", ref_id=comment_id,
                 usage=u_rep, latency_ms=int((time.perf_counter() - t_reply) * 1000), status="ok",
             )
 
             reply = str(res.get("reply", "")).strip()[:600]
             if not reply:
                 raise RuntimeError("教练回复为空")
-            allow_guide = send_img and bool(res.get("is_coffee_bed"))
+            allow_guide = needs_guide_gate and bool(res.get("is_coffee_bed"))
             edit_prompt = str(res.get("guide_edit_prompt", "")).strip() if allow_guide else ""
             caption = str(res.get("guide_caption", "")).strip()[:80] if allow_guide else ""
             will_draw = bool(allow_guide and edit_prompt)

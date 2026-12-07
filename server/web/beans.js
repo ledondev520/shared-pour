@@ -268,6 +268,98 @@ function renderBeans() {
   }
 }
 
+function buildThreadFoldBar(rootId, replies) {
+  const bar = element('button', 'thread-fold-bar');
+  bar.type = 'button';
+  const last = replies[replies.length - 1];
+  const preview = ((last?.content || '').trim() || (last?.has_image ? '[照片]' : '')).slice(0, 28);
+  const who = last?.author ? `${last.author}：` : '';
+  const left = element('span', 'thread-fold-text');
+  left.append(element('strong', '', `展开 ${replies.length} 条追问`), element('span', 'thread-fold-snip', preview ? ` · ${who}${preview}` : ''));
+  const chev = document.createElementNS(SVG_NS, 'svg');
+  chev.setAttribute('class', 'ic thread-fold-chev');
+  chev.setAttribute('viewBox', '0 0 24 24');
+  chev.setAttribute('aria-hidden', 'true');
+  const pl = document.createElementNS(SVG_NS, 'polyline');
+  pl.setAttribute('points', '6 9 12 15 18 9');
+  chev.append(pl);
+  bar.append(left, chev);
+  bar.addEventListener('click', () => {
+    expandedThreads.add(rootId);
+    renderComments(current?.comments || []);
+  });
+  return bar;
+}
+
+function buildThreadReplyBox(rootId) {
+  const wrap = element('div', 'thread-reply-wrap');
+  const form = element('form', 'thread-reply-form');
+  const fileInp = document.createElement('input');
+  fileInp.type = 'file'; fileInp.accept = 'image/*'; fileInp.hidden = true;
+  const inp = element('input', 'thread-reply-input');
+  inp.maxLength = 500;
+  inp.placeholder = '接着聊或传图问 Leon...';
+  inp.setAttribute('aria-label', '回复这条品鉴');
+  inp.value = activeThreadReply.draft || '';
+  inp.addEventListener('input', () => { activeThreadReply.draft = inp.value; });
+  const photoBtn = element('button', 'icon-btn thread-photo-btn' + (activeThreadReply.photo ? ' has-photo' : ''));
+  photoBtn.type = 'button'; photoBtn.setAttribute('aria-label', '上传照片');
+  photoBtn.append(svgIcon('camera', false));
+  photoBtn.addEventListener('click', () => { fileInp.value = ''; fileInp.click(); });
+  const sendBtn = element('button', 'send-btn thread-send-btn');
+  sendBtn.type = 'submit'; sendBtn.setAttribute('aria-label', '发送回复');
+  sendBtn.append(svgIcon('send', false));
+
+  const preview = element('div', 'comment-preview thread-preview');
+  const pImg = document.createElement('img');
+  pImg.alt = '待上传缩略图';
+  const pTxt = element('span', '', '已附照片 · 点发送让 Leon 看图');
+  const pClear = element('button', 'icon-btn preview-clear');
+  pClear.type = 'button'; pClear.setAttribute('aria-label', '移除照片');
+  const xSvg = document.createElementNS(SVG_NS, 'svg');
+  xSvg.setAttribute('class', 'ic'); xSvg.setAttribute('viewBox', '0 0 24 24'); xSvg.setAttribute('aria-hidden', 'true');
+  for (const [x1, y1, x2, y2] of [[18, 6, 6, 18], [6, 6, 18, 18]]) {
+    const ln = document.createElementNS(SVG_NS, 'line');
+    ln.setAttribute('x1', x1); ln.setAttribute('y1', y1); ln.setAttribute('x2', x2); ln.setAttribute('y2', y2);
+    xSvg.append(ln);
+  }
+  pClear.append(xSvg);
+  pClear.addEventListener('click', () => {
+    activeThreadReply.photo = null;
+    fileInp.value = '';
+    preview.hidden = true;
+    photoBtn.classList.remove('has-photo');
+  });
+  preview.append(pImg, pTxt, pClear);
+  if (activeThreadReply.photo) { pImg.src = activeThreadReply.photo; preview.hidden = false; }
+  else { preview.hidden = true; }
+
+  fileInp.addEventListener('change', async () => {
+    const f = fileInp.files[0]; if (!f) return;
+    photoBtn.disabled = true;
+    preview.hidden = false;
+    pImg.hidden = true;
+    pTxt.textContent = '正在处理照片...';
+    try {
+      activeThreadReply.photo = await compressImage(f);
+      pImg.src = activeThreadReply.photo;
+      pImg.hidden = false;
+      pTxt.textContent = '已附照片 · 点发送让 Leon 看图';
+      photoBtn.classList.add('has-photo');
+    } catch (err) {
+      activeThreadReply.photo = null;
+      preview.hidden = true;
+      photoBtn.classList.remove('has-photo');
+      toast(err.message);
+    } finally { photoBtn.disabled = false; }
+  });
+
+  form.addEventListener('submit', e => { e.preventDefault(); submitThreadReply(rootId, inp, sendBtn); });
+  form.append(fileInp, inp, photoBtn, sendBtn);
+  wrap.append(form, preview);
+  return {wrap, inp};
+}
+
 function applyGuestProfile(prof) {
   if (!prof || typeof prof !== 'object') return;
   guestInfo = {...guestInfo, ...prof};

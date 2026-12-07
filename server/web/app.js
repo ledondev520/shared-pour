@@ -25,6 +25,7 @@ let dirty = false, playing = false, animation = 0, lastFrame = 0, busy = false;
 let guestName = '咖友', lastVersions = {brews: '', beans: ''}, pendingCommentPhoto = null;
 let pollTimer = 0, pollDelayMs = 25000, cachedAdvisor = null;
 let activeThreadReply = {brewId: null, parentId: null, draft: '', photo: null};
+const expandedThreads = new Set();
 const _initParams = new URLSearchParams(location.search);
 let initialBrewId = Number(_initParams.get('brew')) > 0 ? Number(_initParams.get('brew')) : null;
 let pendingScrollTasting = location.hash === '#tasting';
@@ -627,8 +628,8 @@ function appendCommentBody(box, c, replyCount = 0) {
     url: c.guide_url || c.image_url,
     caption: c.guide_url ? (c.guide_caption || '下一步注水方向图') : '冲煮后粉层原图',
     altUrl: c.guide_url && c.image_url ? c.image_url : null,
-    altCaption: '冲煮后粉层原图',
-    toAlt: '看原粉层',
+    altCaption: '上传原图',
+    toAlt: '看原图',
     toMain: '看方向图',
   };
   if (c.image_url) {
@@ -639,7 +640,7 @@ function appendCommentBody(box, c, replyCount = 0) {
   }
   if (c.ai_reply_status === 'pending') {
     const rp = element('div', 'comment-reply pending');
-    rp.append(element('span', 'ai-spinner'), element('span', '', c.has_image ? 'Leon 正在看粉层与曲线...' : 'Leon 正在顺着聊回复...'));
+    rp.append(element('span', 'ai-spinner'), element('span', '', c.has_image ? 'Leon 正在看图与曲线...' : 'Leon 正在顺着聊回复...'));
     box.append(rp);
   } else if (c.ai_reply || c.guide_status === 'pending' || c.guide_url) {
     const rp = element('div', 'comment-reply');
@@ -677,7 +678,7 @@ async function submitThreadReply(parentId, inputEl, sendBtn) {
   if (!current) return;
   const content = (inputEl.value || '').trim();
   const photo = activeThreadReply.parentId === parentId ? activeThreadReply.photo : null;
-  if (!content && !photo) { toast('写一句接着聊或拍一张粉层图'); return; }
+  if (!content && !photo) { toast('写一句接着聊或上传照片'); return; }
   const author = guestInfo.custom ? guestInfo.name : '';
   sendBtn.disabled = true;
   const id = current.id;
@@ -687,6 +688,7 @@ async function submitThreadReply(parentId, inputEl, sendBtn) {
   try {
     const data = normalizeDetail(await api(`/api/brews/${id}/comments?compact=1`, payload));
     for (const c of (data.comments || [])) if (!prevIds.has(c.id)) rememberMyComment(c.id);
+    expandedThreads.add(parentId);
     activeThreadReply = {brewId: id, parentId, draft: '', photo: null};
     if (detailIsPending(data)) { detailCache.delete(id); pollDelayMs = 3000; schedulePoll(); }
     else detailCache.set(id, data);
@@ -714,7 +716,7 @@ function renderComments(comments) {
     for (const [lb, cnt] of Object.entries(counts)) tsum.append(element('span', 'taste-pill', `${lb} ${cnt}`));
   }
   if (!items.length) {
-    list.append(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或拍粉层即可。`));
+    list.append(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或传图即可。`));
     return;
   }
   const rootIds = new Set(items.filter(c => !c.parent_id).map(c => c.id));
@@ -731,22 +733,35 @@ function renderComments(comments) {
   for (const root of roots) {
     const card = element('div', 'comment-card');
     const replies = byParent.get(root.id) || [];
+    const isOpen = activeThreadReply.brewId === current?.id && activeThreadReply.parentId === root.id;
+    const hasPending = replies.some(r => r.ai_reply_status === 'pending' || r.guide_status === 'pending');
+    const isExpanded = !replies.length || expandedThreads.has(root.id) || isOpen || hasPending;
     appendCommentBody(card, root, replies.length);
     if (replies.length) {
-      const thread = element('div', 'comment-thread');
-      for (const r of replies) {
-        const item = element('div', 'comment-thread-item');
-        appendCommentBody(item, r, 0);
-        thread.append(item);
+      if (isExpanded) {
+        const thread = element('div', 'comment-thread');
+        for (const r of replies) {
+          const item = element('div', 'comment-thread-item');
+          appendCommentBody(item, r, 0);
+          thread.append(item);
+        }
+        card.append(thread);
+      } else if (typeof buildThreadFoldBar === 'function') {
+        card.append(buildThreadFoldBar(root.id, replies));
       }
-      card.append(thread);
     }
-    const isOpen = activeThreadReply.brewId === current?.id && activeThreadReply.parentId === root.id;
     const foot = element('div', 'comment-foot');
+    if (replies.length && isExpanded && !isOpen && !hasPending) {
+      const collapseBtn = element('button', 'thread-toggle-btn thread-collapse-btn', `收起 ${replies.length} 条追问`);
+      collapseBtn.type = 'button';
+      collapseBtn.addEventListener('click', () => { expandedThreads.delete(root.id); renderComments(current?.comments || []); });
+      foot.append(collapseBtn);
+    }
     const replyBtn = element('button', 'thread-toggle-btn');
     replyBtn.type = 'button';
     replyBtn.append(svgIcon('comment', isOpen), element('span', '', isOpen ? '收起' : (replies.length ? `继续聊 (${replies.length})` : '回复')));
     replyBtn.addEventListener('click', () => {
+      if (!isOpen) expandedThreads.add(root.id);
       activeThreadReply = isOpen
         ? {brewId: current?.id, parentId: null, draft: '', photo: null}
         : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
@@ -757,37 +772,10 @@ function renderComments(comments) {
     foot.append(replyBtn);
     card.append(foot);
 
-    if (isOpen) {
-      const form = element('form', 'thread-reply-form');
-      const fileInp = document.createElement('input');
-      fileInp.type = 'file'; fileInp.accept = 'image/*'; fileInp.hidden = true;
-      const inp = element('input', 'thread-reply-input');
-      inp.maxLength = 500;
-      inp.placeholder = '接着聊或追问 Leon...';
-      inp.setAttribute('aria-label', '回复这条品鉴');
-      inp.value = activeThreadReply.draft || '';
-      inp.addEventListener('input', () => { activeThreadReply.draft = inp.value; });
-      const photoBtn = element('button', 'icon-btn thread-photo-btn' + (activeThreadReply.photo ? ' has-photo' : ''));
-      photoBtn.type = 'button'; photoBtn.setAttribute('aria-label', '拍粉层或传照片');
-      photoBtn.append(svgIcon('camera', false));
-      photoBtn.addEventListener('click', () => { fileInp.value = ''; fileInp.click(); });
-      fileInp.addEventListener('change', async () => {
-        const f = fileInp.files[0]; if (!f) return;
-        photoBtn.disabled = true;
-        try {
-          activeThreadReply.photo = await compressImage(f);
-          photoBtn.classList.add('has-photo');
-          toast('照片已附上，点发送一起发给 Leon');
-        } catch (err) { toast(err.message); }
-        finally { photoBtn.disabled = false; }
-      });
-      const sendBtn = element('button', 'send-btn thread-send-btn');
-      sendBtn.type = 'submit'; sendBtn.setAttribute('aria-label', '发送回复');
-      sendBtn.append(svgIcon('send', false));
-      form.addEventListener('submit', e => { e.preventDefault(); submitThreadReply(root.id, inp, sendBtn); });
-      form.append(fileInp, inp, photoBtn, sendBtn);
-      card.append(form);
-      focusInput = inp;
+    if (isOpen && typeof buildThreadReplyBox === 'function') {
+      const built = buildThreadReplyBox(root.id);
+      card.append(built.wrap);
+      focusInput = built.inp;
     }
     list.append(card);
   }
@@ -989,10 +977,14 @@ $('comment-file').addEventListener('change', async () => {
   const file = $('comment-file').files[0];
   if (!file) return;
   $('comment-photo-btn').disabled = true;
+  $('comment-preview').hidden = false;
+  $('comment-preview-img').hidden = true;
+  if ($('comment-preview-text')) $('comment-preview-text').textContent = '正在处理照片...';
   try {
     pendingCommentPhoto = await compressImage(file);
     $('comment-preview-img').src = pendingCommentPhoto;
-    $('comment-preview').hidden = false;
+    $('comment-preview-img').hidden = false;
+    if ($('comment-preview-text')) $('comment-preview-text').textContent = '已附照片 · 点发送让 Leon 看图';
     $('comment-photo-btn').classList.add('has-photo');
   } catch (err) {
     clearCommentPhoto();
@@ -1007,7 +999,7 @@ $('comment-form').addEventListener('submit', async e => {
   if (!current) return;
   const author = guestInfo.custom ? guestInfo.name : '';
   const content = $('comment-content').value.trim();
-  if (!content && !pendingCommentPhoto) { toast('写一句感受或拍一张粉层照片'); return; }
+  if (!content && !pendingCommentPhoto) { toast('写一句感受或传一张照片'); return; }
   const btn = $('comment-submit'), id = current.id;
   btn.disabled = true;
   const payload = {author, content};

@@ -428,11 +428,11 @@ class AIReviewTests(unittest.TestCase):
             self.assertEqual(detail["comments"][1]["guide_status"], "idle")
             self.assertEqual(detail["comments"][2]["guide_status"], "idle")
             self.assertEqual(len(edits), 1)
-            # Only comment #1 forwarded image bytes to Layer 2!
+            # All uploaded photos (including dripper/equipment/clean bed) reach Leon vision, while image edit stays gated to flawed beds.
             vision_map = dict(seen_vision)
-            self.assertTrue(vision_map["（仅上传了冲煮后照片）"])
-            self.assertFalse(vision_map["非粉层成品杯照"])
-            self.assertFalse(vision_map["平整干净粉床"])
+            self.assertTrue(vision_map["（仅上传了冲煮相关照片）"])
+            self.assertTrue(vision_map["非粉层成品杯照"])
+            self.assertTrue(vision_map["平整干净粉床"])
 
             # 4) Usage ledger logged every step and /api/usage requires admin Bearer auth.
             from server import usage_ledger
