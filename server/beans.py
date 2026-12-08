@@ -8,11 +8,10 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.request
 from contextlib import closing
 from pathlib import Path
 
-from server import decisions, usage_ledger
+from server import cache_media, decisions, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_SOL_MODEL,
@@ -171,9 +170,10 @@ def save_image(db_path: str, bean_id: int, raw: bytes, ext: str) -> None:
     tmp = d / f".bean-{int(bean_id)}.{ext}.tmp"
     tmp.write_bytes(raw)
     os.replace(tmp, target)
+    cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def read_image(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
+def resolve_image_path(db, db_path: str, bean_id: int) -> tuple[Path, str]:
     row = db.execute("SELECT image_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
     if not row or not row["image_ext"]:
         raise LookupError("image not found")
@@ -181,11 +181,16 @@ def read_image(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
     path = image_file(db_path, bean_id, ext)
     if not path.is_file():
         raise LookupError("image not found")
+    return path, ext
+
+
+def read_image(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
+    path, ext = resolve_image_path(db, db_path, bean_id)
     mime = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[ext]
     return path.read_bytes(), mime
 
 
-def public_bean(row, brew_count: int = 0, used_g: float = 0.0) -> dict:
+def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | None = None) -> dict:
     d = dict(row)
     now = time.time_ns() // 1_000_000
     ai_status = d.get("ai_status") or "idle"
@@ -207,7 +212,18 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0) -> dict:
     remaining_g = round(max(0.0, float(weight_g) - used), 1) if weight_g is not None and weight_g > 0 else None
     ref_dose = (recipe.get("dose_g") if isinstance(recipe, dict) else None) or 15
     remaining_cups = int(remaining_g // ref_dose) if (remaining_g is not None and ref_dose > 0) else None
+    img_ext = d.get("image_ext") or ""
     art_ext = d.get("art_ext") or ""
+    img_v = ""
+    art_v = ""
+    if db_path:
+        base_dir = Path(db_path).parent / "beans"
+        if img_ext:
+            img_v = cache_media.DEFAULT_MEDIA_CACHE.file_version(base_dir / f"bean-{int(d['id'])}.{img_ext}")
+        if art_ext:
+            art_v = cache_media.DEFAULT_MEDIA_CACHE.file_version(base_dir / f"bean-{int(d['id'])}-art.{art_ext}")
+    img_v = img_v or str(d["updated_ms"])
+    art_v = art_v or str(d["updated_ms"])
     return {
         "id": d["id"],
         "name": d["name"],
@@ -224,10 +240,12 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0) -> dict:
         "remaining_cups": remaining_cups,
         "recipe": recipe if isinstance(recipe, dict) and recipe else None,
         "recipe_note": d.get("recipe_note") or "",
-        "has_image": bool(d["image_ext"]),
-        "image_url": f"./api/beans/{d['id']}/image?v={d['updated_ms']}" if d["image_ext"] else None,
+        "has_image": bool(img_ext),
+        "image_url": f"./api/beans/{d['id']}/image?v={img_v}" if img_ext else None,
+        "image_thumb_url": f"./api/beans/{d['id']}/image?w=320&v={img_v}" if img_ext else None,
         "has_art": bool(art_ext),
-        "art_url": f"./api/beans/{d['id']}/art?v={d['updated_ms']}" if art_ext else None,
+        "art_url": f"./api/beans/{d['id']}/art?v={art_v}" if art_ext else None,
+        "art_thumb_url": f"./api/beans/{d['id']}/art?w=320&v={art_v}" if art_ext else None,
         "art_status": art_status,
         "art_error": art_error,
         "art_summary": d.get("art_summary") or "",
@@ -254,15 +272,15 @@ def _bean_usage_map(db) -> dict[int, tuple[int, float]]:
     }
 
 
-def list_beans(db) -> list[dict]:
+def list_beans(db, db_path: str | None = None) -> list[dict]:
     usage = _bean_usage_map(db)
     return [
-        public_bean(r, *usage.get(r["id"], (0, 0.0)))
+        public_bean(r, *usage.get(r["id"], (0, 0.0)), db_path=db_path)
         for r in db.execute("SELECT * FROM beans ORDER BY active DESC, updated_ms DESC, id DESC LIMIT 100")
     ]
 
 
-def get_bean(db, bean_id: int) -> dict:
+def get_bean(db, bean_id: int, db_path: str | None = None) -> dict:
     row = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
     if not row:
         raise LookupError("bean not found")
@@ -270,10 +288,10 @@ def get_bean(db, bean_id: int) -> dict:
         "SELECT count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g FROM brews WHERE bean_id=?",
         (bean_id,),
     ).fetchone()
-    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0))
+    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0), db_path=db_path)
 
 
-def get_active_bean(db) -> dict | None:
+def get_active_bean(db, db_path: str | None = None) -> dict | None:
     row = db.execute("SELECT * FROM beans WHERE active=1 ORDER BY updated_ms DESC LIMIT 1").fetchone()
     if not row:
         return None
@@ -281,7 +299,7 @@ def get_active_bean(db) -> dict | None:
         "SELECT count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g FROM brews WHERE bean_id=?",
         (row["id"],),
     ).fetchone()
-    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0))
+    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0), db_path=db_path)
 
 
 def _clean_weight(val):
@@ -347,7 +365,7 @@ def create_bean(db, db_path: str, payload: dict) -> tuple[dict, bool]:
         ).lastrowid
     if raw_img:
         save_image(db_path, bean_id, raw_img, ext)
-    return get_bean(db, bean_id), bool(raw_img)
+    return get_bean(db, bean_id, db_path=db_path), bool(raw_img)
 
 
 def update_bean(db, db_path: str, bean_id: int, payload: dict) -> tuple[dict, bool]:
@@ -397,17 +415,17 @@ def update_bean(db, db_path: str, bean_id: int, payload: dict) -> tuple[dict, bo
                        (updates["name"], bean_id, existing["name"]))
     if raw_img:
         save_image(db_path, bean_id, raw_img, ext)
-    return get_bean(db, bean_id), new_img
+    return get_bean(db, bean_id, db_path=db_path), new_img
 
 
-def activate_bean(db, bean_id: int) -> dict:
+def activate_bean(db, bean_id: int, db_path: str | None = None) -> dict:
     if not db.execute("SELECT 1 FROM beans WHERE id=?", (bean_id,)).fetchone():
         raise LookupError("bean not found")
     now = time.time_ns() // 1_000_000
     with db:
         db.execute("UPDATE beans SET active=0 WHERE active=1")
         db.execute("UPDATE beans SET active=1, updated_ms=? WHERE id=?", (now, bean_id))
-    return get_bean(db, bean_id)
+    return get_bean(db, bean_id, db_path=db_path)
 
 
 def call_openai_bean_analysis(
@@ -458,15 +476,13 @@ def call_openai_bean_analysis(
             }
         },
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            payload,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:300]
         raise RuntimeError(f"OpenAI HTTP {e.code}: {detail}") from None
@@ -537,8 +553,9 @@ class BeanAnalyzer:
                                (day,))
             self._inflight.add(bean_id)
 
-        t = threading.Thread(target=self._run, args=(bean_id,), daemon=True, name=f"bean-ai-{bean_id}")
-        t.start()
+        if hasattr(self.store, "bump"):
+            self.store.bump()
+        cache_media.AI_EXECUTOR.submit(self._run, bean_id)
         return "started"
 
     def _run(self, bean_id: int) -> None:
@@ -564,6 +581,8 @@ class BeanAnalyzer:
                                     "UPDATE beans SET ai_status='error', ai_error=?, card_hint=?, updated_ms=? WHERE id=?",
                                     ("这张图不像咖啡豆卡或豆袋，请点换图重拍豆卡", "非豆卡图片，已跳过识卡", now, bean_id),
                                 )
+                        if hasattr(self.store, "bump"):
+                            self.store.bump()
                         return
                     if tri.get("is_blurry"):
                         card_hint = "图片局部偏糊，识别如有偏差可点换图重拍"
@@ -582,11 +601,7 @@ class BeanAnalyzer:
                     self.api_key, bean, image_bytes=img_bytes, image_mime=img_mime,
                     model=self.model, effort=self.effort,
                 )
-            usage_ledger.record_usage(
-                self.store, feature="bean_ocr", model=u_box.get("_model", self.model), effort=self.effort,
-                ref_type="bean", ref_id=bean_id, usage=u_box,
-                latency_ms=int((time.perf_counter() - t0) * 1000), status="ok",
-            )
+            ocr_ms = int((time.perf_counter() - t0) * 1000)
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 cur = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
@@ -618,6 +633,13 @@ class BeanAnalyzer:
                     db.execute(f"UPDATE beans SET {cols} WHERE id=?", (*vals.values(), bean_id))
                     db.execute("UPDATE brews SET bean=? WHERE bean_id=? AND (bean='' OR bean='正在识别豆卡...')",
                                (vals["name"], bean_id))
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store, feature="bean_ocr", model=u_box.get("_model", self.model), effort=self.effort,
+                ref_type="bean", ref_id=bean_id, usage=u_box,
+                latency_ms=ocr_ms, status="ok",
+            )
             # Scenario 5: Instant freshness stage check if roast_date was identified.
             if self.freshness_caller and vals["roast_date"]:
                 try:
@@ -631,6 +653,8 @@ class BeanAnalyzer:
                             with db:
                                 db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
                                            (stage, time.time_ns() // 1_000_000, bean_id))
+                        if hasattr(self.store, "bump"):
+                            self.store.bump()
                 except Exception as fe:
                     logging.warning("Bean freshness check skipped for bean %d: %s", bean_id, fe)
             logging.info("Bean analysis ready for bean %d (%s)", bean_id, vals["name"])
@@ -641,11 +665,6 @@ class BeanAnalyzer:
                     logging.warning("Bean post-analysis hook failed for bean %d", bean_id)
         except Exception as e:
             logging.exception("Bean analysis failed for bean %d", bean_id)
-            usage_ledger.record_usage(
-                self.store, feature="bean_ocr", model=self.model, effort=self.effort,
-                ref_type="bean", ref_id=bean_id,
-                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
-            )
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
@@ -653,6 +672,13 @@ class BeanAnalyzer:
                         "UPDATE beans SET ai_status='error', ai_error=?, updated_ms=? WHERE id=?",
                         (str(e)[:240], now, bean_id),
                     )
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store, feature="bean_ocr", model=self.model, effort=self.effort,
+                ref_type="bean", ref_id=bean_id,
+                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
+            )
         finally:
             with self._lock:
                 self._inflight.discard(bean_id)

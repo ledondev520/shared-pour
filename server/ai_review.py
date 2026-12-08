@@ -6,11 +6,10 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from server import decisions, usage_ledger
+from server import cache_media, decisions, usage_ledger
 
 DEFAULT_MODEL = "gpt-6.2-astra"
 DEFAULT_GEMINI_MODEL = "gemini-4-neon"
@@ -197,7 +196,7 @@ def extract_pour_features(points: list[dict], brew: dict) -> dict:
     return {"phases": phases, "trajectory": trajectory, "stats": stats}
 
 
-def build_prompt_payload(db, brew_id: int) -> dict:
+def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict:
     brew = dict(db.execute("SELECT * FROM brews WHERE id=?", (brew_id,)).fetchone())
     points = [dict(r) for r in db.execute(
         """SELECT s.timer_ms AS t, s.weight_cg AS w, s.flow_cgps AS f
@@ -238,66 +237,67 @@ def build_prompt_payload(db, brew_id: int) -> dict:
 
     taste_map = {"sour_weak": "偏酸 / 淡", "balanced": "均衡刚好", "bitter_astringent": "偏苦 / 涩"}
     recent = []
-    for r in db.execute(
-        """SELECT b.id, b.started_ms, b.duration_ms, b.final_cg, b.bean, b.dose_g, b.temp_c, b.notes, b.liked,
-                  b.taste_feedback, rv.summary AS ai_summary
-           FROM brews b LEFT JOIN brew_reviews rv ON rv.brew_id=b.id
-           WHERE b.id != ? AND b.duration_ms >= 15000 AND COALESCE(b.final_cg, 0) > 0
-           ORDER BY b.started_ms DESC LIMIT 4""",
-        (brew_id,),
-    ):
-        wt = round((r["final_cg"] or 0) / 100.0, 1)
-        dose = r["dose_g"]
-        recent.append({
-            "id": r["id"],
-            "time": _fmt_cn(r["started_ms"]),
-            "bean": r["bean"] or "未填",
-            "dose_g": dose,
-            "temp_c": r["temp_c"],
-            "duration_s": round(r["duration_ms"] / 1000.0, 1),
-            "water_g": wt,
-            "ratio": round(wt / dose, 1) if dose and wt > 0 else None,
-            "liked": bool(r["liked"]),
-            "taste_feedback": taste_map.get(r["taste_feedback"] or "", ""),
-            "notes": r["notes"][:200],
-            "ai_summary": r["ai_summary"] or "",
-        })
-
-    features = extract_pour_features(points, brew)
-    # Find best liked benchmark cup of the same bean for direct curve-diff coaching.
     liked_benchmark = None
-    bench_row = None
-    if brew.get("bean_id"):
-        bench_row = db.execute(
-            """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean_id=?
-               AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
-               ORDER BY started_ms DESC LIMIT 1""",
-            (brew_id, brew["bean_id"]),
-        ).fetchone()
-    elif brew.get("bean"):
-        bench_row = db.execute(
-            """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean=?
-               AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
-               ORDER BY started_ms DESC LIMIT 1""",
-            (brew_id, brew["bean"]),
-        ).fetchone()
-    if bench_row:
-        bpts = [dict(r) for r in db.execute(
-            """SELECT s.timer_ms AS t, s.weight_cg AS w, s.flow_cgps AS f
-               FROM brew_points p JOIN samples s ON s.rowid=p.sample_id
-               WHERE p.brew_id=? ORDER BY s.timer_ms, p.sample_id""",
-            (bench_row["id"],),
-        )]
-        bfeats = extract_pour_features(bpts, dict(bench_row))
-        liked_benchmark = {
-            "id": bench_row["id"],
-            "time": _fmt_cn(bench_row["started_ms"]),
-            "dose_g": bench_row["dose_g"],
-            "temp_c": bench_row["temp_c"],
-            "notes": bench_row["notes"][:200],
-            "curve_stats": bfeats["stats"],
-            "pour_phases": bfeats["phases"],
-        }
+    features = extract_pour_features(points, brew)
+    if include_history:
+        for r in db.execute(
+            """SELECT b.id, b.started_ms, b.duration_ms, b.final_cg, b.bean, b.dose_g, b.temp_c, b.notes, b.liked,
+                      b.taste_feedback, rv.summary AS ai_summary
+               FROM brews b LEFT JOIN brew_reviews rv ON rv.brew_id=b.id
+               WHERE b.id != ? AND b.duration_ms >= 15000 AND COALESCE(b.final_cg, 0) > 0
+               ORDER BY b.started_ms DESC LIMIT 4""",
+            (brew_id,),
+        ):
+            wt = round((r["final_cg"] or 0) / 100.0, 1)
+            dose = r["dose_g"]
+            recent.append({
+                "id": r["id"],
+                "time": _fmt_cn(r["started_ms"]),
+                "bean": r["bean"] or "未填",
+                "dose_g": dose,
+                "temp_c": r["temp_c"],
+                "duration_s": round(r["duration_ms"] / 1000.0, 1),
+                "water_g": wt,
+                "ratio": round(wt / dose, 1) if dose and wt > 0 else None,
+                "liked": bool(r["liked"]),
+                "taste_feedback": taste_map.get(r["taste_feedback"] or "", ""),
+                "notes": r["notes"][:200],
+                "ai_summary": r["ai_summary"] or "",
+            })
+
+        # Find best liked benchmark cup of the same bean for direct curve-diff coaching.
+        bench_row = None
+        if brew.get("bean_id"):
+            bench_row = db.execute(
+                """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean_id=?
+                   AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
+                   ORDER BY started_ms DESC LIMIT 1""",
+                (brew_id, brew["bean_id"]),
+            ).fetchone()
+        elif brew.get("bean"):
+            bench_row = db.execute(
+                """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean=?
+                   AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
+                   ORDER BY started_ms DESC LIMIT 1""",
+                (brew_id, brew["bean"]),
+            ).fetchone()
+        if bench_row:
+            bpts = [dict(r) for r in db.execute(
+                """SELECT s.timer_ms AS t, s.weight_cg AS w, s.flow_cgps AS f
+                   FROM brew_points p JOIN samples s ON s.rowid=p.sample_id
+                   WHERE p.brew_id=? ORDER BY s.timer_ms, p.sample_id""",
+                (bench_row["id"],),
+            )]
+            bfeats = extract_pour_features(bpts, dict(bench_row))
+            liked_benchmark = {
+                "id": bench_row["id"],
+                "time": _fmt_cn(bench_row["started_ms"]),
+                "dose_g": bench_row["dose_g"],
+                "temp_c": bench_row["temp_c"],
+                "notes": bench_row["notes"][:200],
+                "curve_stats": bfeats["stats"],
+                "pour_phases": bfeats["phases"],
+            }
 
     wt = round((brew.get("final_cg") or 0) / 100.0, 1)
     dose = brew.get("dose_g")
@@ -350,18 +350,16 @@ def call_openai_review(api_key: str, context: dict, model: str = DEFAULT_MODEL,
             }
         },
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": "Bearer " + api_key,
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            payload,
+            headers={
+                "Authorization": "Bearer " + api_key,
+                "Content-Type": "application/json",
+            },
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:300]
         raise RuntimeError(f"OpenAI HTTP {e.code}: {detail}") from None
@@ -464,15 +462,14 @@ def call_gemini_review(api_key: str, context: dict, model: str = DEFAULT_GEMINI_
     base_url = endpoint_tpl.format(model=urllib.parse.quote(model, safe=""))
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            url,
+            payload,
+            headers={"Content-Type": "application/json"},
+            timeout=timeout,
+            ensure_ascii=False,
+        )
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:300]
         raise RuntimeError(f"Gemini HTTP {e.code}: {detail}") from None
@@ -554,6 +551,7 @@ class Reviewer:
         self.freshness_caller = freshness_caller or (decisions.assess_bean_freshness if caller is None and self.api_key else None)
         self.max_per_brew = max_per_brew
         self.max_per_day = max_per_day
+        self.on_ready = None
         self._lock = threading.Lock()
         self._inflight: set[int] = set()
 
@@ -624,8 +622,9 @@ class Reviewer:
                     )
             self._inflight.add(brew_id)
 
-        t = threading.Thread(target=self._run, args=(brew_id, auto), daemon=True, name=f"ai-review-{brew_id}")
-        t.start()
+        if hasattr(self.store, "bump"):
+            self.store.bump()
+        cache_media.AI_EXECUTOR.submit(self._run, brew_id, auto)
         return "started"
 
     def run_sync(self, brew_id: int) -> dict:
@@ -648,28 +647,45 @@ class Reviewer:
                 linked_bean_id = brow["bean_id"] if brow and brow["bean_id"] else None
 
             # Scenario 1: Instant (<500ms) gpt-6-luna gatekeeper + 1-5 rhythm health scores.
+            # On auto runs, gate first to skip filter rinses; on manual reruns, parallelize triage || main review.
+            triage_fut = None
+            triage_result = None
             if self.triage_caller and self.api_key:
-                try:
-                    tri = self.triage_caller(self.api_key, context, store=self.store, brew_id=brew_id)
-                    tri_ms = time.time_ns() // 1_000_000
-                    with closing(self.store.connect()) as db:
-                        with db:
-                            db.execute("UPDATE brew_reviews SET triage_json=?, updated_ms=? WHERE brew_id=?",
-                                       (json.dumps(tri, ensure_ascii=False), tri_ms, brew_id))
-                    if auto and not tri.get("is_real_brew", True):
+                if auto:
+                    try:
+                        tri = self.triage_caller(self.api_key, context, store=self.store, brew_id=brew_id)
+                        tri_ms = time.time_ns() // 1_000_000
                         with closing(self.store.connect()) as db:
                             with db:
-                                db.execute(
-                                    "UPDATE brew_reviews SET status='skipped', summary=?, error='', updated_ms=? WHERE brew_id=?",
-                                    ("识别为润滤纸或试水操作，已自动跳过深度点评（如需仍可点右上角重评）。", tri_ms, brew_id),
-                                )
-                        logging.info("Skipped auto review for brew %d (gpt-6-luna flagged non-brew)", brew_id)
-                        return
-                except Exception as te:
-                    logging.warning("Brew triage fallback for brew %d: %s", brew_id, te)
+                                db.execute("UPDATE brew_reviews SET triage_json=?, updated_ms=? WHERE brew_id=?",
+                                           (json.dumps(tri, ensure_ascii=False), tri_ms, brew_id))
+                        if hasattr(self.store, "bump"):
+                            self.store.bump()
+                        if not tri.get("is_real_brew", True):
+                            with closing(self.store.connect()) as db:
+                                with db:
+                                    db.execute(
+                                        "UPDATE brew_reviews SET status='skipped', summary=?, error='', updated_ms=? WHERE brew_id=?",
+                                        ("识别为润滤纸或试水操作，已自动跳过深度点评（如需仍可点右上角重评）。", tri_ms, brew_id),
+                                    )
+                            if hasattr(self.store, "bump"):
+                                self.store.bump()
+                            logging.info("Skipped auto review for brew %d (gpt-6-luna flagged non-brew)", brew_id)
+                            return
+                    except Exception as te:
+                        logging.warning("Brew triage fallback for brew %d: %s", brew_id, te)
+                else:
+                    triage_fut = cache_media.AI_EXECUTOR.submit(
+                        self.triage_caller, self.api_key, context, store=self.store, brew_id=brew_id
+                    )
 
             active_key = self.gemini_api_key if self.uses_gemini else self.api_key
             result = self.caller(active_key, context, model=self.model, effort=self.effort)
+            if triage_fut is not None:
+                try:
+                    triage_result = triage_fut.result(timeout=15)
+                except Exception as te:
+                    logging.warning("Parallel brew triage fallback for brew %d: %s", brew_id, te)
             latency_ms = int((time.perf_counter() - t0) * 1000)
             now = time.time_ns() // 1_000_000
             coaching = {
@@ -679,27 +695,56 @@ class Reviewer:
             }
             with closing(self.store.connect()) as db:
                 with db:
-                    db.execute(
-                        """UPDATE brew_reviews
-                           SET status='ready', model=?, effort=?, summary=?, diagnosis_json=?,
-                               next_steps_json=?, coaching_json=?, error='', run_count=run_count+1,
-                               input_tokens=input_tokens+?, output_tokens=output_tokens+?, updated_ms=?
-                           WHERE brew_id=?""",
-                        (
-                            result["model"],
-                            result["effort"],
-                            result["summary"],
-                            json.dumps(result["diagnosis"], ensure_ascii=False),
-                            json.dumps(result.get("next_steps", []), ensure_ascii=False),
-                            json.dumps(coaching, ensure_ascii=False),
-                            result["input_tokens"],
-                            result["output_tokens"],
-                            now,
-                            brew_id,
-                        ),
-                    )
+                    if triage_result is not None:
+                        db.execute(
+                            """UPDATE brew_reviews
+                               SET status='ready', model=?, effort=?, summary=?, diagnosis_json=?,
+                                   next_steps_json=?, coaching_json=?, triage_json=?, error='', run_count=run_count+1,
+                                   input_tokens=input_tokens+?, output_tokens=output_tokens+?, updated_ms=?
+                               WHERE brew_id=?""",
+                            (
+                                result["model"],
+                                result["effort"],
+                                result["summary"],
+                                json.dumps(result["diagnosis"], ensure_ascii=False),
+                                json.dumps(result.get("next_steps", []), ensure_ascii=False),
+                                json.dumps(coaching, ensure_ascii=False),
+                                json.dumps(triage_result, ensure_ascii=False),
+                                result["input_tokens"],
+                                result["output_tokens"],
+                                now,
+                                brew_id,
+                            ),
+                        )
+                    else:
+                        db.execute(
+                            """UPDATE brew_reviews
+                               SET status='ready', model=?, effort=?, summary=?, diagnosis_json=?,
+                                   next_steps_json=?, coaching_json=?, error='', run_count=run_count+1,
+                                   input_tokens=input_tokens+?, output_tokens=output_tokens+?, updated_ms=?
+                               WHERE brew_id=?""",
+                            (
+                                result["model"],
+                                result["effort"],
+                                result["summary"],
+                                json.dumps(result["diagnosis"], ensure_ascii=False),
+                                json.dumps(result.get("next_steps", []), ensure_ascii=False),
+                                json.dumps(coaching, ensure_ascii=False),
+                                result["input_tokens"],
+                                result["output_tokens"],
+                                now,
+                                brew_id,
+                            ),
+                        )
             with self._lock:
                 self._inflight.discard(brew_id)
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            if self.on_ready:
+                try:
+                    self.on_ready(brew_id)
+                except Exception:
+                    logging.warning("AI review post-ready hook failed for brew %d", brew_id)
             usage_ledger.record_usage(
                 self.store, feature="brew_review", model=result["model"], effort=result["effort"],
                 ref_type="brew", ref_id=brew_id,
@@ -728,6 +773,8 @@ class Reviewer:
                                 with db:
                                     db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
                                                (stage, time.time_ns() // 1_000_000, linked_bean_id))
+                            if hasattr(self.store, "bump"):
+                                self.store.bump()
                 except Exception as fe:
                     logging.warning("Freshness update skipped for bean %s: %s", linked_bean_id, fe)
             logging.info("AI review ready for brew %d (%s/%s, in=%d out=%d)",
@@ -735,11 +782,6 @@ class Reviewer:
                          result["input_tokens"], result["output_tokens"])
         except Exception as e:
             logging.exception("AI review failed for brew %d", brew_id)
-            usage_ledger.record_usage(
-                self.store, feature="brew_review", model=self.model, effort=self.effort,
-                ref_type="brew", ref_id=brew_id,
-                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
-            )
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
@@ -747,6 +789,13 @@ class Reviewer:
                         "UPDATE brew_reviews SET status='error', error=?, updated_ms=? WHERE brew_id=?",
                         (str(e)[:240], now, brew_id),
                     )
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store, feature="brew_review", model=self.model, effort=self.effort,
+                ref_type="brew", ref_id=brew_id,
+                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
+            )
         finally:
             with self._lock:
                 self._inflight.discard(brew_id)
@@ -766,15 +815,13 @@ def _call_json_schema(api_key: str, system_prompt: str, user_prompt: str, schema
         ],
         "text": {"format": {"type": "json_schema", "name": schema_name, "strict": True, "schema": schema}},
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            payload,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"OpenAI HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:200]}") from None
     except Exception as e:
@@ -875,18 +922,22 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
             res = caller(api_key, "你是克制实用的咖啡豆库管家，输出严格 JSON，禁止 emoji。", prompt, "bean_advisor", ADVISOR_SCHEMA, model=model, effort="low")
         else:
             res = _call_json_schema(api_key, "你是克制实用的咖啡豆库管家，输出严格 JSON，禁止 emoji。", prompt, "bean_advisor", ADVISOR_SCHEMA, model=model, effort="low", usage_out=u_box)
-        usage_ledger.record_usage(
-            store, feature="bean_advisor", model=u_box.get("_model", model), effort="low",
-            usage=u_box, latency_ms=int((time.perf_counter() - t0) * 1000), status="ok",
-        )
     except Exception as e:
         usage_ledger.record_usage(
             store, feature="bean_advisor", model=model, effort="low",
             latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
         )
         raise
+    lat = int((time.perf_counter() - t0) * 1000)
     with closing(store.connect()) as db:
-        return write_kv(db, "bean_advisor", res)
+        saved = write_kv(db, "bean_advisor", res)
+    if hasattr(store, "bump"):
+        store.bump()
+    usage_ledger.record_usage(
+        store, feature="bean_advisor", model=u_box.get("_model", model), effort="low",
+        usage=u_box, latency_ms=lat, status="ok",
+    )
+    return saved
 
 
 def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None) -> dict:
@@ -921,11 +972,6 @@ def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_
             res = caller(api_key, "你是「分杯」咖啡日记主编，擅长用克制有温度的语言总结朋友共饮风味并给出下一壶共识。输出严格 JSON，禁止 emoji。", prompt, "share_card", SHARE_SCHEMA, model=model, effort="low")
         else:
             res = _call_json_schema(api_key, "你是「分杯」咖啡日记主编，擅长用克制有温度的语言总结朋友共饮风味并给出下一壶共识。输出严格 JSON，禁止 emoji。", prompt, "share_card", SHARE_SCHEMA, model=model, effort="low", usage_out=u_box)
-        usage_ledger.record_usage(
-            store, feature="share_card", model=u_box.get("_model", model), effort="low",
-            ref_type="brew", ref_id=brew_id, usage=u_box,
-            latency_ms=int((time.perf_counter() - t0) * 1000), status="ok",
-        )
     except Exception as e:
         usage_ledger.record_usage(
             store, feature="share_card", model=model, effort="low",
@@ -933,8 +979,16 @@ def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_
             latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
         )
         raise
+    lat = int((time.perf_counter() - t0) * 1000)
     with closing(store.connect()) as db:
-        return write_kv(db, f"share_card:{brew_id}", res)
+        saved = write_kv(db, f"share_card:{brew_id}", res)
+    if hasattr(store, "bump"):
+        store.bump()
+    usage_ledger.record_usage(
+        store, feature="share_card", model=u_box.get("_model", model), effort="low",
+        ref_type="brew", ref_id=brew_id, usage=u_box, latency_ms=lat, status="ok",
+    )
+    return saved
 
 
 def from_env(store) -> Reviewer:

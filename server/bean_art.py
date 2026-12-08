@@ -6,10 +6,10 @@ import os
 import threading
 import time
 import urllib.error
-import urllib.request
 from contextlib import closing
+from pathlib import Path
 
-from server import beans, decisions, usage_ledger
+from server import beans, cache_media, decisions, usage_ledger
 from server.ai_review import DEFAULT_ENDPOINT, DEFAULT_SOL_MODEL, MAX_RUNS_PER_DAY, _today_cn
 
 DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
@@ -63,9 +63,10 @@ def save_art(db_path: str, bean_id: int, raw: bytes, ext: str) -> None:
     tmp = d / f".bean-{int(bean_id)}-art.{ext}.tmp"
     tmp.write_bytes(raw)
     os.replace(tmp, target)
+    cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def read_art(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
+def resolve_art_path(db, db_path: str, bean_id: int) -> tuple[Path, str]:
     row = db.execute("SELECT art_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
     if not row or not row["art_ext"]:
         raise LookupError("art not found")
@@ -75,6 +76,11 @@ def read_art(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
     path = beans.image_dir(db_path) / f"bean-{int(bean_id)}-art.{ext}"
     if not path.is_file():
         raise LookupError("art not found")
+    return path, ext
+
+
+def read_art(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
+    path, ext = resolve_art_path(db, db_path, bean_id)
     mime = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg"}[ext]
     return path.read_bytes(), mime
 
@@ -121,15 +127,13 @@ def call_openai_flavor_brief(
             }
         },
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            payload,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"OpenAI HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
     except Exception as e:
@@ -167,15 +171,13 @@ def call_openai_draw_art(
         "quality": quality,
         "output_format": output_format,
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            payload,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"OpenAI 绘图 HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
     except Exception as e:
@@ -238,8 +240,9 @@ class BeanIllustrator:
                                (day,))
             self._inflight.add(bean_id)
 
-        t = threading.Thread(target=self._run, args=(bean_id,), daemon=True, name=f"bean-art-{bean_id}")
-        t.start()
+        if hasattr(self.store, "bump"):
+            self.store.bump()
+        cache_media.AI_EXECUTOR.submit(self._run, bean_id)
         return "started"
 
     def _run(self, bean_id: int) -> None:
@@ -251,6 +254,7 @@ class BeanIllustrator:
                 img_bytes, img_mime = None, None
                 if bean["has_image"]:
                     img_bytes, img_mime = beans.read_image(db, self.store.path, bean_id)
+            deferred_usage: list[dict] = []
             u_brief: dict = {}
             if self.brief_caller is call_openai_flavor_brief:
                 brief = self.brief_caller(
@@ -261,11 +265,10 @@ class BeanIllustrator:
                 brief = self.brief_caller(
                     self.api_key, bean, image_bytes=img_bytes, image_mime=img_mime, model=self.text_model,
                 )
-            usage_ledger.record_usage(
-                self.store, feature="bean_art_brief", model=u_brief.get("_model", self.text_model),
-                effort="medium", ref_type="bean", ref_id=bean_id, usage=u_brief,
-                latency_ms=int((time.perf_counter() - t0) * 1000), status="ok",
-            )
+            deferred_usage.append({
+                "feature": "bean_art_brief", "model": u_brief.get("_model", self.text_model),
+                "usage": u_brief, "latency_ms": int((time.perf_counter() - t0) * 1000),
+            })
             prompt = str(brief.get("image_prompt", "")).strip()
             if not prompt:
                 raise RuntimeError("未能生成有效的插画提示词")
@@ -276,11 +279,10 @@ class BeanIllustrator:
                 raw_art, ext = self.draw_caller(self.api_key, prompt, model=self.image_model, usage_out=u_draw)
             else:
                 raw_art, ext = self.draw_caller(self.api_key, prompt, model=self.image_model)
-            usage_ledger.record_usage(
-                self.store, feature="bean_art_draw", model=u_draw.get("_model", self.image_model),
-                effort="medium", ref_type="bean", ref_id=bean_id, usage=u_draw,
-                latency_ms=int((time.perf_counter() - t1) * 1000), status="ok",
-            )
+            deferred_usage.append({
+                "feature": "bean_art_draw", "model": u_draw.get("_model", self.image_model),
+                "usage": u_draw, "latency_ms": int((time.perf_counter() - t1) * 1000),
+            })
             # Scenario 4: Ultra-cheap gpt-6-luna QA check; retry once if garbled text or broken art detected.
             if self.qa_caller:
                 try:
@@ -297,11 +299,10 @@ class BeanIllustrator:
                             raw_art, ext = self.draw_caller(self.api_key, retry_prompt, model=self.image_model, usage_out=u_draw2)
                         else:
                             raw_art, ext = self.draw_caller(self.api_key, retry_prompt, model=self.image_model)
-                        usage_ledger.record_usage(
-                            self.store, feature="bean_art_draw", model=u_draw2.get("_model", self.image_model),
-                            effort="medium", ref_type="bean", ref_id=bean_id, usage=u_draw2,
-                            latency_ms=int((time.perf_counter() - t2) * 1000), status="ok",
-                        )
+                        deferred_usage.append({
+                            "feature": "bean_art_draw", "model": u_draw2.get("_model", self.image_model),
+                            "usage": u_draw2, "latency_ms": int((time.perf_counter() - t2) * 1000),
+                        })
                 except Exception as qae:
                     logging.warning("Bean art QA skipped for bean %d: %s", bean_id, qae)
             raw_art, ext = beans.optimize_image_bytes(raw_art, ext, target_ext="webp", max_side=1024, quality=82)
@@ -322,16 +323,17 @@ class BeanIllustrator:
                            WHERE id=?""",
                         (ext, summary, final_notes, now, bean_id),
                     )
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            for item in deferred_usage:
+                usage_ledger.record_usage(
+                    self.store, feature=item["feature"], model=item["model"],
+                    effort="medium", ref_type="bean", ref_id=bean_id,
+                    usage=item["usage"], latency_ms=item["latency_ms"], status="ok",
+                )
             logging.info("Bean illustration ready for bean %d (%s, %d bytes)", bean_id, ext, len(raw_art))
         except Exception as e:
             logging.exception("Bean illustration failed for bean %d", bean_id)
-            usage_ledger.record_usage(
-                self.store,
-                feature="bean_art_draw" if stage == "draw" else "bean_art_brief",
-                model=self.image_model if stage == "draw" else self.text_model,
-                effort="medium", ref_type="bean", ref_id=bean_id,
-                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
-            )
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
@@ -339,6 +341,15 @@ class BeanIllustrator:
                         "UPDATE beans SET art_status='error', art_error=?, updated_ms=? WHERE id=?",
                         (str(e)[:240], now, bean_id),
                     )
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store,
+                feature="bean_art_draw" if stage == "draw" else "bean_art_brief",
+                model=self.image_model if stage == "draw" else self.text_model,
+                effort="medium", ref_type="bean", ref_id=bean_id,
+                latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
+            )
         finally:
             with self._lock:
                 self._inflight.discard(bean_id)

@@ -3,9 +3,8 @@ import base64
 import json
 import time
 import urllib.error
-import urllib.request
 
-from server import usage_ledger
+from server import cache_media, usage_ledger
 
 DECISIONS_ENDPOINT = "https://api.openai.com/v1/decisions"
 DEFAULT_DECISION_MODEL = "gpt-6-luna"
@@ -42,15 +41,13 @@ def call_decisions(
 ) -> dict[str, dict]:
     """Call POST /v1/decisions on gpt-6-luna, log exact usage, return normalized answer map."""
     t0 = time.perf_counter()
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps({"model": model, "input": inp, "questions": questions}).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            {"model": model, "input": inp, "questions": questions},
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
         usage = usage_ledger.parse_responses_usage(data)
         usage_ledger.record_usage(
             store, feature=feature, model=data.get("model", model),

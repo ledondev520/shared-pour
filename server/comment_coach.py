@@ -7,12 +7,11 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from contextlib import closing
 from pathlib import Path
 
-from server import beans, decisions, usage_ledger
+from server import beans, cache_media, decisions, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_GEMINI_ENDPOINT,
@@ -95,9 +94,10 @@ def save_comment_media(db_path: str, comment_id: int, raw: bytes, ext: str, suff
     tmp = d / f".comment-{int(comment_id)}{suffix}.{ext}.tmp"
     tmp.write_bytes(raw)
     os.replace(tmp, target)
+    cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def read_comment_media(db, db_path: str, comment_id: int, kind: str = "image") -> tuple[bytes, str]:
+def resolve_comment_media_path(db, db_path: str, comment_id: int, kind: str = "image") -> tuple[Path, str]:
     col = "guide_ext" if kind == "guide" else "image_ext"
     suffix = "-guide" if kind == "guide" else ""
     row = db.execute(f"SELECT {col} FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
@@ -109,6 +109,11 @@ def read_comment_media(db, db_path: str, comment_id: int, kind: str = "image") -
     path = comment_media_dir(db_path) / f"comment-{int(comment_id)}{suffix}.{ext}"
     if not path.is_file():
         raise LookupError("media not found")
+    return path, ext
+
+
+def read_comment_media(db, db_path: str, comment_id: int, kind: str = "image") -> tuple[bytes, str]:
+    path, ext = resolve_comment_media_path(db, db_path, comment_id, kind=kind)
     mime = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[ext]
     return path.read_bytes(), mime
 
@@ -150,15 +155,13 @@ def call_openai_comment_diagnosis(
             }
         },
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            endpoint,
+            body,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"OpenAI HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
     except Exception as e:
@@ -216,15 +219,14 @@ def call_gemini_comment_diagnosis(
     base_url = endpoint_tpl.format(model=urllib.parse.quote(model, safe=""))
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = cache_media.https_post_json(
+            url,
+            body,
+            headers={"Content-Type": "application/json"},
+            timeout=timeout,
+            ensure_ascii=False,
+        )
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
     except Exception as e:
@@ -280,15 +282,14 @@ def call_openai_edit_pour_guide(
         [("model", model), ("prompt", prompt), ("quality", quality), ("output_format", output_format)],
         [("image", f"coffee-bed.{in_ext}", image_mime, image_bytes)],
     )
-    req = urllib.request.Request(
-        endpoint,
-        data=body,
-        headers={"Authorization": "Bearer " + api_key, "Content-Type": content_type},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        raw_resp = cache_media.https_post(
+            endpoint,
+            body,
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": content_type},
+            timeout=timeout,
+        )
+        data = json.loads(raw_resp.decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"方向图绘制 HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
     except Exception as e:
@@ -356,16 +357,42 @@ class CommentCoach:
                                (now, comment_id))
             self._inflight.add(comment_id)
 
-        t = threading.Thread(target=self._run, args=(brew_id, comment_id), daemon=True, name=f"comment-ai-{comment_id}")
-        t.start()
+        if hasattr(self.store, "bump"):
+            self.store.bump()
+        cache_media.AI_EXECUTOR.submit(self._run, brew_id, comment_id)
         return "started"
+
+    def _refresh_freshness(self, matched_bean_id: int) -> None:
+        try:
+            with closing(self.store.connect()) as db:
+                binfo = beans.get_bean(db, matched_bean_id)
+                recent_c = [r["content"] for r in db.execute(
+                    "SELECT c.content FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.bean_id=? ORDER BY c.id DESC LIMIT 6",
+                    (matched_bean_id,),
+                )]
+            if binfo.get("roast_date") or len(recent_c) >= 2:
+                stage = self.freshness_caller(
+                    self.api_key,
+                    {"today": _today_cn(), "roast_date": binfo.get("roast_date"), "roast_level": binfo.get("roast_level"),
+                     "brew_count": binfo.get("brew_count"), "recent_tasting": recent_c},
+                    store=self.store, bean_id=matched_bean_id,
+                )
+                if stage:
+                    with closing(self.store.connect()) as db:
+                        with db:
+                            db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
+                                       (stage, time.time_ns() // 1_000_000, matched_bean_id))
+                    if hasattr(self.store, "bump"):
+                        self.store.bump()
+        except Exception as fe:
+            logging.warning("Comment bean freshness update skipped: %s", fe)
 
     def _run(self, brew_id: int, comment_id: int) -> None:
         img_bytes, img_mime = None, None
         t_reply = time.perf_counter()
         try:
             with closing(self.store.connect()) as db:
-                ctx = build_prompt_payload(db, brew_id)
+                ctx = build_prompt_payload(db, brew_id, include_history=False)
                 crow = db.execute("SELECT parent_id, author, content, image_ext FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
                 if not crow:
                     return
@@ -453,6 +480,8 @@ class CommentCoach:
                         with db:
                             db.execute("UPDATE brew_comments SET ai_reply_status='idle', ai_reply_ms=? WHERE id=?",
                                        (now, comment_id))
+                    if hasattr(self.store, "bump"):
+                        self.store.bump()
                     logging.info("Blocked spam/injection comment %d from triggering Layer 2 AI", comment_id)
                     return
 
@@ -491,11 +520,7 @@ class CommentCoach:
                     image_mime=img_mime if has_img else None,
                     model=self.model,
                 )
-            usage_ledger.record_usage(
-                self.store, feature="comment_reply", model=u_rep.get("_model", self.model),
-                effort="medium" if has_img else "low", ref_type="comment", ref_id=comment_id,
-                usage=u_rep, latency_ms=int((time.perf_counter() - t_reply) * 1000), status="ok",
-            )
+            reply_lat = int((time.perf_counter() - t_reply) * 1000)
 
             reply = str(res.get("reply", "")).strip()[:600]
             if not reply:
@@ -535,34 +560,26 @@ class CommentCoach:
                                 "UPDATE beans SET recipe_json=?, recipe_note=?, updated_ms=? WHERE id=?",
                                 (json.dumps(clean_rec, ensure_ascii=False), note, now, matched_bean_id),
                             )
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store, feature="comment_reply", model=u_rep.get("_model", self.model),
+                effort="medium" if has_img else "low", ref_type="comment", ref_id=comment_id,
+                usage=u_rep, latency_ms=reply_lat, status="ok",
+            )
 
-            # Scenario 5: Refresh bean freshness stage after tasting feedback on a linked bean.
+            # Scenario 5: Refresh bean freshness stage; parallelize when guide drawing is queued.
+            freshness_fut = None
             if self.freshness_caller and matched_bean_id:
-                try:
-                    with closing(self.store.connect()) as db:
-                        binfo = beans.get_bean(db, matched_bean_id)
-                        recent_c = [r["content"] for r in db.execute(
-                            "SELECT c.content FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.bean_id=? ORDER BY c.id DESC LIMIT 6",
-                            (matched_bean_id,),
-                        )]
-                    if binfo.get("roast_date") or len(recent_c) >= 2:
-                        stage = self.freshness_caller(
-                            self.api_key,
-                            {"today": _today_cn(), "roast_date": binfo.get("roast_date"), "roast_level": binfo.get("roast_level"),
-                             "brew_count": binfo.get("brew_count"), "recent_tasting": recent_c},
-                            store=self.store, bean_id=matched_bean_id,
-                        )
-                        if stage:
-                            with closing(self.store.connect()) as db:
-                                with db:
-                                    db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
-                                               (stage, time.time_ns() // 1_000_000, matched_bean_id))
-                except Exception as fe:
-                    logging.warning("Comment bean freshness update skipped: %s", fe)
+                if will_draw:
+                    freshness_fut = cache_media.AI_EXECUTOR.submit(self._refresh_freshness, matched_bean_id)
+                else:
+                    self._refresh_freshness(matched_bean_id)
 
             if will_draw:
                 t_draw = time.perf_counter()
                 u_draw: dict = {}
+                draw_usages: list[dict] = []
                 try:
                     if self.edit_caller is call_openai_edit_pour_guide:
                         raw_guide, g_ext = self.edit_caller(
@@ -573,11 +590,10 @@ class CommentCoach:
                         raw_guide, g_ext = self.edit_caller(
                             self.api_key, img_bytes, img_mime, edit_prompt, model=self.image_model,
                         )
-                    usage_ledger.record_usage(
-                        self.store, feature="bed_guide_draw", model=u_draw.get("_model", self.image_model),
-                        effort="medium", ref_type="comment", ref_id=comment_id, usage=u_draw,
-                        latency_ms=int((time.perf_counter() - t_draw) * 1000), status="ok",
-                    )
+                    draw_usages.append({
+                        "model": u_draw.get("_model", self.image_model),
+                        "usage": u_draw, "latency_ms": int((time.perf_counter() - t_draw) * 1000),
+                    })
                     # Scenario 4: gpt-6-luna AI QA check; retry once if garbled text or missing arrows.
                     if self.qa_caller:
                         try:
@@ -599,11 +615,10 @@ class CommentCoach:
                                     raw_guide, g_ext = self.edit_caller(
                                         self.api_key, img_bytes, img_mime, retry_p, model=self.image_model,
                                     )
-                                usage_ledger.record_usage(
-                                    self.store, feature="bed_guide_draw", model=u_d2.get("_model", self.image_model),
-                                    effort="medium", ref_type="comment", ref_id=comment_id, usage=u_d2,
-                                    latency_ms=int((time.perf_counter() - t_d2) * 1000), status="ok",
-                                )
+                                draw_usages.append({
+                                    "model": u_d2.get("_model", self.image_model),
+                                    "usage": u_d2, "latency_ms": int((time.perf_counter() - t_d2) * 1000),
+                                })
                         except Exception as qae:
                             logging.warning("Bed guide QA skipped for comment %d: %s", comment_id, qae)
                     raw_guide, g_ext = beans.optimize_image_bytes(raw_guide, g_ext, target_ext="webp", max_side=1024, quality=82)
@@ -615,14 +630,17 @@ class CommentCoach:
                                 "UPDATE brew_comments SET guide_ext=?, guide_status='ready', guide_error='', ai_reply_ms=? WHERE id=?",
                                 (g_ext, done_ms, comment_id),
                             )
+                    if hasattr(self.store, "bump"):
+                        self.store.bump()
+                    for du in draw_usages:
+                        usage_ledger.record_usage(
+                            self.store, feature="bed_guide_draw", model=du["model"],
+                            effort="medium", ref_type="comment", ref_id=comment_id,
+                            usage=du["usage"], latency_ms=du["latency_ms"], status="ok",
+                        )
                     logging.info("Pour-direction guide ready for comment %d (%s, %d bytes)", comment_id, g_ext, len(raw_guide))
                 except Exception as ge:
                     logging.exception("Pour-direction guide failed for comment %d", comment_id)
-                    usage_ledger.record_usage(
-                        self.store, feature="bed_guide_draw", model=self.image_model,
-                        effort="medium", ref_type="comment", ref_id=comment_id,
-                        latency_ms=int((time.perf_counter() - t_draw) * 1000), status="error", error=str(ge),
-                    )
                     fail_ms = time.time_ns() // 1_000_000
                     with closing(self.store.connect()) as db:
                         with db:
@@ -630,18 +648,32 @@ class CommentCoach:
                                 "UPDATE brew_comments SET guide_status='error', guide_error=?, ai_reply_ms=? WHERE id=?",
                                 (str(ge)[:200], fail_ms, comment_id),
                             )
+                    if hasattr(self.store, "bump"):
+                        self.store.bump()
+                    usage_ledger.record_usage(
+                        self.store, feature="bed_guide_draw", model=self.image_model,
+                        effort="medium", ref_type="comment", ref_id=comment_id,
+                        latency_ms=int((time.perf_counter() - t_draw) * 1000), status="error", error=str(ge),
+                    )
+            if freshness_fut is not None:
+                try:
+                    freshness_fut.result(timeout=15)
+                except Exception:
+                    pass
         except Exception as e:
             logging.exception("Comment coach failed for brew %d comment %d", brew_id, comment_id)
-            usage_ledger.record_usage(
-                self.store, feature="comment_reply", model=self.model,
-                ref_type="comment", ref_id=comment_id,
-                latency_ms=int((time.perf_counter() - t_reply) * 1000), status="error", error=str(e),
-            )
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
                     db.execute("UPDATE brew_comments SET ai_reply_status='error', ai_reply_ms=? WHERE id=?",
                                (now, comment_id))
+            if hasattr(self.store, "bump"):
+                self.store.bump()
+            usage_ledger.record_usage(
+                self.store, feature="comment_reply", model=self.model,
+                ref_type="comment", ref_id=comment_id,
+                latency_ms=int((time.perf_counter() - t_reply) * 1000), status="error", error=str(e),
+            )
         finally:
             with self._lock:
                 self._inflight.discard(comment_id)

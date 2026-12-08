@@ -20,8 +20,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/bookoo-collector
-MemoryMax=256M
-TasksMax=64
+MemoryMax=384M
+TasksMax=96
+LimitNOFILE=4096
 
 [Install]
 WantedBy=multi-user.target

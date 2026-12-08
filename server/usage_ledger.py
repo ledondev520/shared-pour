@@ -2,11 +2,13 @@
 import datetime as dt
 import json
 import logging
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
 
 TZ_CN = dt.timezone(dt.timedelta(hours=8))
+_JSONL_LOCK = threading.Lock()
 
 # Official list rates per 1M tokens (USD), verified 2026-12-06.
 TEXT_PRICING_PER_1M: dict[str, tuple[float, float, float]] = {
@@ -204,8 +206,10 @@ def record_usage(
         logging.exception("Failed to write ai_usage_log row")
     try:
         jpath = Path(store.path).parent / "ai_usage.jsonl"
-        with jpath.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+        with _JSONL_LOCK:
+            with jpath.open("a", encoding="utf-8") as fh:
+                fh.write(line)
     except OSError:
         logging.exception("Failed to append ai_usage.jsonl")
     return entry

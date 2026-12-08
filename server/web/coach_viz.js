@@ -1,9 +1,174 @@
 'use strict';
 let showGhostCurve = true;
 let pacerTimer = 0;
+let _chartScene = null;
+const _timelineCache = new WeakMap();
+
+function getSmoothedFlow(rawPoints) {
+  let cached = flowCache.get(rawPoints);
+  if (cached) return cached;
+  const shown = rawPoints.filter(p => p.f != null);
+  const sum = [0];
+  for (const p of shown) sum.push(sum[sum.length - 1] + Math.min(1500, Math.max(-500, p.f)));
+  let a = 0, b = 0;
+  cached = shown.map(p => {
+    while (shown[a].t < p.t - 500) a++;
+    while (b < shown.length && shown[b].t <= p.t + 500) b++;
+    return {...p, f: (sum[b] - sum[a]) / (b - a)};
+  });
+  flowCache.set(rawPoints, cached);
+  return cached;
+}
+
+function updateChartCursor(limitMs) {
+  const sc = _chartScene;
+  if (!sc || !current) return;
+  const pts = sc.pts;
+  let lo = 0, hi = pts.length - 1, idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].t <= limitMs) { idx = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if (idx >= 0 && sc.clipRect && sc.curLine && sc.curDot) {
+    const cx = sc.xs[idx], cy = sc.ys[idx];
+    const clipW = idx === pts.length - 1 ? sc.width : Math.max(0, cx + 0.5);
+    sc.clipRect.setAttribute('width', clipW.toFixed(1));
+    sc.curLine.setAttribute('x1', cx.toFixed(1));
+    sc.curLine.setAttribute('x2', cx.toFixed(1));
+    sc.curLine.removeAttribute('display');
+    sc.curDot.setAttribute('cx', cx.toFixed(1));
+    sc.curDot.setAttribute('cy', cy.toFixed(1));
+    sc.curDot.removeAttribute('display');
+  } else if (sc.clipRect && sc.curLine && sc.curDot) {
+    sc.clipRect.setAttribute('width', '0');
+    sc.curLine.setAttribute('display', 'none');
+    sc.curDot.setAttribute('display', 'none');
+  }
+  const last = idx >= 0 ? pts[idx] : null;
+  $('replay-value').textContent = `${(Math.min(limitMs, current.duration_ms) / 1000).toFixed(1)}s · ${last ? (last[metric] / 100).toFixed(1) : '—'}${metric === 'w' ? 'g' : 'g/s'}`;
+}
+
+function drawChart(fast = false) {
+  if (!current || !current.points) return;
+  const limit = Number($('timeline').value) * 1000;
+  if (fast && _chartScene && _chartScene.brewId === current.id && _chartScene.metric === metric) {
+    updateChartCursor(limit);
+    return;
+  }
+  const points = metric === 'f' ? getSmoothedFlow(current.points) : current.points.filter(p => p.w != null);
+  const tl = getCoachingTimeline(current.ai_review);
+  const cmpBtn = $('compare-chart');
+  if (cmpBtn) {
+    cmpBtn.hidden = !tl.length;
+    cmpBtn.setAttribute('aria-pressed', String(Boolean(tl.length && showGhostCurve)));
+  }
+  const svg = $('chart');
+  const width = Math.max(280, svg.clientWidth || _chartScene?.width || 320);
+  const height = width < 450 ? 196 : 250;
+  const lastPt = points.length ? points[points.length - 1] : null;
+  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tl.length}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}`;
+  if (_chartScene && _chartScene.key === sceneKey) {
+    updateChartCursor(limit);
+    return;
+  }
+
+  const ghost = (tl.length && showGhostCurve) ? buildGhostSeries(tl, metric) : [];
+  const left = 36, right = 12, top = 16, bottom = 28;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  let low = 0, high = 1;
+  for (const p of points) {
+    const v = p[metric] / 100;
+    if (v < low) low = v;
+    if (v > high) high = v;
+  }
+  for (const g of ghost) {
+    if (g.v < low) low = g.v;
+    if (g.v > high) high = g.v;
+  }
+  const padding = (high - low) * .12;
+  const min = low < 0 ? low - padding : 0;
+  const max = high + padding;
+  const ghostMaxMs = ghost.length ? ghost[ghost.length - 1].t * 1000 : 0;
+  const xmax = Math.max(1000, current.duration_ms, ghostMaxMs);
+  const xSpan = width - left - right, ySpan = height - top - bottom, vSpan = max - min;
+  const x = t => left + xSpan * t / xmax;
+  const y = v => height - bottom - ySpan * (v - min) / vSpan;
+
+  let markup = `<defs><clipPath id="chart-clip"><rect id="chart-clip-rect" x="0" y="0" width="${width}" height="${height}"/></clipPath></defs>`;
+  for (let i = 0; i <= 4; i++) {
+    const v = min + vSpan * i / 4;
+    const yy = y(v);
+    markup += `<line x1="${left}" y1="${yy.toFixed(1)}" x2="${width - right}" y2="${yy.toFixed(1)}" stroke="#e5e7df" stroke-dasharray="3 4"/><text x="${left - 7}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="#777e70" font-size="11">${v.toFixed(metric === 'f' ? 1 : 0)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = xmax * i / 4;
+    markup += `<text x="${x(t).toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#777e70" font-size="11">${Math.round(t / 1000)}s</text>`;
+  }
+  if (ghost.length) {
+    let gpath = '';
+    for (let i = 0; i < ghost.length; i++) {
+      gpath += (i === 0 ? 'M' : 'L') + x(ghost[i].t * 1000).toFixed(2) + ' ' + y(ghost[i].v).toFixed(2) + ' ';
+    }
+    markup += `<path d="${gpath}" fill="none" stroke="#c27d38" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" opacity="0.88"/>`;
+    const marks = ghost.filter(g => g.mark);
+    const dense = marks.length > 5;
+    marks.forEach((g, idx) => {
+      const gx = x(g.t * 1000), gy = y(g.v);
+      markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#fffef9" stroke-width="1.3"/>`;
+      if (!dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1) {
+        markup += `<text x="${Math.min(width - 28, gx + 4).toFixed(1)}" y="${Math.max(top + 10, gy - 6).toFixed(1)}" fill="#a36222" font-size="10" font-weight="600">${g.mark}</text>`;
+      }
+    });
+  }
+
+  const xs = new Float32Array(points.length);
+  const ys = new Float32Array(points.length);
+  let path = '', previous = null;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const px = x(p.t), py = y(p[metric] / 100);
+    xs[i] = px; ys[i] = py;
+    path += ((!previous || p.gap) ? 'M' : 'L') + px.toFixed(2) + ' ' + py.toFixed(2) + ' ';
+    previous = p;
+  }
+  if (path) {
+    markup += `<path d="${path}" clip-path="url(#chart-clip)" fill="none" stroke="#385b43" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`;
+    markup += `<line id="chart-cur-line" x1="${left}" y1="${top}" x2="${left}" y2="${height - bottom}" stroke="#b3bdaa" stroke-dasharray="3 4"/><circle id="chart-cur-dot" cx="${left}" cy="${height - bottom}" r="4" fill="#385b43" stroke="#fffef9" stroke-width="2"/>`;
+  } else {
+    markup += `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="#777e70" font-size="13">等待曲线数据</text>`;
+  }
+  svg.innerHTML = markup;
+  svg.setAttribute('aria-label', `${metric === 'w' ? '重量' : '流速'}曲线，共 ${points.length} 点`);
+  _chartScene = {
+    key: sceneKey, brewId: current.id, metric, width, height, pts: points, xs, ys,
+    clipRect: $('chart-clip-rect'), curLine: $('chart-cur-line'), curDot: $('chart-cur-dot'),
+  };
+  updateChartCursor(limit);
+}
 
 function stopPacer() {
   if (pacerTimer) { clearInterval(pacerTimer); pacerTimer = 0; }
+}
+
+function pause() {
+  playing = false;
+  cancelAnimationFrame(animation);
+  stopPacer();
+  setPlayIcon(false);
+  $('play').setAttribute('aria-label', '播放回放');
+}
+
+function tick(now) {
+  if (!playing) return;
+  const elapsed = (now - lastFrame) / 1000;
+  lastFrame = now;
+  const maxVal = Number($('timeline').max);
+  const t = Math.min(maxVal, Number($('timeline').value) + elapsed * 4);
+  $('timeline').value = t;
+  drawChart(true);
+  if (t >= maxVal) pause();
+  else animation = requestAnimationFrame(tick);
 }
 
 function parseClockSec(str) {
@@ -40,12 +205,19 @@ function parseStepsToTimeline(steps) {
 }
 
 function getCoachingTimeline(review) {
-  const nr = review?.next_recipe;
-  if (!nr) return [];
-  if (Array.isArray(nr.timeline) && nr.timeline.length >= 1) {
-    return nr.timeline.filter(x => x && Number(x.target_g) > 0);
+  if (!review || typeof review !== 'object') return [];
+  if (_timelineCache.has(review)) return _timelineCache.get(review);
+  const nr = review.next_recipe;
+  let out = [];
+  if (nr) {
+    if (Array.isArray(nr.timeline) && nr.timeline.length >= 1) {
+      out = nr.timeline.filter(x => x && Number(x.target_g) > 0);
+    } else {
+      out = parseStepsToTimeline(nr.steps);
+    }
   }
-  return parseStepsToTimeline(nr.steps);
+  _timelineCache.set(review, out);
+  return out;
 }
 
 function buildGhostSeries(tl, metricMode) {
@@ -151,7 +323,7 @@ function pacerStateAt(tl, sec) {
   };
 }
 
-function drawDripperSvg(svgEl, state, sec, maxG) {
+function _initDripperSvg(svgEl) {
   const cx = 50, cy = 50;
   let ribs = '';
   for (let k = 0; k < 12; k++) {
@@ -160,37 +332,64 @@ function drawDripperSvg(svgEl, state, sec, maxG) {
     const x2 = (cx + Math.cos(a) * 43).toFixed(1), y2 = (cy + Math.sin(a) * 43).toFixed(1);
     ribs += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#d5d8cc" stroke-width="1.2" stroke-linecap="round"/>`;
   }
-  const fillRatio = Math.min(1, Math.max(0.15, (state.g || 0) / Math.max(60, maxG || 300)));
-  const waterR = state.pouring ? (22 + fillRatio * 10) : (21 + fillRatio * 7 * (1 - 0.35 * (state.phaseFrac || 0)));
-  let inner = `<circle cx="${cx}" cy="${cy}" r="45" fill="#fffef9" stroke="#c5cbbd" stroke-width="1.6"/>`
+  svgEl.innerHTML = `<circle cx="${cx}" cy="${cy}" r="45" fill="#fffef9" stroke="#c5cbbd" stroke-width="1.6"/>`
     + ribs
     + `<circle cx="${cx}" cy="${cy}" r="33" fill="#f3f1e9" stroke="#d5d8cc" stroke-width="1"/>`
     + `<circle cx="${cx}" cy="${cy}" r="30" fill="#6b4b35" opacity="0.16"/>`
-    + `<circle cx="${cx}" cy="${cy}" r="${waterR.toFixed(1)}" fill="${state.pouring ? '#385b43' : '#b8763e'}" opacity="${state.pouring ? '0.14' : '0.11'}"/>`;
+    + `<circle data-role="water" cx="${cx}" cy="${cy}" r="22" fill="#385b43" opacity="0.14"/>`
+    + `<circle data-role="guide" cx="${cx}" cy="${cy}" r="18" fill="none" stroke="#9aa895" stroke-width="1" stroke-dasharray="2.5 3"/>`
+    + `<g data-role="pour">`
+    + `<circle data-role="rip" cx="${cx}" cy="${cy}" r="6" fill="none" stroke="#385b43" stroke-width="1.3" opacity="0.5"/>`
+    + `<circle data-role="glow" cx="${cx}" cy="${cy}" r="7" fill="#385b43" opacity="0.2"/>`
+    + `<circle data-role="dot" cx="${cx}" cy="${cy}" r="4" fill="#385b43" stroke="#fffef9" stroke-width="1.6"/>`
+    + `</g><g data-role="hold" display="none">`
+    + `<circle data-role="pulse" cx="${cx}" cy="${cy}" r="10" fill="none" stroke="#c27d38" stroke-width="1.5" opacity="0.65"/>`
+    + `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#c27d38" opacity="0.85"/>`
+    + `</g>`;
+  const q = r => svgEl.querySelector(`[data-role="${r}"]`);
+  svgEl._parts = {
+    water: q('water'), guide: q('guide'), pour: q('pour'),
+    rip: q('rip'), glow: q('glow'), dot: q('dot'),
+    hold: q('hold'), pulse: q('pulse'),
+  };
+  return svgEl._parts;
+}
+
+function drawDripperSvg(svgEl, state, sec, maxG) {
+  const cx = 50, cy = 50;
+  const parts = svgEl._parts || _initDripperSvg(svgEl);
+  const fillRatio = Math.min(1, Math.max(0.15, (state.g || 0) / Math.max(60, maxG || 300)));
+  const waterR = state.pouring ? (22 + fillRatio * 10) : (21 + fillRatio * 7 * (1 - 0.35 * (state.phaseFrac || 0)));
+  parts.water.setAttribute('r', waterR.toFixed(1));
+  parts.water.setAttribute('fill', state.pouring ? '#385b43' : '#b8763e');
+  parts.water.setAttribute('opacity', state.pouring ? '0.14' : '0.11');
 
   const style = state.seg?.style || 'tight_spiral';
-  const guideR = style === 'center_steady' ? 5 : (style === 'center_spiral' ? 14 : 18);
-  inner += `<circle cx="${cx}" cy="${cy}" r="${guideR}" fill="none" stroke="#9aa895" stroke-width="1" stroke-dasharray="2.5 3"/>`;
+  const guideR = style === 'center_steady' ? '5' : (style === 'center_spiral' ? '14' : '18');
+  parts.guide.setAttribute('r', guideR);
 
   if (state.pouring) {
+    parts.pour.removeAttribute('display');
+    parts.hold.setAttribute('display', 'none');
     const rad = style === 'center_steady'
       ? 2.5 + 1.5 * Math.sin(sec * 3)
       : (style === 'tight_spiral' ? 9 + 7 * Math.sin(sec * 1.9) : 8 + 10 * Math.sin(sec * 1.6));
     const ang = sec * 3.0;
-    const px = cx + Math.cos(ang) * rad;
-    const py = cy + Math.sin(ang) * rad;
+    const px = (cx + Math.cos(ang) * rad).toFixed(1);
+    const py = (cy + Math.sin(ang) * rad).toFixed(1);
     const rip1 = 6 + ((sec * 14) % 10);
     const ripOp = Math.max(0.08, 0.55 - (rip1 - 6) * 0.045);
     const dotR = Math.min(6.2, Math.max(3.8, 2.8 + (state.flow || 4) * 0.4));
-    inner += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${rip1.toFixed(1)}" fill="none" stroke="#385b43" stroke-width="1.3" opacity="${ripOp.toFixed(2)}"/>`
-      + `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(dotR + 3).toFixed(1)}" fill="#385b43" opacity="0.2"/>`
-      + `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${dotR.toFixed(1)}" fill="#385b43" stroke="#fffef9" stroke-width="1.6"/>`;
+    parts.rip.setAttribute('cx', px); parts.rip.setAttribute('cy', py);
+    parts.rip.setAttribute('r', rip1.toFixed(1)); parts.rip.setAttribute('opacity', ripOp.toFixed(2));
+    parts.glow.setAttribute('cx', px); parts.glow.setAttribute('cy', py); parts.glow.setAttribute('r', (dotR + 3).toFixed(1));
+    parts.dot.setAttribute('cx', px); parts.dot.setAttribute('cy', py); parts.dot.setAttribute('r', dotR.toFixed(1));
   } else {
+    parts.pour.setAttribute('display', 'none');
+    parts.hold.removeAttribute('display');
     const pulse = 10 + 5 * Math.sin(sec * 2.2);
-    inner += `<circle cx="${cx}" cy="${cy}" r="${pulse.toFixed(1)}" fill="none" stroke="#c27d38" stroke-width="1.5" opacity="0.65"/>`
-      + `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#c27d38" opacity="0.85"/>`;
+    parts.pulse.setAttribute('r', pulse.toFixed(1));
   }
-  svgEl.innerHTML = inner;
 }
 
 function _holdShortVerb(idx, total, label) {
@@ -271,7 +470,7 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
 
   const bar = element('div', 'viz-bar' + (many ? ' multi' : '') + (tl.length === 3 ? ' odd3' : ''));
   const segEls = [];
-  let activeIdx = 0;
+  let activeIdx = 0, lastHiIdx = -1, lastStageOpen = null;
 
   for (let i = 0; i < tl.length; i++) {
     const s = tl[i];
@@ -377,15 +576,20 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
   }
   function highlightSeg(idx, showDetail = false) {
     activeIdx = idx;
-    segEls.forEach((el, k) => {
-      el.classList.toggle('active', k === idx);
-      el.classList.toggle('done', !stage.hidden && k < idx);
-    });
-    inspectText.textContent = _segDetailText(tl, idx);
-    if (showDetail) inspect.hidden = false;
-    if (stepListEl) {
-      const sameCount = stepListEl.children.length === tl.length;
-      [...stepListEl.children].forEach((li, k) => li.classList.toggle('active', sameCount && k === idx));
+    const stageOpen = !stage.hidden;
+    if (showDetail || idx !== lastHiIdx || stageOpen !== lastStageOpen) {
+      lastHiIdx = idx;
+      lastStageOpen = stageOpen;
+      segEls.forEach((el, k) => {
+        el.classList.toggle('active', k === idx);
+        el.classList.toggle('done', stageOpen && k < idx);
+      });
+      inspectText.textContent = _segDetailText(tl, idx);
+      if (showDetail) inspect.hidden = false;
+      if (stepListEl) {
+        const sameCount = stepListEl.children.length === tl.length;
+        [...stepListEl.children].forEach((li, k) => li.classList.toggle('active', sameCount && k === idx));
+      }
     }
   }
   function updatePacerUi() {
@@ -408,6 +612,7 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
     running = true;
     setPlayBtn(true);
     pacerTimer = setInterval(() => {
+      if (document.hidden) { stopPacer(); running = false; setPlayBtn(false); return; }
       sec = Math.min(totalS, sec + 0.1 * speed);
       updatePacerUi();
       if (sec >= totalS) { stopPacer(); running = false; setPlayBtn(false); }
@@ -627,33 +832,64 @@ async function selectTasteFeedback(id, value, label) {
   current.taste_feedback = value;
   if (value) _tasteChangedBrews.add(id); else _tasteChangedBrews.delete(id);
   renderReview(current);
+  cacheDetail(current, true);
+  persistCurrentSnapshot();
+  toast(value ? `已记住「${label}」，下杯冲煮将自动参照` : '已取消味道标记');
+  beginMutation();
   try {
-    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1`, {taste_feedback: value}));
-    detailCache.set(id, data);
-    if (current && current.id === id) setDetail(data, false);
-    toast(value ? `已记住「${label}」，下杯冲煮将自动参照` : '已取消味道标记');
+    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, {taste_feedback: value}));
+    if (data._versions) applyReturnedVersions(data._versions);
+    cacheDetail(data, true);
+    if (current && current.id === id) {
+      current.taste_feedback = data.taste_feedback;
+      if (data.ver) current.ver = data.ver;
+      renderReview(current);
+    }
+    brews = brews.map(b => b.id === id ? {...b, taste_feedback: data.taste_feedback, ver: data.ver || b.ver} : b);
+    persistCurrentSnapshot();
   } catch (error) {
     if (current && current.id === id) {
       current.taste_feedback = prev;
       if (prev) _tasteChangedBrews.add(id); else _tasteChangedBrews.delete(id);
       renderReview(current);
+      cacheDetail(current, true);
+      persistCurrentSnapshot();
+    } else {
+      const cached = lruGetDetail(id);
+      if (cached) { cached.taste_feedback = prev; cacheDetail(cached, true); }
     }
     toast(error.message);
+  } finally {
+    endMutation();
   }
 }
 
 async function triggerReview(id) {
   const rerun = $('ai-rerun');
   rerun.disabled = true;
+  const prevReview = (current && current.id === id) ? current.ai_review : null;
   _tasteChangedBrews.delete(id);
+  if (current && current.id === id) {
+    current.ai_review = {...(prevReview || {}), status: 'pending'};
+    renderReview(current);
+  }
+  toast('Leon 正在重新看这杯曲线...');
+  abortActivePoll();
   try {
     const data = normalizeDetail(await api(`/api/brews/${id}/review`, {}));
+    if (data._versions) applyReturnedVersions(data._versions);
     detailCache.delete(id);
-    if (current && current.id === id) setDetail(data, false);
-    pollDelayMs = 4000;
-    schedulePoll();
-    toast('Leon 正在重新看这杯曲线...');
+    if (current && current.id === id) {
+      current = data;
+      renderReview(current);
+    }
+    pollDelayMs = 1200;
+    schedulePoll(350);
   } catch (error) {
+    if (current && current.id === id) {
+      current.ai_review = prevReview;
+      renderReview(current);
+    }
     toast(error.message);
   } finally {
     rerun.disabled = false;

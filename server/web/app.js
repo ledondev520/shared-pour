@@ -1,128 +1,37 @@
 'use strict';
-const $ = id => document.getElementById(id);
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const AUTHOR_KEY = 'coffee_notebook_author';
-const GUEST_ID_KEY = 'coffee_notebook_client_id';
-const MY_COMMENTS_KEY = 'coffee_notebook_my_comments';
-const BOOT_CACHE_KEY = 'coffee_notebook_boot_v1';
 let sharePosterPromise = null, shareWarmTimer = 0;
-const warmedImages = new Set();
 let myCommentIds = new Set((() => { try { return JSON.parse(localStorage.getItem(MY_COMMENTS_KEY) || '[]'); } catch { return []; } })());
 let guestInfo = {client_id: (() => { try { return localStorage.getItem(GUEST_ID_KEY) || ''; } catch { return ''; } })(), name: '咖友', custom: false, ip_name: '咖友', claimable_ip_count: 0};
+
 function rememberMyComment(id) {
-  if (!id) return;
+  if (!id || id < 0) return;
   myCommentIds.add(id);
   try { localStorage.setItem(MY_COMMENTS_KEY, JSON.stringify([...myCommentIds].slice(-200))); } catch {}
 }
 function canDeleteComment(c) {
-  if (!c) return false;
+  if (!c || c._optimistic) return false;
   if (c.is_mine || myCommentIds.has(c.id)) return true;
   const saved = (localStorage.getItem(AUTHOR_KEY) || '').trim();
   const mine = new Set([guestInfo.name, saved, guestName].filter(Boolean));
   return Boolean(c.author && mine.has(c.author));
 }
-let brews = [], beanList = [], current = null, view = 'all', metric = 'w', showPractice = false;
-let dirty = false, playing = false, animation = 0, lastFrame = 0, busy = false;
+
+let brews = [], beanList = [], current = null, lastStatus = null;
+let view = 'all', metric = 'w', showPractice = false;
+let dirty = false, playing = false, animation = 0, lastFrame = 0;
 let guestName = '咖友', lastVersions = {brews: '', beans: ''}, pendingCommentPhoto = null;
-let pollTimer = 0, pollDelayMs = 25000, cachedAdvisor = null;
+let cachedAdvisor = null, selectSeq = 0, likeSeq = 0;
 let activeThreadReply = {brewId: null, parentId: null, draft: '', photo: null};
 const expandedThreads = new Set();
 const _initParams = new URLSearchParams(location.search);
 let initialBrewId = Number(_initParams.get('brew')) > 0 ? Number(_initParams.get('brew')) : null;
 let pendingScrollTasting = location.hash === '#tasting';
-const detailCache = new Map();
-const flowCache = new WeakMap();
+const mobileMq = window.matchMedia('(max-width: 700px)');
+let lastDeskListSig = '', lastSheetListSig = '', lastCommentsSig = '';
+let lastDeskSelectedId = null, lastSheetSelectedId = null;
+let _resizeRaf = 0;
 
-const detailIsPending = d => Boolean(d && (
-  d.status === 'running' || d.ai_review?.status === 'pending' ||
-  (d.comments || []).some(c => c.ai_reply_status === 'pending' || c.guide_status === 'pending')
-));
-
-const date = ms => new Date(ms).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
-const duration = ms => `${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}`;
-const grams = cg => cg == null ? '—' : (cg/100).toFixed(1);
-
-function statusText(b) {
-  if (b.status === 'running') return '计时中';
-  if (b.status === 'interrupted') return '连接中断';
-  if (b.trimmed) return '已截尾';
-  return '已收好';
-}
-
-function toast(message) {
-  $('toast').textContent = message;
-  $('toast').hidden = false;
-  clearTimeout(toast.timeout);
-  toast.timeout = setTimeout(() => { $('toast').hidden = true; }, 3200);
-}
-
-function svgIcon(kind, bold) {
-  const s = document.createElementNS(SVG_NS, 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('aria-hidden', 'true');
-  s.setAttribute('class', 'ic' + (bold ? ' ic-bold' : ''));
-  const paths = {
-    heart: ['M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z'],
-    comment: ['M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z'],
-    camera: ['M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z', 'M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'],
-    spark: ['M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z'],
-    brush: ['M18.37 2.63L14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z', 'M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7'],
-    check: ['M20 6L9 17l-5-5'],
-    send: ['M22 2L11 13', 'M22 2l-7 20-4-9-9-4 20-7z'],
-    trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'],
-  }[kind] || [];
-  for (const d of paths) {
-    const p = document.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d);
-    s.append(p);
-  }
-  return s;
-}
-
-function setPlayIcon(isPlaying) {
-  const icon = $('play-icon');
-  icon.replaceChildren();
-  if (isPlaying) {
-    for (const x of [6, 14]) {
-      const r = document.createElementNS(SVG_NS, 'rect');
-      r.setAttribute('x', String(x)); r.setAttribute('y', '4');
-      r.setAttribute('width', '4'); r.setAttribute('height', '16');
-      icon.append(r);
-    }
-  } else {
-    const poly = document.createElementNS(SVG_NS, 'polygon');
-    poly.setAttribute('points', '6 4 20 12 6 20 6 4');
-    icon.append(poly);
-  }
-}
-
-function normalizeDetail(d) {
-  if (!d) return d;
-  if (d.points_packed && !d.points) {
-    d.points = d.points_packed.map(p => ({t: p[0], w: p[1], f: p[2], gap: Boolean(p[3])}));
-  }
-  return d;
-}
-
-async function api(path, body) {
-  const headers = {};
-  if (guestInfo.client_id) headers['X-Guest-Id'] = guestInfo.client_id;
-  const options = body === undefined ? {headers} : {
-    method: 'POST',
-    headers: {...headers, 'Content-Type': 'application/json', 'X-Notebook': '1'},
-    body: JSON.stringify(body),
-  };
-  const timeoutMs = (path.includes('/advisor') || path.includes('/share-card')) ? 60000 : 25000;
-  const response = await fetch('.' + path, {...options, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs)});
-  const data = await response.json();
-  if (!response.ok) {
-    if (response.status === 401 && path !== '/api/login') showLogin();
-    throw new Error(data.error || '暂时无法连接，请重试');
-  }
-  return data;
-}
-
-function showLogin() { pause(); $('login').hidden = false; $('app').hidden = true; }
+function showLogin() { abortActivePoll(); pause(); $('login').hidden = false; $('app').hidden = true; }
 
 async function login(key) {
   await api('/api/login', {key});
@@ -141,13 +50,6 @@ $('login-form').addEventListener('submit', async e => {
   finally { button.disabled = false; }
 });
 
-function element(tag, className, text) {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text != null) el.textContent = text;
-  return el;
-}
-
 function visibleBrews() {
   return brews.filter(b => showPractice || !b.practice);
 }
@@ -156,10 +58,7 @@ function buildRecordButton(b, isSheet) {
   const selected = current?.id === b.id;
   if (isSheet) {
     const row = element('button', 'sheet-row' + (selected ? ' selected' : ''));
-    row.type = 'button';
-    row.setAttribute('aria-pressed', String(selected));
-    row.dataset.brewId = b.id;
-
+    row.type = 'button'; row.setAttribute('aria-pressed', String(selected)); row.dataset.brewId = b.id;
     const left = element('div', 'sheet-row-left');
     const titleLine = element('div', 'sheet-row-title');
     titleLine.append(element('strong', '', b.bean || `手冲 ${String(b.id).padStart(2, '0')}`));
@@ -191,17 +90,14 @@ function buildRecordButton(b, isSheet) {
     wt.append(document.createTextNode(grams(b.final_cg)), element('small', '', 'g'));
     nums.append(wt, element('span', 'sheet-row-dur', duration(b.duration_ms)));
     right.append(nums);
-
     row.append(left, right);
+    row.addEventListener('pointerdown', () => prefetchBrew(b.id), {passive: true});
     row.addEventListener('click', () => { $('brew-sheet').hidden = true; selectBrew(b.id); });
     return row;
   }
 
   const button = element('button', 'record' + (selected ? ' selected' : ''));
-  button.type = 'button';
-  button.setAttribute('aria-pressed', String(selected));
-  button.dataset.brewId = b.id;
-
+  button.type = 'button'; button.setAttribute('aria-pressed', String(selected)); button.dataset.brewId = b.id;
   const top = element('div', 'record-top');
   top.append(element('span', '', date(b.started_ms)));
   const badges = element('span', 'record-badges');
@@ -216,7 +112,6 @@ function buildRecordButton(b, isSheet) {
     badges.append(h);
   }
   top.append(badges);
-
   const name = element('h3', '', b.bean || `手冲 ${String(b.id).padStart(2, '0')}`);
   const values = element('div', 'record-data');
   const weight = element('span', '', grams(b.final_cg));
@@ -224,15 +119,31 @@ function buildRecordButton(b, isSheet) {
   values.append(weight, element('span', '', duration(b.duration_ms)));
   const st = element('span', 'record-status', (b.practice ? '练习 · ' : '') + statusText(b));
   button.append(top, name, values, st);
+  button.addEventListener('pointerenter', () => prefetchBrew(b.id), {passive: true});
+  button.addEventListener('pointerdown', () => prefetchBrew(b.id), {passive: true});
   button.addEventListener('click', () => selectBrew(b.id));
   return button;
 }
 
-function renderList() {
-  const list = $('brew-list');
-  const sheetList = $('sheet-list');
-  list.replaceChildren();
-  sheetList.replaceChildren();
+function updateSelectedRowIn(container, prevId, nextId) {
+  if (!container) return;
+  if (prevId != null && prevId !== nextId) {
+    const oldEl = container.querySelector(`[data-brew-id="${prevId}"]`);
+    if (oldEl) { oldEl.classList.remove('selected'); oldEl.setAttribute('aria-pressed', 'false'); }
+  }
+  if (nextId != null) {
+    const newEl = container.querySelector(`[data-brew-id="${nextId}"]`);
+    if (newEl) { newEl.classList.add('selected'); newEl.setAttribute('aria-pressed', 'true'); }
+  }
+}
+
+function computeListSig(filtered) {
+  return `${showPractice ? 1 : 0}|` + filtered.map(b =>
+    `${b.id}:${b.bean || ''}:${b.final_cg}:${b.duration_ms}:${b.status}:${b.trimmed ? 1 : 0}:${b.practice ? 1 : 0}:${b.liked ? 1 : 0}:${b.comment_count || 0}:${b.dose_g ?? ''}:${b.temp_c ?? ''}`
+  ).join(',');
+}
+
+function renderList(forceSheet = false) {
   const practiceCount = brews.filter(b => b.practice).length;
   const filtered = visibleBrews();
   $('toggle-practice').hidden = practiceCount === 0;
@@ -243,10 +154,39 @@ function renderList() {
   }
   $('empty').hidden = filtered.length > 0;
   if (!filtered.length) $('detail').hidden = true;
-  for (const b of filtered) {
-    list.append(buildRecordButton(b, false));
-    sheetList.append(buildRecordButton(b, true));
+
+  const sig = computeListSig(filtered);
+  const nextId = current?.id ?? null;
+
+  if (!mobileMq.matches) {
+    const list = $('brew-list');
+    if (sig !== lastDeskListSig) {
+      const frag = document.createDocumentFragment();
+      for (const b of filtered) frag.append(buildRecordButton(b, false));
+      list.replaceChildren(frag);
+      lastDeskListSig = sig;
+      lastDeskSelectedId = nextId;
+    } else if (lastDeskSelectedId !== nextId) {
+      updateSelectedRowIn(list, lastDeskSelectedId, nextId);
+      lastDeskSelectedId = nextId;
+    }
   }
+
+  const sheetOpen = forceSheet || !$('brew-sheet').hidden;
+  if (sheetOpen) {
+    const sheetList = $('sheet-list');
+    if (sig !== lastSheetListSig) {
+      const frag = document.createDocumentFragment();
+      for (const b of filtered) frag.append(buildRecordButton(b, true));
+      sheetList.replaceChildren(frag);
+      lastSheetListSig = sig;
+      lastSheetSelectedId = nextId;
+    } else if (lastSheetSelectedId !== nextId) {
+      updateSelectedRowIn(sheetList, lastSheetSelectedId, nextId);
+      lastSheetSelectedId = nextId;
+    }
+  }
+
   if (current) {
     $('picker-label').textContent = `${date(current.started_ms).slice(0, 5)} · ${current.bean || '手冲 ' + String(current.id).padStart(2, '0')}`;
   } else {
@@ -254,13 +194,17 @@ function renderList() {
   }
 }
 
+mobileMq.addEventListener?.('change', () => renderList());
+
 for (const id of ['toggle-practice', 'sheet-practice-toggle']) {
-  $(id).addEventListener('click', () => { showPractice = !showPractice; renderList(); });
+  $(id).addEventListener('click', () => { showPractice = !showPractice; renderList(!$('brew-sheet').hidden); });
 }
 
 $('brew-picker-btn').addEventListener('click', () => {
-  renderList();
+  renderList(true);
   $('brew-sheet').hidden = false;
+  const uncached = visibleBrews().map(b => b.id).filter(id => id !== current?.id && !detailCache.has(id)).slice(0, 6);
+  if (uncached.length) prefetchBrewsBatch(uncached, api, normalizeDetail, detailIsPending);
 });
 $('sheet-close').addEventListener('click', () => { $('brew-sheet').hidden = true; });
 $('brew-sheet').addEventListener('click', e => { if (e.target === $('brew-sheet')) $('brew-sheet').hidden = true; });
@@ -278,15 +222,19 @@ function setView(next) {
   else {
     renderList();
     const vis = visibleBrews();
-    if (vis.length && (!current || !vis.some(b => b.id === current.id))) {
-      selectBrew(vis[0].id);
-    } else {
-      drawChart();
-    }
+    if (vis.length && (!current || !vis.some(b => b.id === current.id))) selectBrew(vis[0].id);
+    else drawChart(false);
   }
 }
 
-document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+document.querySelectorAll('.tab').forEach(b => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+  if (b.dataset.view === 'beans') {
+    const warm = () => { if (typeof warmBeanThumbs === 'function') warmBeanThumbs(); };
+    b.addEventListener('pointerdown', warm, {passive: true});
+    b.addEventListener('pointerenter', warm, {passive: true});
+  }
+});
 $('active-bean-bar').addEventListener('click', () => setView('beans'));
 $('desk-bean-bar').addEventListener('click', () => setView('beans'));
 
@@ -319,16 +267,18 @@ $('bean-select').addEventListener('change', () => {
   }
 });
 
-function formatAgo(age, online) {
-  if (!Number.isFinite(age)) return '未连接';
-  if (online) return `${Math.max(1, Math.ceil(age))}秒前`;
-  if (age < 60) return `${Math.max(1, Math.floor(age))}秒前`;
-  if (age < 3600) return `${Math.floor(age / 60)}分钟前`;
-  if (age < 86400) return `${Math.floor(age / 3600)}小时前`;
-  return `${Math.floor(age / 86400)}天前`;
+function renderActiveBeanPills(ab) {
+  const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
+  const mobileLabel = ab ? `${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡';
+  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '';
+  $('active-bean-label').textContent = mobileLabel;
+  $('desk-bean-bar').hidden = !ab;
+  if (ab) $('desk-bean-label').textContent = `正在喝 · ${deskLabel}`;
 }
 
 function renderStatus(data) {
+  if (!data) return;
+  lastStatus = data;
   const last = data.latest;
   const age = last ? Math.max(0, (data.now_ms - last.received_ms) / 1000) : Infinity;
   const online = age < 20;
@@ -339,218 +289,78 @@ function renderStatus(data) {
   const tm = last ? duration(last.timer_ms) : '—';
   const pd = data.pending_dose && !data.running_brew_id ? ` · 已识粉 ${data.pending_dose.g}g` : '';
   const hint = formatAgo(age, online) + pd;
-  $('live-weight').textContent = wt;
-  $('live-timer').textContent = tm;
-  $('live-hint').textContent = hint;
-  $('desk-live-weight').textContent = wt;
-  $('desk-live-timer').textContent = tm;
-  $('desk-live-hint').textContent = hint;
+  $('live-weight').textContent = wt; $('live-timer').textContent = tm; $('live-hint').textContent = hint;
+  $('desk-live-weight').textContent = wt; $('desk-live-timer').textContent = tm; $('desk-live-hint').textContent = hint;
   $('live-banner').hidden = !(online || data.running_brew_id);
 
-  $('total-count').textContent = data.stats.total || 0;
-  $('bean-count').textContent = data.stats.beans || 0;
+  $('total-count').textContent = data.stats?.total || 0;
+  $('bean-count').textContent = data.stats?.beans || 0;
   if (data.guest && typeof applyGuestProfile === 'function') applyGuestProfile(data.guest);
   else if (data.guest_name) {
     guestName = data.guest_name;
     if ($('guest-label')) $('guest-label').textContent = guestName;
   }
-  const ab = data.active_bean;
-  const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
-  const mobileLabel = ab ? `${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡';
-  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '';
-  $('active-bean-label').textContent = mobileLabel;
-  $('desk-bean-bar').hidden = !ab;
-  if (ab) $('desk-bean-label').textContent = `正在喝 · ${deskLabel}`;
-
-  pollDelayMs = (online || data.running_brew_id || data.pending_ai) ? 4000 : 25000;
+  renderActiveBeanPills(data.active_bean);
+  pollDelayMs = (online || data.running_brew_id || data.pending_ai || detailIsPending(current)) ? 1200 : 25000;
 }
 
-function schedulePoll() {
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(pollStatus, pollDelayMs);
-}
-
-function readInlineBootData() {
-  const el = $('boot-data');
-  if (!el) return null;
-  try {
-    const parsed = JSON.parse(el.textContent || '');
-    el.remove();
-    return (parsed && parsed.status) ? parsed : null;
-  } catch {
-    el.remove();
-    return null;
-  }
-}
-
-function saveBootSnapshot(data) {
-  if (!data || !data.status) return;
-  try {
-    localStorage.setItem(BOOT_CACHE_KEY, JSON.stringify({
-      saved_ms: Date.now(),
-      status: data.status,
-      brews: data.brews || [],
-      beans: data.beans || [],
-      detail: data.detail || null,
-      advisor: data.advisor || null,
-    }));
-  } catch {}
-}
-
-function readBootSnapshot() {
-  try {
-    const raw = localStorage.getItem(BOOT_CACHE_KEY);
-    if (!raw) return null;
-    const snap = JSON.parse(raw);
-    if (!snap || !snap.status || (Date.now() - (snap.saved_ms || 0)) > 86400000 * 7) return null;
-    if (initialBrewId && snap.detail?.id !== initialBrewId) return null;
-    return snap;
-  } catch {
-    return null;
-  }
-}
-
-function applyBootstrapData(data, isFresh) {
-  $('app').hidden = false;
-  if ($('boot-skeleton')) $('boot-skeleton').hidden = true;
-  brews = data.brews || [];
-  beanList = data.beans || [];
-  cachedAdvisor = data.advisor || null;
-  if (isFresh && data.status?.versions) lastVersions = data.status.versions;
-  renderStatus(data.status);
-  if (data.detail) {
-    const d = normalizeDetail(data.detail);
-    if (isFresh && !detailIsPending(d)) detailCache.set(d.id, d);
-    setDetail(d, true);
-  }
+function paintBrewSummaryPlaceholder(b) {
+  current = {...b, points: [], comments: [], ai_review: null, _partial: true};
+  $('detail').hidden = false;
+  updateDetailHeader(current);
+  $('quality').hidden = true;
   renderList();
-  if (view === 'beans') renderBeans();
-  if (isFresh) {
-    saveBootSnapshot(data);
-    if (initialBrewId && current && current.id === initialBrewId && pendingScrollTasting) {
-      pendingScrollTasting = false;
-      requestAnimationFrame(() => {
-        const ts = $('tasting-section');
-        if (ts) ts.scrollIntoView({behavior: 'smooth', block: 'start'});
-      });
-      toast('已直达这杯冲煮记录，写下你的品鉴感受吧');
-    }
-    initialBrewId = null;
-    $('network-error').hidden = true;
-  }
-}
-
-async function bootstrapLoad() {
-  if (busy) return;
-  busy = true;
-  try {
-    const inline = readInlineBootData();
-    if (inline && (!initialBrewId || inline.detail?.id === initialBrewId)) {
-      applyBootstrapData(inline, true);
-      return;
-    }
-    const snap = readBootSnapshot();
-    if (snap) applyBootstrapData(snap, false);
-    const bootUrl = initialBrewId ? `/api/bootstrap?brew=${initialBrewId}` : '/api/bootstrap';
-    const data = await api(bootUrl);
-    applyBootstrapData(data, true);
-  } catch (error) {
-    if ($('boot-skeleton')) $('boot-skeleton').hidden = true;
-    if ($('app').hidden) { showLogin(); $('login-error').textContent = error.message; }
-    else { $('network-error').textContent = error.message; $('network-error').hidden = false; }
-  } finally {
-    busy = false;
-    schedulePoll();
-  }
-}
-
-async function pollStatus() {
-  if (busy || document.hidden || $('app').hidden) { schedulePoll(); return; }
-  busy = true;
-  try {
-    const st = await api('/api/status');
-    renderStatus(st);
-    const v = st.versions || {};
-    const brewsChanged = v.brews !== lastVersions.brews;
-    const beansChanged = v.beans !== lastVersions.beans;
-    const prevTopId = brews.reduce((m, b) => Math.max(m, b.id || 0), 0);
-    const jobs = [];
-    if (brewsChanged) jobs.push(api('/api/brews').then(list => { brews = list; detailCache.clear(); }));
-    if (beansChanged) {
-      jobs.push(api('/api/beans').then(list => { beanList = list; }));
-      jobs.push(api('/api/beans/advisor').then(adv => { if (adv && adv.pick_today) cachedAdvisor = adv; }).catch(() => {}));
-    }
-    const needDetail = current && !playing && (brewsChanged || detailIsPending(current) || st.running_brew_id === current.id);
-    if (needDetail) {
-      jobs.push(api(`/api/brews/${current.id}?compact=1`).then(d => {
-        const norm = normalizeDetail(d);
-        if (!detailIsPending(norm)) detailCache.set(norm.id, norm);
-        setDetail(norm, false);
-      }));
-    }
-    if (jobs.length) {
-      await Promise.all(jobs);
-      lastVersions = v;
-      renderList();
-      if (view === 'beans') renderBeans();
-      if (!dirty) renderBeanSelect(current?.bean_id, current?.bean);
-      const newest = brews.find(b => !b.practice || b.status === 'running');
-      if (brewsChanged && newest && prevTopId > 0 && newest.id > prevTopId && !dirty && !playing) {
-        await selectBrew(newest.id);
-        toast(newest.status === 'running' ? '正在实时记录新冲煮' : '新冲煮已入库');
-      } else if (!current && visibleBrews().length) {
-        await selectBrew(visibleBrews()[0].id);
-      }
-    }
-    $('network-error').hidden = true;
-  } catch (error) {
-    $('network-error').textContent = error.message;
-    $('network-error').hidden = false;
-  } finally {
-    busy = false;
-    schedulePoll();
-  }
-}
-
-async function forceRefresh() {
-  detailCache.clear();
-  lastVersions = {brews: '', beans: ''};
-  await pollStatus();
 }
 
 async function selectBrew(id) {
-  if (dirty && id !== current?.id && !confirm('参数有未保存修改，确定切换？')) return;
+  const bid = Number(id);
+  if (dirty && bid !== current?.id && !confirm('参数有未保存修改，确定切换？')) return;
+  const seq = ++selectSeq;
   try {
-    let data = detailCache.get(id);
+    let data = lruGetDetail(bid);
     if (!data) {
-      data = normalizeDetail(await api(`/api/brews/${id}?compact=1`));
-      if (!detailIsPending(data)) detailCache.set(id, data);
+      const persisted = await readPersistedDetail(bid);
+      if (seq !== selectSeq) return;
+      const summary = brews.find(b => b.id === bid);
+      if (persisted && !detailIsPending(persisted) && (!summary || !summary.ver || !persisted.ver || String(summary.ver) === String(persisted.ver))) {
+        data = normalizeDetail(persisted);
+        lruSetDetail(bid, data);
+      } else if (summary) {
+        pause(); dirty = false; paintBrewSummaryPlaceholder(summary);
+      }
     }
-    pause();
-    dirty = false;
+    if (!data) {
+      data = await dedupFetchDetail(bid, k => api(`/api/brews/${k}?compact=1&no_bean_card=1`).then(normalizeDetail));
+      if (seq !== selectSeq) return;
+      if (!detailIsPending(data)) cacheDetail(data, true);
+      else lruSetDetail(bid, data);
+    }
+    pause(); dirty = false;
     setDetail(data, true);
     renderList();
+    persistCurrentSnapshot();
     const topId = (brews.find(b => !b.practice) || brews[0])?.id;
-    try { history.replaceState(null, '', id === topId ? location.pathname : `?brew=${id}`); } catch {}
+    try { history.replaceState(null, '', bid === topId ? location.pathname : `?brew=${bid}`); } catch {}
+    scheduleIdleBrewPrefetch();
   } catch (error) {
-    toast(error.message);
+    if (seq === selectSeq) toast(error.message);
   }
 }
 
 function scheduleShareWarm(brew) {
   if (!brew || brew.practice || brew.status === 'running') return;
-  const bInfo = beanList.find(b => b.id === brew.bean_id) || brew.bean_card || null;
-  const artUrl = bInfo?.has_art ? (bInfo.art_url || '') : (bInfo?.has_image ? (bInfo.image_url || '') : '');
-  if (artUrl && !warmedImages.has(artUrl)) {
-    warmedImages.add(artUrl);
-    const im = new Image(); im.decoding = 'async'; im.src = artUrl;
-  }
   clearTimeout(shareWarmTimer);
-  shareWarmTimer = setTimeout(() => {
+  const doWarm = () => {
+    const bInfo = resolveBeanForBrew(brew);
+    const artUrl = bInfo?.has_art ? (bInfo.art_url || '') : (bInfo?.has_image ? (bInfo.image_url || '') : '');
+    if (artUrl) warmImageUrl(artUrl);
     loadSharePoster().then(() => {
       if (typeof warmSharePosterImage === 'function' && bInfo) warmSharePosterImage(bInfo);
     }).catch(() => {});
-  }, 700);
+  };
+  const arm = () => { shareWarmTimer = setTimeout(() => runWhenIdle(doWarm, 1800), 1200); };
+  if (document.readyState === 'complete') arm();
+  else window.addEventListener('load', arm, {once: true});
 }
 
 function loadSharePoster() {
@@ -559,8 +369,7 @@ function loadSharePoster() {
   const src = document.body?.dataset?.posterSrc || 'share_poster.js';
   sharePosterPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
+    s.src = src; s.async = true;
     s.onload = () => resolve();
     s.onerror = () => { sharePosterPromise = null; reject(new Error('图卡组件加载失败，请重试')); };
     document.head.append(s);
@@ -573,53 +382,95 @@ $('share-sheet-close')?.addEventListener('click', () => {
   if (bd) { bd.hidden = true; bd.setAttribute('aria-hidden', 'true'); }
 });
 
+function prewarmCurrentSharePoster() {
+  if (!current || current._partial || current.practice || current.status === 'running') return;
+  const target = current, linkedBean = resolveBeanForBrew(target);
+  loadSharePoster().then(() => { if (typeof prewarmSharePoster === 'function') prewarmSharePoster(target, linkedBean); }).catch(() => {});
+}
+$('brew-share-btn').addEventListener('pointerdown', prewarmCurrentSharePoster, {passive: true});
+$('brew-share-btn').addEventListener('pointerenter', prewarmCurrentSharePoster, {passive: true});
+
 $('brew-share-btn').addEventListener('click', async () => {
-  if (!current) return;
-  const brewSnap = current;
-  const bd = $('share-sheet-backdrop');
+  if (!current || current._partial) return;
+  const brewSnap = current, bd = $('share-sheet-backdrop');
   const needsLoad = typeof openBrewShareSheet !== 'function';
   if (needsLoad && bd) {
-    bd.hidden = false;
-    bd.setAttribute('aria-hidden', 'false');
+    bd.hidden = false; bd.setAttribute('aria-hidden', 'false');
     if ($('share-poster-img')) $('share-poster-img').hidden = true;
     if ($('share-poster-loading')) $('share-poster-loading').hidden = false;
   }
-  try {
-    await loadSharePoster();
-  } catch (err) {
+  try { await loadSharePoster(); }
+  catch (err) {
     if (bd) { bd.hidden = true; bd.setAttribute('aria-hidden', 'true'); }
     toast(err?.message || '图卡组件加载失败');
     return;
   }
   if ((needsLoad && bd && bd.hidden) || typeof openBrewShareSheet !== 'function') return;
   const target = (current && current.id === brewSnap.id) ? current : brewSnap;
-  const linkedBean = beanList.find(b => b.id === target.bean_id) || target.bean_card || null;
-  openBrewShareSheet(target, linkedBean, {
-    fetchShareCard: async bid => {
-      const card = await api(`/api/brews/${bid}/share-card`, {});
-      if (current && current.id === bid) {
-        current.share_card = card;
-        detailCache.set(bid, current);
-      }
+  openBrewShareSheet(target, resolveBeanForBrew(target), {
+    fetchShareCard: async (bid, force) => {
+      const card = await api(`/api/brews/${bid}/share-card`, force ? {force: true} : {});
+      if (current && current.id === bid) { current.share_card = card; cacheDetail(current, true); }
       return card;
     },
   });
 });
+
+function mergeLiteCommentsResponse(id, res) {
+  if (!res) return null;
+  if (res._versions) applyReturnedVersions(res._versions);
+  if (res.versions) applyReturnedVersions(res.versions);
+  const target = (current && current.id === id) ? current : lruGetDetail(id);
+  if (!target) return res.points_packed || res.points ? normalizeDetail(res) : null;
+  if (res.points_packed || res.points) return normalizeDetail(res);
+  return {
+    ...target,
+    comments: Array.isArray(res.comments) ? res.comments : target.comments,
+    comment_count: res.comment_count != null ? res.comment_count : (Array.isArray(res.comments) ? res.comments.length : target.comment_count),
+    share_card: res.share_card !== undefined ? res.share_card : target.share_card,
+    ver: res.ver || target.ver,
+  };
+}
+
+function updateAiRerunStale(data) {
+  const rerun = $('ai-rerun'), rv = data?.ai_review;
+  if (!rerun || !rv || rerun.hidden || rv.status !== 'ready') return;
+  const revAt = Number(rv.updated_ms || 0);
+  const hasNewComment = (data.comments || []).some(c => Number(c.created_ms || 0) > revAt);
+  const changed = typeof _tasteChangedBrews !== 'undefined' && _tasteChangedBrews.has(data.id);
+  rerun.classList.toggle('stale', Boolean(hasNewComment || changed));
+}
 
 async function deleteBrewComment(commentId, replyCount) {
   if (!current) return;
   const msg = replyCount > 0 ? `确定删除这条评论吗？下面的 ${replyCount} 条回复也会一并删除。` : '确定删除这条评论吗？';
   if (!confirm(msg)) return;
   const id = current.id;
+  const prevComments = [...(current.comments || [])];
+  const prevCount = current.comment_count || prevComments.length;
+  const nextComments = prevComments.filter(c => c.id !== commentId && c.parent_id !== commentId);
+  current.comments = nextComments; current.comment_count = nextComments.length;
+  if (activeThreadReply.parentId === commentId) activeThreadReply = {brewId: id, parentId: null, draft: '', photo: null};
+  brews = brews.map(b => b.id === id ? {...b, comment_count: nextComments.length} : b);
+  lastCommentsSig = ''; renderComments(nextComments); renderList();
+  toast('已删除评论');
+  beginMutation();
   try {
-    const data = normalizeDetail(await api(`/api/brews/${id}/comments/${commentId}/delete?compact=1`, {}));
-    if (activeThreadReply.parentId === commentId) activeThreadReply = {brewId: id, parentId: null, draft: '', photo: null};
-    detailCache.set(id, data);
-    if (current.id === id) setDetail(data, false);
-    brews = brews.map(b => b.id === id ? {...b, comment_count: data.comment_count} : b);
-    renderList();
-    toast('已删除评论');
-  } catch (err) { toast(err.message); }
+    const raw = await api(`/api/brews/${id}/comments/${commentId}/delete?compact=1&lite=1`, {});
+    const merged = mergeLiteCommentsResponse(id, raw);
+    if (merged) {
+      if (!detailIsPending(merged)) cacheDetail(merged, true);
+      if (current && current.id === id) { current = merged; lastCommentsSig = ''; renderComments(current.comments); updateAiRerunStale(current); }
+      brews = brews.map(b => b.id === id ? {...b, comment_count: merged.comment_count, ver: merged.ver || b.ver} : b);
+      renderList(); persistCurrentSnapshot();
+    }
+  } catch (err) {
+    if (current && current.id === id) { current.comments = prevComments; current.comment_count = prevCount; lastCommentsSig = ''; renderComments(prevComments); }
+    brews = brews.map(b => b.id === id ? {...b, comment_count: prevCount} : b);
+    renderList(); toast(err.message);
+  } finally {
+    endMutation();
+  }
 }
 
 function appendCommentBody(box, c, replyCount = 0) {
@@ -628,12 +479,10 @@ function appendCommentBody(box, c, replyCount = 0) {
   authorWrap.append(element('span', 'comment-author', c.author || '咖友'));
   if (c.taste_label) authorWrap.append(element('span', 'comment-taste', c.taste_label));
   const rightMeta = element('span', 'comment-meta-right');
-  rightMeta.append(element('span', '', date(c.created_ms)));
+  rightMeta.append(element('span', '', c._optimistic ? '发送中...' : date(c.created_ms)));
   if (canDeleteComment(c)) {
     const del = element('button', 'comment-del-btn');
-    del.type = 'button';
-    del.setAttribute('aria-label', '删除评论');
-    del.title = '删除评论';
+    del.type = 'button'; del.setAttribute('aria-label', '删除评论'); del.title = '删除评论';
     del.append(svgIcon('trash', false));
     del.addEventListener('click', () => deleteBrewComment(c.id, replyCount));
     rightMeta.append(del);
@@ -645,13 +494,11 @@ function appendCommentBody(box, c, replyCount = 0) {
     url: c.guide_url || c.image_url,
     caption: c.guide_url ? (c.guide_caption || '下一步注水方向图') : '冲煮后粉层原图',
     altUrl: c.guide_url && c.image_url ? c.image_url : null,
-    altCaption: '上传原图',
-    toAlt: '看原图',
-    toMain: '看方向图',
+    altCaption: '上传原图', toAlt: '看原图', toMain: '看方向图',
   };
-  if (c.image_url) {
+  if (c.image_url || c.image_thumb_url) {
     const img = element('img', 'comment-photo');
-    img.src = c.image_url; img.alt = '品鉴照片'; img.loading = 'lazy';
+    img.src = c.image_thumb_url || c.image_url; img.alt = '品鉴照片'; img.loading = 'lazy'; img.decoding = 'async';
     img.addEventListener('click', () => openPairLightbox(pair, Boolean(c.guide_url)));
     box.append(img);
   }
@@ -669,10 +516,10 @@ function appendCommentBody(box, c, replyCount = 0) {
       const gp = element('div', 'comment-guide-pending');
       gp.append(element('span', 'ai-spinner'), element('span', '', '正在原粉层图上绘制下一步注水方向图（约 25 秒）...'));
       rp.append(gp);
-    } else if (c.guide_url) {
+    } else if (c.guide_url || c.guide_thumb_url) {
       const fig = element('div', 'comment-guide');
       const gimg = document.createElement('img');
-      gimg.src = c.guide_url; gimg.alt = c.guide_caption || '注水方向图'; gimg.loading = 'lazy';
+      gimg.src = c.guide_thumb_url || c.guide_url; gimg.alt = c.guide_caption || '注水方向图'; gimg.loading = 'lazy'; gimg.decoding = 'async';
       gimg.addEventListener('click', () => openPairLightbox(pair, false));
       const foot = element('div', 'comment-guide-foot');
       foot.append(element('span', '', c.guide_caption || '下一步注水方向示意'));
@@ -691,49 +538,99 @@ function appendCommentBody(box, c, replyCount = 0) {
   }
 }
 
+async function postOptimisticComment({parentId = null, content, photo, btn, onClear, onRestore, okToast, pendingToast}) {
+  if (!current || current._partial) return;
+  const id = current.id, author = guestInfo.custom ? guestInfo.name : '';
+  const payload = parentId ? {parent_id: parentId, author, content} : {author, content};
+  if (photo) payload.image_data = photo;
+  const prevComments = [...(current.comments || [])];
+  const prevIds = new Set(prevComments.map(c => c.id));
+  const tempId = -Date.now();
+  const optimistic = {
+    id: tempId, parent_id: parentId, author: guestInfo.name || guestName, content,
+    created_ms: Date.now(), is_mine: true, has_image: Boolean(photo),
+    image_url: photo || null, image_thumb_url: photo || null,
+    ai_reply: '', ai_reply_status: current.ai_enabled ? 'pending' : 'idle',
+    guide_status: 'idle', _optimistic: true,
+  };
+  onClear();
+  current.comments = [...prevComments, optimistic];
+  current.comment_count = current.comments.length;
+  brews = brews.map(b => b.id === id ? {...b, comment_count: current.comment_count} : b);
+  lastCommentsSig = ''; renderComments(current.comments); renderList();
+  btn.disabled = true;
+  beginMutation();
+  let resumeDelay;
+  try {
+    const raw = await api(`/api/brews/${id}/comments?compact=1&lite=1`, payload);
+    const merged = mergeLiteCommentsResponse(id, raw);
+    for (const c of (merged?.comments || [])) if (!prevIds.has(c.id)) rememberMyComment(c.id);
+    if (merged) {
+      if (detailIsPending(merged)) { lruSetDetail(id, merged); pollDelayMs = 1200; resumeDelay = 350; }
+      else cacheDetail(merged, true);
+      if (current && current.id === id) {
+        current = merged; lastCommentsSig = ''; renderComments(current.comments); updateAiRerunStale(current);
+      }
+      brews = brews.map(b => b.id === id ? {...b, comment_count: merged.comment_count, ver: merged.ver || b.ver} : b);
+      renderList(); persistCurrentSnapshot();
+      toast(detailIsPending(merged) ? pendingToast : okToast);
+    }
+  } catch (err) {
+    if (current && current.id === id) {
+      current.comments = current.comments.filter(c => c.id !== tempId);
+      current.comment_count = current.comments.length;
+      onRestore();
+      lastCommentsSig = ''; renderComments(current.comments);
+    }
+    brews = brews.map(b => b.id === id ? {...b, comment_count: prevComments.length} : b);
+    renderList(); toast(err.message);
+  } finally {
+    btn.disabled = false;
+    endMutation(resumeDelay);
+  }
+}
+
 async function submitThreadReply(parentId, inputEl, sendBtn) {
   if (!current) return;
   const content = (inputEl.value || '').trim();
   const photo = activeThreadReply.parentId === parentId ? activeThreadReply.photo : null;
   if (!content && !photo) { toast('写一句接着聊或上传照片'); return; }
-  const author = guestInfo.custom ? guestInfo.name : '';
-  sendBtn.disabled = true;
   const id = current.id;
-  const payload = {parent_id: parentId, author, content};
-  if (photo) payload.image_data = photo;
-  const prevIds = new Set((current.comments || []).map(c => c.id));
-  try {
-    const data = normalizeDetail(await api(`/api/brews/${id}/comments?compact=1`, payload));
-    for (const c of (data.comments || [])) if (!prevIds.has(c.id)) rememberMyComment(c.id);
-    expandedThreads.add(parentId);
-    activeThreadReply = {brewId: id, parentId, draft: '', photo: null};
-    if (detailIsPending(data)) { detailCache.delete(id); pollDelayMs = 3000; schedulePoll(); }
-    else detailCache.set(id, data);
-    if (current.id === id) setDetail(data, false);
-    brews = brews.map(b => b.id === id ? {...b, comment_count: data.comment_count} : b);
-    renderList();
-    toast(detailIsPending(data) ? '已发送，Leon 正在接着聊...' : '已回复');
-  } catch (err) { toast(err.message); }
-  finally { sendBtn.disabled = false; }
+  await postOptimisticComment({
+    parentId, content, photo, btn: sendBtn,
+    onClear: () => { expandedThreads.add(parentId); activeThreadReply = {brewId: id, parentId, draft: '', photo: null}; },
+    onRestore: () => { activeThreadReply = {brewId: id, parentId, draft: content, photo}; },
+    okToast: '已回复', pendingToast: '已发送，Leon 正在接着聊...',
+  });
 }
 
-function renderComments(comments) {
+function computeCommentsSig(items) {
+  const openKey = `${activeThreadReply.brewId || 0}:${activeThreadReply.parentId || 0}`;
+  const expKey = [...expandedThreads].sort((a, b) => a - b).join(',');
+  return `${current?.id || 0}|${guestName}|${openKey}|${expKey}|` + items.map(c =>
+    `${c.id}:${c.parent_id || 0}:${c.author}:${c.content}:${c.taste_label || ''}:${c.ai_reply_status}:${(c.ai_reply || '').length}:${c.guide_status}:${c.guide_url || ''}:${c.image_thumb_url || c.image_url || ''}:${c._optimistic ? 1 : 0}`
+  ).join(';');
+}
+
+function renderComments(comments, force = false) {
+  const items = comments || [];
+  const sig = computeCommentsSig(items);
+  if (!force && sig === lastCommentsSig) return;
+  lastCommentsSig = sig;
   const prevEl = document.activeElement;
   const restoreFocus = Boolean(prevEl && prevEl.classList?.contains('thread-reply-input'));
   const selPos = restoreFocus ? prevEl.selectionStart : null;
   const list = $('comment-list');
-  list.replaceChildren();
-  const items = comments || [];
   $('comment-count').textContent = String(items.length);
   const tsum = $('taste-summary');
   if (tsum) {
-    tsum.replaceChildren();
-    const counts = {};
+    const tFrag = document.createDocumentFragment(), counts = {};
     for (const c of items) if (c.taste_label) counts[c.taste_label] = (counts[c.taste_label] || 0) + 1;
-    for (const [lb, cnt] of Object.entries(counts)) tsum.append(element('span', 'taste-pill', `${lb} ${cnt}`));
+    for (const [lb, cnt] of Object.entries(counts)) tFrag.append(element('span', 'taste-pill', `${lb} ${cnt}`));
+    tsum.replaceChildren(tFrag);
   }
   if (!items.length) {
-    list.append(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或传图即可。`));
+    list.replaceChildren(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或传图即可。`));
     return;
   }
   const rootIds = new Set(items.filter(c => !c.parent_id).map(c => c.id));
@@ -742,13 +639,12 @@ function renderComments(comments) {
     if (c.parent_id && rootIds.has(c.parent_id)) {
       if (!byParent.has(c.parent_id)) byParent.set(c.parent_id, []);
       byParent.get(c.parent_id).push(c);
-    } else {
-      roots.push(c);
-    }
+    } else roots.push(c);
   }
+  const frag = document.createDocumentFragment();
   let focusInput = null;
   for (const root of roots) {
-    const card = element('div', 'comment-card');
+    const card = element('div', 'comment-card' + (root._optimistic ? ' optimistic' : ''));
     const replies = byParent.get(root.id) || [];
     const isOpen = activeThreadReply.brewId === current?.id && activeThreadReply.parentId === root.id;
     const hasPending = replies.some(r => r.ai_reply_status === 'pending' || r.guide_status === 'pending');
@@ -758,74 +654,71 @@ function renderComments(comments) {
       if (isExpanded) {
         const thread = element('div', 'comment-thread');
         for (const r of replies) {
-          const item = element('div', 'comment-thread-item');
+          const item = element('div', 'comment-thread-item' + (r._optimistic ? ' optimistic' : ''));
           appendCommentBody(item, r, 0);
           thread.append(item);
         }
         card.append(thread);
-      } else if (typeof buildThreadFoldBar === 'function') {
-        card.append(buildThreadFoldBar(root.id, replies));
-      }
+      } else if (typeof buildThreadFoldBar === 'function') card.append(buildThreadFoldBar(root.id, replies));
     }
     const foot = element('div', 'comment-foot');
     if (replies.length && isExpanded && !isOpen && !hasPending) {
       const collapseBtn = element('button', 'thread-toggle-btn thread-collapse-btn', `收起 ${replies.length} 条追问`);
       collapseBtn.type = 'button';
-      collapseBtn.addEventListener('click', () => { expandedThreads.delete(root.id); renderComments(current?.comments || []); });
+      collapseBtn.addEventListener('click', () => { expandedThreads.delete(root.id); renderComments(current?.comments || [], true); });
       foot.append(collapseBtn);
     }
-    const replyBtn = element('button', 'thread-toggle-btn');
-    replyBtn.type = 'button';
-    replyBtn.append(svgIcon('comment', isOpen), element('span', '', isOpen ? '收起' : (replies.length ? `继续聊 (${replies.length})` : '回复')));
-    replyBtn.addEventListener('click', () => {
-      if (!isOpen) expandedThreads.add(root.id);
-      activeThreadReply = isOpen
-        ? {brewId: current?.id, parentId: null, draft: '', photo: null}
-        : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
-      renderComments(current?.comments || []);
-      const inp = list.querySelector('.thread-reply-input');
-      if (inp) inp.focus({preventScroll: true});
-    });
-    foot.append(replyBtn);
+    if (!root._optimistic) {
+      const replyBtn = element('button', 'thread-toggle-btn');
+      replyBtn.type = 'button';
+      replyBtn.append(svgIcon('comment', isOpen), element('span', '', isOpen ? '收起' : (replies.length ? `继续聊 (${replies.length})` : '回复')));
+      replyBtn.addEventListener('click', () => {
+        if (!isOpen) expandedThreads.add(root.id);
+        activeThreadReply = isOpen ? {brewId: current?.id, parentId: null, draft: '', photo: null} : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
+        renderComments(current?.comments || [], true);
+        const inp = list.querySelector('.thread-reply-input');
+        if (inp) inp.focus({preventScroll: true});
+      });
+      foot.append(replyBtn);
+    }
     card.append(foot);
-
     if (isOpen && typeof buildThreadReplyBox === 'function') {
       const built = buildThreadReplyBox(root.id);
       card.append(built.wrap);
       focusInput = built.inp;
     }
-    list.append(card);
+    frag.append(card);
   }
+  list.replaceChildren(frag);
   if (restoreFocus && focusInput) {
     focusInput.focus();
     if (selPos != null) try { focusInput.setSelectionRange(selPos, selPos); } catch {}
   }
 }
 
-function setDetail(data, reset) {
-  if (reset && activeThreadReply.brewId !== data.id) {
-    activeThreadReply = {brewId: data.id, parentId: null, draft: '', photo: null};
-  }
-  current = data;
-  $('detail').hidden = false;
+function updateDetailHeader(data) {
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
   const metaBits = [date(data.started_ms), (data.practice ? '练习 · ' : '') + statusText(data)];
   if (data.dose_g) metaBits.push(`${data.dose_g}g`);
   if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
   $('brew-status').textContent = metaBits.join(' · ');
-  const chip = $('brew-bean-chip');
-  if (data.bean_card) {
-    const parts = [data.bean_card.roast_level, data.bean_card.process, data.bean_card.notes].filter(Boolean);
-    chip.hidden = !parts.length;
-    chip.textContent = parts.join(' · ');
-  } else {
-    chip.hidden = true;
-  }
+  const chip = $('brew-bean-chip'), bc = resolveBeanForBrew(data);
+  if (bc) {
+    const parts = [bc.roast_level, bc.process, bc.notes].filter(Boolean);
+    chip.hidden = !parts.length; chip.textContent = parts.join(' · ');
+  } else chip.hidden = true;
   $('brew-share-btn').hidden = Boolean(data.practice || data.status === 'running');
-  $('like').setAttribute('aria-pressed', String(data.liked));
+  $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
   $('duration').textContent = duration(data.duration_ms);
   $('final-weight').textContent = grams(data.final_cg) + ' g';
   $('ratio').textContent = data.dose_g && data.final_cg > 0 ? '1 : ' + (data.final_cg / 100 / data.dose_g).toFixed(1) : '—';
+}
+
+function setDetail(data, reset) {
+  if (reset && activeThreadReply.brewId !== data.id) activeThreadReply = {brewId: data.id, parentId: null, draft: '', photo: null};
+  current = data;
+  $('detail').hidden = false;
+  updateDetailHeader(data);
   const warnings = [];
   if (data.partial) warnings.push('连接时计时已开始，开头可能不完整。');
   if (data.has_gap) warnings.push('过程中有数据间断，曲线留空。');
@@ -835,156 +728,41 @@ function setDetail(data, reset) {
   $('quality').textContent = warnings.join(' ');
   if (!dirty) {
     renderBeanSelect(data.bean_id, data.bean);
-    $('dose').value = data.dose_g ?? '';
-    $('temp').value = data.temp_c ?? '';
-    $('notes').value = data.notes;
+    $('dose').value = data.dose_g ?? ''; $('temp').value = data.temp_c ?? ''; $('notes').value = data.notes || '';
   }
   renderReview(data);
-  renderComments(data.comments);
+  renderComments(data.comments, Boolean(reset));
   const max = Math.max(.1, data.duration_ms / 1000);
   $('timeline').max = max;
   if (reset || data.status === 'running') $('timeline').value = max;
-  drawChart();
+  drawChart(false);
   scheduleShareWarm(data);
-}
-
-function getSmoothedFlow(rawPoints) {
-  let cached = flowCache.get(rawPoints);
-  if (cached) return cached;
-  const shown = rawPoints.filter(p => p.f != null);
-  const sum = [0];
-  for (const p of shown) sum.push(sum[sum.length - 1] + Math.min(1500, Math.max(-500, p.f)));
-  let a = 0, b = 0;
-  cached = shown.map(p => {
-    while (shown[a].t < p.t - 500) a++;
-    while (b < shown.length && shown[b].t <= p.t + 500) b++;
-    return {...p, f: (sum[b] - sum[a]) / (b - a)};
-  });
-  flowCache.set(rawPoints, cached);
-  return cached;
-}
-
-function drawChart() {
-  if (!current || !current.points) return;
-  const points = metric === 'f' ? getSmoothedFlow(current.points) : current.points.filter(p => p.w != null);
-  const tl = typeof getCoachingTimeline === 'function' ? getCoachingTimeline(current.ai_review) : [];
-  const cmpBtn = $('compare-chart');
-  if (cmpBtn) {
-    cmpBtn.hidden = !tl.length;
-    cmpBtn.setAttribute('aria-pressed', String(Boolean(tl.length && showGhostCurve)));
-  }
-  const ghost = (tl.length && showGhostCurve && typeof buildGhostSeries === 'function') ? buildGhostSeries(tl, metric) : [];
-  const limit = Number($('timeline').value) * 1000;
-  const width = Math.max(280, $('chart').clientWidth || 320);
-  const height = width < 450 ? 196 : 250;
-  const left = 36, right = 12, top = 16, bottom = 28;
-  $('chart').setAttribute('viewBox', `0 0 ${width} ${height}`);
-  const values = points.map(p => p[metric] / 100).concat(ghost.map(g => g.v));
-  const low = Math.min(0, ...values);
-  const high = Math.max(1, ...values);
-  const padding = (high - low) * .12;
-  const min = low < 0 ? low - padding : 0;
-  const max = high + padding;
-  const ghostMaxMs = ghost.length ? ghost[ghost.length - 1].t * 1000 : 0;
-  const xmax = Math.max(1000, current.duration_ms, ghostMaxMs);
-  const x = t => left + (width - left - right) * t / xmax;
-  const y = v => height - bottom - (height - top - bottom) * (v - min) / (max - min);
-  let markup = '';
-  for (let i = 0; i <= 4; i++) {
-    const v = min + (max - min) * i / 4;
-    const yy = y(v);
-    markup += `<line x1="${left}" y1="${yy}" x2="${width - right}" y2="${yy}" stroke="#e5e7df" stroke-dasharray="3 4"/><text x="${left - 7}" y="${yy + 4}" text-anchor="end" fill="#777e70" font-size="11">${v.toFixed(metric === 'f' ? 1 : 0)}</text>`;
-  }
-  for (let i = 0; i <= 4; i++) {
-    const t = xmax * i / 4;
-    markup += `<text x="${x(t)}" y="${height - 6}" text-anchor="middle" fill="#777e70" font-size="11">${Math.round(t / 1000)}s</text>`;
-  }
-  if (ghost.length) {
-    let gpath = '';
-    for (let i = 0; i < ghost.length; i++) {
-      const gx = x(ghost[i].t * 1000).toFixed(2), gy = y(ghost[i].v).toFixed(2);
-      gpath += (i === 0 ? 'M' : 'L') + gx + ' ' + gy + ' ';
-    }
-    markup += `<path d="${gpath}" fill="none" stroke="#c27d38" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" opacity="0.88"/>`;
-    const marks = ghost.filter(g => g.mark);
-    const dense = marks.length > 5;
-    marks.forEach((g, idx) => {
-      const gx = x(g.t * 1000), gy = y(g.v);
-      markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#fffef9" stroke-width="1.3"/>`;
-      if (!dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1) {
-        markup += `<text x="${Math.min(width - 28, gx + 4).toFixed(1)}" y="${Math.max(top + 10, gy - 6).toFixed(1)}" fill="#a36222" font-size="10" font-weight="600">${g.mark}</text>`;
-      }
-    });
-  }
-  let path = '', previous = null, last = null;
-  for (const p of points) {
-    if (p.t > limit) break;
-    const move = !previous || p.gap;
-    path += (move ? 'M' : 'L') + x(p.t).toFixed(2) + ' ' + y(p[metric] / 100).toFixed(2) + ' ';
-    previous = p;
-    last = p;
-  }
-  if (path) markup += `<path d="${path}" fill="none" stroke="#385b43" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`;
-  if (last) {
-    markup += `<line x1="${x(last.t)}" y1="${top}" x2="${x(last.t)}" y2="${height - bottom}" stroke="#b3bdaa" stroke-dasharray="3 4"/><circle cx="${x(last.t)}" cy="${y(last[metric] / 100)}" r="4" fill="#385b43" stroke="#fffef9" stroke-width="2"/>`;
-  }
-  if (!points.length) markup += `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="#777e70" font-size="13">等待曲线数据</text>`;
-  $('chart').innerHTML = markup;
-  $('chart').setAttribute('aria-label', `${metric === 'w' ? '重量' : '流速'}曲线，共 ${points.length} 点`);
-  $('replay-value').textContent = `${(Math.min(limit, current.duration_ms) / 1000).toFixed(1)}s · ${last ? (last[metric] / 100).toFixed(1) : '—'}${metric === 'w' ? 'g' : 'g/s'}`;
-}
-
-function pause() {
-  playing = false;
-  cancelAnimationFrame(animation);
-  if (typeof stopPacer === 'function') stopPacer();
-  setPlayIcon(false);
-  $('play').setAttribute('aria-label', '播放回放');
-}
-
-function tick(now) {
-  if (!playing) return;
-  const elapsed = (now - lastFrame) / 1000;
-  lastFrame = now;
-  const t = Math.min(Number($('timeline').max), Number($('timeline').value) + elapsed * 4);
-  $('timeline').value = t;
-  drawChart();
-  if (t >= Number($('timeline').max)) pause();
-  else animation = requestAnimationFrame(tick);
 }
 
 $('play').addEventListener('click', () => {
   if (!current) return;
   if (playing) { pause(); return; }
   if (Number($('timeline').value) >= Number($('timeline').max)) $('timeline').value = 0;
-  playing = true;
-  lastFrame = performance.now();
-  setPlayIcon(true);
-  $('play').setAttribute('aria-label', '暂停回放');
+  playing = true; lastFrame = performance.now();
+  setPlayIcon(true); $('play').setAttribute('aria-label', '暂停回放');
   animation = requestAnimationFrame(tick);
 });
 
-$('timeline').addEventListener('input', () => { pause(); drawChart(); });
+$('timeline').addEventListener('input', () => { pause(); drawChart(true); });
 
 for (const [id, value] of [['weight-chart', 'w'], ['flow-chart', 'f']]) {
   $(id).addEventListener('click', () => {
     metric = value;
     $('weight-chart').setAttribute('aria-pressed', String(value === 'w'));
     $('flow-chart').setAttribute('aria-pressed', String(value === 'f'));
-    drawChart();
+    drawChart(false);
   });
 }
-if ($('compare-chart')) {
-  $('compare-chart').addEventListener('click', () => {
-    showGhostCurve = !showGhostCurve;
-    drawChart();
-  });
-}
+if ($('compare-chart')) $('compare-chart').addEventListener('click', () => { showGhostCurve = !showGhostCurve; drawChart(false); });
 
 function clearCommentPhoto() {
   pendingCommentPhoto = null;
-  $('comment-file').value = '';
-  $('comment-preview').hidden = true;
+  $('comment-file').value = ''; $('comment-preview').hidden = true;
   $('comment-photo-btn').classList.remove('has-photo');
 }
 
@@ -993,98 +771,137 @@ $('comment-preview-clear').addEventListener('click', clearCommentPhoto);
 $('comment-file').addEventListener('change', async () => {
   const file = $('comment-file').files[0];
   if (!file) return;
-  $('comment-photo-btn').disabled = true;
-  $('comment-preview').hidden = false;
-  $('comment-preview-img').hidden = true;
+  $('comment-photo-btn').disabled = true; $('comment-preview').hidden = false; $('comment-preview-img').hidden = true;
   if ($('comment-preview-text')) $('comment-preview-text').textContent = '正在处理照片...';
   try {
     pendingCommentPhoto = await compressImage(file);
-    $('comment-preview-img').src = pendingCommentPhoto;
-    $('comment-preview-img').hidden = false;
+    $('comment-preview-img').src = pendingCommentPhoto; $('comment-preview-img').hidden = false;
     if ($('comment-preview-text')) $('comment-preview-text').textContent = '已附照片 · 点发送让 Leon 看图';
     $('comment-photo-btn').classList.add('has-photo');
-  } catch (err) {
-    clearCommentPhoto();
-    toast(err.message);
-  } finally {
-    $('comment-photo-btn').disabled = false;
-  }
+  } catch (err) { clearCommentPhoto(); toast(err.message); }
+  finally { $('comment-photo-btn').disabled = false; }
 });
 
 $('comment-form').addEventListener('submit', async e => {
   e.preventDefault();
-  if (!current) return;
-  const author = guestInfo.custom ? guestInfo.name : '';
-  const content = $('comment-content').value.trim();
-  if (!content && !pendingCommentPhoto) { toast('写一句感受或传一张照片'); return; }
-  const btn = $('comment-submit'), id = current.id;
-  btn.disabled = true;
-  const payload = {author, content};
-  if (pendingCommentPhoto) payload.image_data = pendingCommentPhoto;
-  const prevIds = new Set((current.comments || []).map(c => c.id));
-  try {
-    const data = normalizeDetail(await api(`/api/brews/${id}/comments?compact=1`, payload));
-    for (const c of (data.comments || [])) if (!prevIds.has(c.id)) rememberMyComment(c.id);
-    $('comment-content').value = '';
-    clearCommentPhoto();
-    if (detailIsPending(data)) {
-      detailCache.delete(id);
-      pollDelayMs = 3000;
-      schedulePoll();
-    } else {
-      detailCache.set(id, data);
-    }
-    if (current.id === id) setDetail(data, false);
-    brews = brews.map(b => b.id === id ? {...b, comment_count: data.comment_count} : b);
-    renderList();
-    toast(detailIsPending(data) ? (payload.image_data ? '照片已上传，Leon 正在看粉层并画方向图...' : '已记录感受，Leon 正在回复...') : '已记录品鉴感受');
-  } catch (error) { toast(error.message); }
-  finally { btn.disabled = false; }
+  if (!current || current._partial) return;
+  const content = $('comment-content').value.trim(), photo = pendingCommentPhoto;
+  if (!content && !photo) { toast('写一句感受或传一张照片'); return; }
+  await postOptimisticComment({
+    parentId: null, content, photo, btn: $('comment-submit'),
+    onClear: () => { $('comment-content').value = ''; clearCommentPhoto(); },
+    onRestore: () => {
+      if (!$('comment-content').value) $('comment-content').value = content;
+      if (photo && !pendingCommentPhoto) {
+        pendingCommentPhoto = photo; $('comment-preview-img').src = photo;
+        $('comment-preview-img').hidden = false; $('comment-preview').hidden = false;
+        $('comment-photo-btn').classList.add('has-photo');
+      }
+    },
+    okToast: '已记录品鉴感受',
+    pendingToast: photo ? '照片已上传，Leon 正在看粉层并画方向图...' : '已记录感受，Leon 正在回复...',
+  });
 });
 
 $('notes-form').addEventListener('input', () => { dirty = true; $('save-state').textContent = '未保存'; });
 $('notes-form').addEventListener('submit', async e => {
   e.preventDefault();
-  if (!current) return;
+  if (!current || current._partial) return;
   const button = $('save'), id = current.id;
-  button.disabled = true;
   const beanIdVal = $('bean-select').value ? Number($('bean-select').value) : null;
   const picked = beanIdVal ? beanList.find(b => b.id === beanIdVal) : null;
   const beanName = picked ? picked.name : (current.bean_id ? '' : (current.bean || ''));
+  const nextDose = $('dose').value === '' ? null : Number($('dose').value);
+  const nextTemp = $('temp').value === '' ? null : Number($('temp').value);
+  const nextNotes = $('notes').value;
+  const prev = {bean_id: current.bean_id, bean: current.bean, notes: current.notes, dose_g: current.dose_g, temp_c: current.temp_c, bean_card: current.bean_card};
+  const stockChanged = prev.bean_id !== beanIdVal || prev.dose_g !== nextDose;
+  Object.assign(current, {bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose, temp_c: nextTemp, bean_card: picked || null});
+  dirty = false; $('save-state').textContent = '保存中...';
+  updateDetailHeader(current);
+  brews = brews.map(b => b.id === id ? {...b, bean: beanName, bean_id: beanIdVal, dose_g: nextDose, temp_c: nextTemp, notes: nextNotes} : b);
+  renderList(); button.disabled = true; beginMutation();
+  let syncAfter = false;
   try {
-    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1`, {
-      bean_id: beanIdVal,
-      bean: beanName,
-      notes: $('notes').value,
-      dose_g: $('dose').value === '' ? null : Number($('dose').value),
-      temp_c: $('temp').value === '' ? null : Number($('temp').value),
-    }));
-    detailCache.set(id, data);
-    if (current.id === id) { dirty = false; setDetail(data, false); $('save-state').textContent = '已保存'; }
-    brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, notes: data.notes} : b);
-    renderList();
-    lastVersions.beans = '';
-    pollStatus();
-    toast('参数已保存');
-  } catch (error) { $('save-state').textContent = '保存失败'; toast(error.message); }
-  finally { button.disabled = false; }
+    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, {bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose, temp_c: nextTemp}));
+    if (data._versions) applyReturnedVersions(data._versions);
+    cacheDetail(data, true);
+    if (current && current.id === id) { current = data; dirty = false; updateDetailHeader(data); $('save-state').textContent = '已保存'; }
+    brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, notes: data.notes, ver: data.ver || b.ver} : b);
+    renderList(); persistCurrentSnapshot(); toast('参数已保存');
+    if (stockChanged) { lastVersions.beans = ''; syncAfter = true; }
+  } catch (error) {
+    if (current && current.id === id) { Object.assign(current, prev); dirty = true; updateDetailHeader(current); $('save-state').textContent = '保存失败'; }
+    brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, notes: prev.notes} : b);
+    renderList(); toast(error.message);
+  } finally {
+    button.disabled = false;
+    endMutation();
+    if (syncAfter) syncState({wait: 0});
+  }
 });
 
 $('like').addEventListener('click', async () => {
-  if (!current) return;
-  const button = $('like'), id = current.id;
-  button.disabled = true;
+  if (!current || current._partial) return;
+  const id = current.id, prevLiked = Boolean(current.liked), nextLiked = !prevLiked, seq = ++likeSeq;
+  current.liked = nextLiked; $('like').setAttribute('aria-pressed', String(nextLiked));
+  brews = brews.map(b => b.id === id ? {...b, liked: nextLiked} : b);
+  renderList(); cacheDetail(current, true); persistCurrentSnapshot();
+  toast(nextLiked ? '已标好喝' : '已取消标记');
+  beginMutation();
   try {
-    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1`, {liked: !current.liked}));
-    detailCache.set(id, data);
-    if (current.id === id) setDetail(data, false);
-    brews = brews.map(b => b.id === id ? {...b, liked: data.liked} : b);
-    renderList();
-    toast(data.liked ? '已标好喝' : '已取消标记');
-  } catch (error) { toast(error.message); }
-  finally { button.disabled = false; }
+    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, {liked: nextLiked}));
+    if (data._versions) applyReturnedVersions(data._versions);
+    if (seq !== likeSeq) return;
+    cacheDetail(data, true);
+    if (current && current.id === id) {
+      current.liked = data.liked; if (data.ver) current.ver = data.ver;
+      $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
+    }
+    brews = brews.map(b => b.id === id ? {...b, liked: data.liked, ver: data.ver || b.ver} : b);
+    renderList(); persistCurrentSnapshot();
+  } catch (error) {
+    if (seq !== likeSeq) return;
+    if (current && current.id === id) {
+      current.liked = prevLiked;
+      $('like').setAttribute('aria-pressed', String(prevLiked));
+      cacheDetail(current, true);
+    } else {
+      const cached = lruGetDetail(id);
+      if (cached) { cached.liked = prevLiked; cacheDetail(cached, true); }
+    }
+    brews = brews.map(b => b.id === id ? {...b, liked: prevLiked} : b);
+    renderList(); persistCurrentSnapshot(); toast(error.message);
+  } finally {
+    endMutation();
+  }
 });
 
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else pollStatus(); });
-window.addEventListener('resize', () => { if (current) drawChart(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { pause(); abortActivePoll(); clearTimeout(pollTimer); }
+  else if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
+  else schedulePoll();
+});
+window.addEventListener('resize', () => {
+  if (!current || _resizeRaf) return;
+  _resizeRaf = requestAnimationFrame(() => {
+    _resizeRaf = 0;
+    if (!current) return;
+    const w = Math.max(280, $('chart').clientWidth || 320);
+    if (!_chartScene || Math.abs(w - _chartScene.width) >= 2) drawChart(false);
+  });
+}, {passive: true});
+
+async function startApp() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const key = fragment.get('key');
+  if (key) {
+    history.replaceState(null, '', location.pathname);
+    try { await login(key); return; }
+    catch (error) { showLogin(); $('login-error').textContent = error.message; return; }
+  }
+  await bootstrapLoad();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { startApp(); }, {once: true});
+else queueMicrotask(() => { startApp(); });

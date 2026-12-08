@@ -115,15 +115,26 @@ class NotebookHTTPTests(unittest.TestCase):
             code, hdrs, body = raw_req('/')
             self.assertEqual(code, 200)
             self.assertIn("img-src 'self' data: blob:", hdrs['Content-Security-Policy'])
+            self.assertIn("'sha256-", hdrs['Content-Security-Policy'])
             html = body.decode('utf-8')
             self.assertIn('分杯', html)
-            self.assertIn('style.css?v=', html)
+            self.assertIn('<style>', html)
+            self.assertIn('data:image/svg+xml,', html)
             self.assertIn('bundle.js?v=', html)
             self.assertIn('id="boot-data"', html)
             self.assertIn('<div id="app">', html)
             self.assertNotIn('<script src="share_poster.js', html)
             self.assertIn('data-poster-src="share_poster.js?v=', html)
-            ver = html.split('style.css?v=')[1].split('"')[0]
+            ver = html.split('bundle.js?v=')[1].split('"')[0]
+
+            # Direct /style.css?v= and /favicon.svg?v= remain served with immutable cache.
+            css_code, css_hdrs, css_body = raw_req(f'/style.css?v={ver}')
+            self.assertEqual(css_code, 200)
+            self.assertIn('immutable', css_hdrs['Cache-Control'])
+            self.assertGreater(len(css_body), 100)
+            fav_code, fav_hdrs, _ = raw_req(f'/favicon.svg?v={ver}')
+            self.assertEqual(fav_code, 200)
+            self.assertIn('immutable', fav_hdrs['Cache-Control'])
 
             # Inline boot-data matches /api/bootstrap and supports ?brew= deep-link.
             inline_json = html.split('id="boot-data" type="application/json">', 1)[1].split('</script>', 1)[0]

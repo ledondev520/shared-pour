@@ -260,13 +260,14 @@ class AIReviewTests(unittest.TestCase):
             before_share = len(share_calls)
             code, _ = req("/api/brews/2/comments?compact=1", {"author": "咖友008", "content": "冷后更甜"})
             self.assertEqual(code, 200)
-            for _ in range(40):
-                if len(share_calls) > before_share:
+            detail2 = {}
+            for _ in range(60):
+                code, detail2 = req("/api/brews/2?compact=1")
+                self.assertEqual(code, 200)
+                if len(share_calls) > before_share and f"({len(share_calls)})" in (detail2.get("share_card") or {}).get("headline", ""):
                     break
                 time.sleep(0.05)
             self.assertGreater(len(share_calls), before_share)
-            code, detail2 = req("/api/brews/2?compact=1")
-            self.assertEqual(code, 200)
             self.assertIn(f"({len(share_calls)})", detail2["share_card"]["headline"])
         finally:
             server.shutdown()

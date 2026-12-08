@@ -7,262 +7,41 @@ import os
 import re
 import secrets
 import sqlite3
-import threading
 import time
 from contextlib import closing
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from server.protocol import decode
-from server import ai_review, bean_art, beans, comment_coach as comment_coach_mod, notebook, usage_ledger
+from server import (
+    ai_review,
+    bean_art,
+    beans,
+    cache_media,
+    comment_coach as comment_coach_mod,
+    notebook,
+    usage_ledger,
+)
+from server.store import ID, MAC, Store, integer, validate
 
 MAX_BODY = 65536
 MAX_BEAN_BODY = 1_600_000
-ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 GUEST_ID = re.compile(r"[0-9a-f]{16,64}\Z")
-MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\Z")
 
-
-def integer(value, name, maximum=2**63 - 1):
-    if type(value) is not int or not 0 <= value <= maximum:
-        raise ValueError(f"invalid {name}")
-    return value
-
-
-def validate(payload, device_id):
-    if not isinstance(payload, dict) or payload.get("device_id") != device_id:
-        raise ValueError("wrong device")
-    boot = payload.get("boot_id")
-    mac = payload.get("scale_address")
-    if not isinstance(boot, str) or not ID.fullmatch(boot):
-        raise ValueError("invalid boot_id")
-    if not isinstance(mac, str) or not MAC.fullmatch(mac):
-        raise ValueError("invalid scale address")
-    dropped = integer(payload.get("dropped"), "dropped")
-    samples = payload.get("samples")
-    if not isinstance(samples, list) or not 1 <= len(samples) <= 100:
-        raise ValueError("expected 1..100 samples")
-    rows = []
-    previous = -1
-    for s in samples:
-        if not isinstance(s, dict):
-            raise ValueError("invalid sample")
-        seq = integer(s.get("seq"), "seq")
-        if seq <= previous:
-            raise ValueError("sequences must increase")
-        previous = seq
-        uptime = integer(s.get("uptime_ms"), "uptime_ms")
-        unix = s.get("unix_ms")
-        if unix is not None:
-            integer(unix, "unix_ms", 4102444800000)
-            if unix < 1704067200000:
-                raise ValueError("invalid unix_ms")
-        characteristic = s.get("characteristic")
-        if characteristic not in ("ff11", "ff12"):
-            raise ValueError("invalid characteristic")
-        decoded = decode(s.get("raw"))
-        canonical = {"scale_address": mac, "uptime_ms": uptime, "unix_ms": unix,
-                     "characteristic": characteristic, "raw": s["raw"].lower()}
-        fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
-        rows.append((device_id, boot, seq, mac, uptime, unix, characteristic,
-                     canonical["raw"], fingerprint, *decoded.values()))
-    return boot, dropped, rows
-
-
-class Store:
-    def __init__(self, path, on_brew_finished=None):
-        self.path = path
-        self.on_brew_finished = on_brew_finished
-        with closing(self.connect()) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS samples (
-                    device_id TEXT NOT NULL, boot_id TEXT NOT NULL, seq INTEGER NOT NULL,
-                    scale_address TEXT NOT NULL, uptime_ms INTEGER NOT NULL, unix_ms INTEGER,
-                    characteristic TEXT NOT NULL, raw TEXT NOT NULL, fingerprint TEXT NOT NULL,
-                    kind TEXT NOT NULL, timer_ms INTEGER, weight_cg INTEGER, flow_cgps INTEGER,
-                    battery_pct INTEGER, event INTEGER, result_centi INTEGER, powder_cg INTEGER,
-                    received_ms INTEGER NOT NULL,
-                    PRIMARY KEY (device_id, boot_id, seq));
-                CREATE TABLE IF NOT EXISTS device_status (
-                    device_id TEXT PRIMARY KEY, boot_id TEXT NOT NULL,
-                    dropped INTEGER NOT NULL, received_ms INTEGER NOT NULL,
-                    last_seq INTEGER);
-                CREATE VIEW IF NOT EXISTS readings AS SELECT *, weight_cg / 100.0 AS weight_g,
-                    flow_cgps / 100.0 AS flow_gps, powder_cg / 100.0 AS powder_g FROM samples;
-            """)
-            cols = {r['name'] for r in db.execute("PRAGMA table_info(device_status)")}
-            if 'last_seq' not in cols:
-                db.execute("ALTER TABLE device_status ADD COLUMN last_seq INTEGER")
-            notebook.initialize(db)
-
-    def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA synchronous=NORMAL")
-        return db
-
-    def save(self, payload, device_id):
-        boot, dropped, rows = validate(payload, device_id)
-        now = time.time_ns() // 1000000
-        db = self.connect()
-        finished = []
-        try:
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                status_row = db.execute("SELECT boot_id, last_seq FROM device_status WHERE device_id=?", (device_id,)).fetchone()
-                prev_boot = status_row['boot_id'] if status_row else None
-                prev_last_seq = status_row['last_seq'] if (status_row and prev_boot == boot) else None
-
-                state_row = db.execute("SELECT value FROM brew_state WHERE device_id=?", (device_id,)).fetchone()
-                state = json.loads(state_row['value']) if state_row else {}
-                same_boot = state.get('boot') == boot
-                active = state.get('brew') if same_boot else None
-                locked = bool(state.get('locked')) if same_boot else False
-                frozen_idle = bool(state.get('frozen_idle')) if same_boot else False
-                prev_timer = state.get('timer') if same_boot else None
-                pending_baseline = state.get('baseline') if same_boot else None
-                if same_boot:
-                    dose_trk = dict(state.get('dose_trk') or {})
-                else:
-                    kept_pend = notebook.get_pending_dose(state, now)
-                    dose_trk = {'pending': kept_pend} if kept_pend else {}
-                dose_dirty = False
-
-                first_inserted_rowid = None
-
-                def insert_sample(full_row):
-                    nonlocal first_inserted_rowid
-                    existing = db.execute("SELECT fingerprint FROM samples WHERE device_id=? AND boot_id=? AND seq=?", full_row[:3]).fetchone()
-                    if existing:
-                        if existing[0] != full_row[8]:
-                            raise ValueError("sequence reused with different data")
-                        return 0
-                    cur = db.execute("INSERT INTO samples VALUES (" + ",".join(["?"] * 18) + ")", full_row)
-                    if first_inserted_rowid is None or cur.lastrowid < first_inserted_rowid:
-                        first_inserted_rowid = cur.lastrowid
-                    return 1
-
-                inserted = 0
-                skipped_idle = False
-                for row in rows:
-                    seq = row[2]
-                    old = db.execute("SELECT fingerprint FROM samples WHERE device_id=? AND boot_id=? AND seq=?", row[:3]).fetchone()
-                    if old:
-                        if old[0] != row[8]:
-                            raise ValueError("sequence reused with different data")
-                        continue
-                    if prev_last_seq is not None and seq <= prev_last_seq:
-                        # Already accepted and filtered as idle in a prior upload of this boot.
-                        continue
-
-                    kind = row[9]
-                    timer_ms = row[10]
-                    if kind == 'weight':
-                        notebook.update_live(db, device_id, timer_ms, row[11], row[12], row[13], now)
-                        reset = prev_timer is not None and timer_ms < prev_timer
-                        if reset:
-                            if active:
-                                # Persist the single reset frame so index_samples finishes the active brew.
-                                inserted += insert_sample((*row, now))
-                                active = None
-                                locked = False
-                                frozen_idle = False
-                                pending_baseline = None
-                                prev_timer = timer_ms
-                                continue
-                            frozen_idle = False
-                        if not active and timer_ms == 0:
-                            # Pre-brew idle (weighing beans / scale sitting at 0): hold only latest baseline + track dose.
-                            notebook.track_prebrew_dose(
-                                dose_trk, kind='weight', timer_ms=0, weight_cg=row[11],
-                                flow_cgps=row[12], powder_cg=None, uptime_ms=row[4], now_ms=now,
-                            )
-                            dose_dirty = True
-                            pending_baseline = [*row, now]
-                            prev_timer = 0
-                            skipped_idle = True
-                            continue
-                        if active and locked and prev_timer is not None and timer_ms >= prev_timer:
-                            # Post-lift dead tail while timer keeps running unattended.
-                            prev_timer = timer_ms
-                            skipped_idle = True
-                            continue
-                        if frozen_idle and prev_timer is not None and timer_ms == prev_timer:
-                            # Scale left sitting after timer stopped.
-                            skipped_idle = True
-                            continue
-                        if prev_timer is not None and timer_ms != prev_timer:
-                            frozen_idle = False
-
-                    if pending_baseline is not None:
-                        inserted += insert_sample(tuple(pending_baseline))
-                        pending_baseline = None
-                    inserted += insert_sample((*row, now))
-                    if kind == 'weight':
-                        if not active and prev_timer is not None and timer_ms > prev_timer:
-                            active = -1  # Placeholder until index_samples runs at batch end.
-                        prev_timer = timer_ms
-                    elif kind == 'event' and row[14] == 1:
-                        active = -1
-                        prev_timer = timer_ms
-
-                max_seq = max(prev_last_seq, rows[-1][2]) if prev_last_seq is not None else rows[-1][2]
-                db.execute("""
-                    INSERT INTO device_status(device_id, boot_id, dropped, received_ms, last_seq)
-                    VALUES (?,?,?,?,?)
-                    ON CONFLICT(device_id) DO UPDATE SET
-                        boot_id=excluded.boot_id, dropped=excluded.dropped,
-                        received_ms=excluded.received_ms, last_seq=excluded.last_seq
-                """, (device_id, boot, dropped, now, max_seq))
-
-                if inserted:
-                    if first_inserted_rowid is not None:
-                        db.execute(
-                            "UPDATE notebook_cursor SET last_rowid = MIN(last_rowid, ?) WHERE id=1",
-                            (first_inserted_rowid - 1,),
-                        )
-                    if dose_dirty:
-                        pre = dict(state)
-                        pre['dose_trk'] = dose_trk
-                        db.execute('INSERT INTO brew_state VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET value=excluded.value',
-                                   (device_id, json.dumps(pre)))
-                        dose_dirty = False
-                    finished = notebook.index_samples(db)
-
-                if skipped_idle or dose_dirty or (pending_baseline is not None and not inserted) or (not inserted and not state):
-                    fresh_row = db.execute("SELECT value FROM brew_state WHERE device_id=?", (device_id,)).fetchone()
-                    fresh = json.loads(fresh_row['value']) if fresh_row else {}
-                    if fresh.get('boot') != boot:
-                        fresh = {'boot': boot}
-                    if not inserted and dose_dirty:
-                        fresh['dose_trk'] = dose_trk
-                    if pending_baseline is not None:
-                        fresh['baseline'] = pending_baseline
-                        fresh['timer'] = 0
-                        fresh['uptime'] = pending_baseline[4]
-                        fresh['brew'] = None
-                        fresh['locked'] = False
-                        fresh['frozen_idle'] = False
-                    else:
-                        fresh.pop('baseline', None)
-                        if skipped_idle:
-                            fresh['timer'] = prev_timer
-                            fresh['uptime'] = rows[-1][4]
-                    db.execute('INSERT INTO brew_state VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET value=excluded.value',
-                               (device_id, json.dumps(fresh)))
-            result = {"boot_id": boot, "last_seq": rows[-1][2], "accepted": len(rows), "inserted": inserted}
-        finally:
-            db.close()
-        if finished and self.on_brew_finished:
-            for bid in finished:
-                try:
-                    self.on_brew_finished(bid)
-                except Exception:
-                    logging.exception("post-brew hook failed for brew %s", bid)
-        return result
+RE_BREW_ID = re.compile(r"/api/brews/([1-9][0-9]*)\Z")
+RE_BREW_COMMENTS = re.compile(r"/api/brews/([1-9][0-9]*)/comments\Z")
+RE_BREW_COMMENT_DEL = re.compile(r"/api/brews/([1-9][0-9]*)/comments/([1-9][0-9]*)/delete\Z")
+RE_BREW_REVIEW = re.compile(r"/api/brews/([1-9][0-9]*)/review\Z")
+RE_BREW_SHARE = re.compile(r"/api/brews/([1-9][0-9]*)/share-card\Z")
+RE_BEAN_ID = re.compile(r"/api/beans/([1-9][0-9]*)\Z")
+RE_BEAN_IMAGE = re.compile(r"/api/beans/([1-9][0-9]*)/image\Z")
+RE_BEAN_ART = re.compile(r"/api/beans/([1-9][0-9]*)/art\Z")
+RE_BEAN_ACTIVATE = re.compile(r"/api/beans/([1-9][0-9]*)/activate\Z")
+RE_BEAN_ANALYZE = re.compile(r"/api/beans/([1-9][0-9]*)/analyze\Z")
+RE_BEAN_ILLUSTRATE = re.compile(r"/api/beans/([1-9][0-9]*)/illustrate\Z")
+RE_COMMENT_MEDIA = re.compile(r"/api/comments/([1-9][0-9]*)/(image|guide)\Z")
 
 
 def guest_name_for_ip(forwarded: str, real_ip: str, peer_ip: str) -> str:
@@ -287,7 +66,7 @@ def _html_safe_json(obj) -> str:
 
 
 def _etag_matches(header_val: str | None, expected: str) -> bool:
-    if not header_val:
+    if not header_val or not expected:
         return False
     for tok in header_val.split(","):
         t = tok.strip()
@@ -296,43 +75,14 @@ def _etag_matches(header_val: str | None, expected: str) -> bool:
     return False
 
 
-def _load_static_assets(web_dir: Path) -> tuple[dict[str, tuple[bytes, str, bool]], str, str]:
-    css = (web_dir / 'style.css').read_bytes()
-    js = (web_dir / 'app.js').read_bytes()
-    beans_js_path = web_dir / 'beans.js'
-    beans_js = beans_js_path.read_bytes() if beans_js_path.is_file() else b''
-    viz_js_path = web_dir / 'coach_viz.js'
-    viz_js = viz_js_path.read_bytes() if viz_js_path.is_file() else b''
-    poster_js_path = web_dir / 'share_poster.js'
-    poster_js = poster_js_path.read_bytes() if poster_js_path.is_file() else b''
-    fav_path = web_dir / 'favicon.svg'
-    fav = fav_path.read_bytes() if fav_path.is_file() else b''
-    bundle_js = b"\n;\n".join(part for part in (js, viz_js, beans_js) if part)
-    ver = hashlib.sha256(css + js + beans_js + viz_js + poster_js + fav).hexdigest()[:10]
-    html = (web_dir / 'index.html').read_text(encoding='utf-8')
-    html = html.replace('href="style.css"', f'href="style.css?v={ver}"')
-    html = html.replace('src="bundle.js"', f'src="bundle.js?v={ver}"')
-    html = html.replace('src="app.js"', f'src="app.js?v={ver}"')
-    html = html.replace('src="beans.js"', f'src="beans.js?v={ver}"')
-    html = html.replace('src="coach_viz.js"', f'src="coach_viz.js?v={ver}"')
-    html = html.replace('src="share_poster.js"', f'src="share_poster.js?v={ver}"')
-    html = html.replace('data-poster-src="share_poster.js"', f'data-poster-src="share_poster.js?v={ver}"')
-    html = html.replace('href="favicon.svg"', f'href="favicon.svg?v={ver}"')
-    assets = {
-        '/': (html.encode('utf-8'), 'text/html; charset=utf-8', False),
-        '/bundle.js': (bundle_js, 'text/javascript; charset=utf-8', True),
-        '/app.js': (js, 'text/javascript; charset=utf-8', True),
-        '/style.css': (css, 'text/css; charset=utf-8', True),
-    }
-    if beans_js:
-        assets['/beans.js'] = (beans_js, 'text/javascript; charset=utf-8', True)
-    if viz_js:
-        assets['/coach_viz.js'] = (viz_js, 'text/javascript; charset=utf-8', True)
-    if poster_js:
-        assets['/share_poster.js'] = (poster_js, 'text/javascript; charset=utf-8', True)
-    if fav:
-        assets['/favicon.svg'] = (fav, 'image/svg+xml', True)
-    return assets, ver, html
+def _parse_int_param(qs: dict, name: str) -> int | None:
+    raw = (qs.get(name) or [''])[0]
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def _parse_thumb_width(qs: dict) -> int | None:
+    w = _parse_int_param(qs, 'w')
+    return w if w in cache_media.ALLOWED_THUMB_WIDTHS else None
 
 
 def make_server(address, path, token, device_id, notebook_token=None, public_notebook=False,
@@ -344,9 +94,28 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
     sol_model = os.environ.get("BOOKOO_SOL_MODEL", ai_review.DEFAULT_SOL_MODEL)
     if notebook_token is not None and len(notebook_token) < 32:
         raise ValueError("strong notebook token required")
-    static_assets, asset_ver, html_template = _load_static_assets(Path(__file__).parent / 'web')
-    advisor_mu = threading.Lock()
-    advisor_state = {'running': False, 'dirty': False}
+
+    bundle = cache_media.load_static_bundle(Path(__file__).parent / 'web')
+    static_assets = bundle['assets']
+    asset_ver = bundle['ver']
+    auth_prefix = bundle['auth_prefix']
+    auth_suffix = bundle['auth_suffix']
+    shell_raw = bundle['shell_raw']
+    shell_gz = bundle['shell_gz']
+    shell_etag = bundle['shell_etag']
+    csp_header = (
+        f"default-src 'self'; script-src 'self'; style-src 'self' {bundle['style_csp']}; "
+        "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    )
+
+    advisor_jobs = cache_media.CoalescedJobs()
+    share_jobs = cache_media.CoalescedJobs()
+
+    def _run_advisor():
+        return ai_review.generate_bean_advisor(
+            store, reviewer.api_key, model=sol_model,
+            caller=getattr(reviewer, 'schema_caller', None),
+        )
 
     def schedule_advisor() -> bool:
         if not (reviewer and reviewer.enabled and (reviewer.api_key or getattr(reviewer, 'schema_caller', None))):
@@ -354,35 +123,26 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         with closing(store.connect()) as db:
             if not db.execute("SELECT 1 FROM beans LIMIT 1").fetchone():
                 return False
-        with advisor_mu:
-            if advisor_state['running']:
-                advisor_state['dirty'] = True
-                return True
-            advisor_state['running'] = True
-            advisor_state['dirty'] = False
-
-        def _worker():
-            while True:
-                try:
-                    ai_review.generate_bean_advisor(
-                        store, reviewer.api_key, model=sol_model,
-                        caller=getattr(reviewer, 'schema_caller', None),
-                    )
-                except Exception:
-                    logging.exception("auto bean advisor refresh failed")
-                with advisor_mu:
-                    if advisor_state['dirty']:
-                        advisor_state['dirty'] = False
-                        continue
-                    advisor_state['running'] = False
-                    return
-
-        threading.Thread(target=_worker, daemon=True, name="bean-advisor-auto").start()
+        advisor_jobs.schedule(
+            "advisor", _run_advisor,
+            on_error=lambda _e: logging.exception("auto bean advisor refresh failed"),
+        )
         return True
 
-    share_mu = threading.Lock()
-    share_running: set[int] = set()
-    share_dirty: set[int] = set()
+    def _run_share_card(brew_id: int):
+        return ai_review.generate_share_card(
+            store, brew_id, reviewer.api_key, model=sol_model,
+            caller=getattr(reviewer, 'schema_caller', None),
+        )
+
+    def _on_share_error(brew_id: int, exc: Exception):
+        if isinstance(exc, ValueError):
+            with closing(store.connect()) as db:
+                db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{brew_id}',))
+                db.commit()
+            store.bump()
+        else:
+            logging.exception("auto share card refresh failed for brew %s", brew_id)
 
     def schedule_share_card(brew_id: int) -> bool:
         if not (reviewer and reviewer.enabled and (reviewer.api_key or getattr(reviewer, 'schema_caller', None))):
@@ -392,39 +152,17 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             if not cnt:
                 db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{brew_id}',))
                 db.commit()
+                store.bump()
                 return False
-        with share_mu:
-            if brew_id in share_running:
-                share_dirty.add(brew_id)
-                return True
-            share_running.add(brew_id)
-            share_dirty.discard(brew_id)
-
-        def _worker():
-            while True:
-                try:
-                    ai_review.generate_share_card(
-                        store, brew_id, reviewer.api_key, model=sol_model,
-                        caller=getattr(reviewer, 'schema_caller', None),
-                    )
-                except ValueError:
-                    with closing(store.connect()) as db:
-                        db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{brew_id}',))
-                        db.commit()
-                except Exception:
-                    logging.exception("auto share card refresh failed for brew %s", brew_id)
-                with share_mu:
-                    if brew_id in share_dirty:
-                        share_dirty.discard(brew_id)
-                        continue
-                    share_running.discard(brew_id)
-                    return
-
-        threading.Thread(target=_worker, daemon=True, name=f"share-card-{brew_id}").start()
+        share_jobs.schedule(
+            brew_id,
+            lambda: _run_share_card(brew_id),
+            on_error=lambda e: _on_share_error(brew_id, e),
+        )
         return True
 
-    def maybe_schedule_daily_advisor(db, adv: dict | None) -> None:
-        if not db.execute("SELECT 1 FROM beans LIMIT 1").fetchone():
+    def maybe_schedule_daily_advisor(has_beans: bool, adv: dict | None) -> None:
+        if not has_beans:
             return
         if not adv or not adv.get("pick_today"):
             schedule_advisor()
@@ -441,6 +179,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 if res != 'skipped':
                     schedule_advisor()
             store.on_brew_finished = _on_brew_finished
+            reviewer.on_ready = lambda bid: schedule_share_card(bid)
     if bean_analyzer is not None:
         bean_analyzer.store = store
         bean_analyzer.on_ready = schedule_advisor
@@ -449,51 +188,147 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
     if comment_coach is not None:
         comment_coach.store = store
 
-    def _build_bootstrap(db, query: str, ai_on: bool, guest_profile: dict) -> dict:
+    # --- Coherent RAM-cached projections ---
+    def _attach_status_ctx(ov: dict, ai_on: bool, g_prof: dict) -> dict:
+        st = dict(ov)
+        st['ai_enabled'] = ai_on
+        st['guest_name'] = g_prof['name']
+        st['guest'] = g_prof
+        return st
+
+    def _status_etag(st: dict, extra: str = '') -> str:
+        latest = st.get('latest')
+        online = bool(latest and st['now_ms'] - int(latest.get('received_ms') or 0) <= 30000)
+        key_obj = {
+            'v': st.get('versions'), 'g': st.get('guest'), 'ai': st.get('ai_enabled'),
+            'l': latest, 'on': online, 'pd': st.get('pending_dose'),
+            'pa': st.get('pending_ai'), 'rb': st.get('running_brew_id'), 'x': extra,
+        }
+        return cache_media.make_etag(json.dumps(key_obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+
+    def _load_detail(db, bid: int, *, compact: bool, cid: str, ai_on: bool,
+                     no_bean_card: bool = False, bean_map: dict | None = None) -> dict:
+        sc = ai_review.read_kv(db, f'share_card:{bid}')
+        res = notebook.brew_detail(
+            db, bid, compact=compact, client_id=cid,
+            no_bean_card=no_bean_card, db_path=store.path,
+            bean_map=bean_map, points_cache=store.points_cache, share_card=sc,
+        )
+        res['ai_enabled'] = ai_on
+        res['share_card'] = sc
+        if sc is None and res.get('comments'):
+            schedule_share_card(bid)
+        return res
+
+    def _build_bootstrap(db, query: str, ai_on: bool, guest_profile: dict) -> tuple[dict, str]:
         qs = parse_qs(query)
-        raw_bid = (qs.get('brew') or [''])[0]
-        req_bid = int(raw_bid) if raw_bid.isdigit() and int(raw_bid) > 0 else None
+        req_bid = _parse_int_param(qs, 'brew')
         cid = guest_profile.get('client_id') or ''
-        result = notebook.bootstrap(db, brew_id=req_bid, client_id=cid)
-        result['status']['ai_enabled'] = ai_on
-        result['status']['guest_name'] = guest_profile['name']
-        result['status']['guest'] = guest_profile
-        if result['detail']:
-            result['detail']['ai_enabled'] = ai_on
-            sc = ai_review.read_kv(db, f"share_card:{result['detail']['id']}")
-            result['detail']['share_card'] = sc
-            if sc is None and result['detail'].get('comments'):
-                schedule_share_card(int(result['detail']['id']))
-        result['advisor'] = ai_review.read_kv(db, 'bean_advisor')
-        maybe_schedule_daily_advisor(db, result['advisor'])
-        return result
+        b_list = store.cached_list_brews(db)
+        bean_list = store.cached_list_beans(db)
+        active_bean = next((b for b in bean_list if b['active']), None)
+        st = _attach_status_ctx(store.cached_overview(db, active_bean=active_bean), ai_on, guest_profile)
+        adv = store.cached_advisor(db)
+        maybe_schedule_daily_advisor(bool(bean_list), adv)
+
+        brews_v = (qs.get('brews_v') or [''])[0]
+        beans_v = (qs.get('beans_v') or [''])[0]
+        detail_id_q = _parse_int_param(qs, 'detail_id')
+        target = next((b for b in b_list if b['id'] == req_bid), None) if req_bid else None
+        first = target or next((b for b in b_list if not b['practice']), b_list[0] if b_list else None)
+        first_id = first['id'] if first else None
+
+        if brews_v and beans_v and brews_v == st['versions']['brews'] and beans_v == st['versions']['beans'] and (not detail_id_q or detail_id_q == first_id):
+            etag = _status_etag(st, extra=f"boot-u:{first_id}")
+            return {'unchanged': True, 'status': st}, etag
+
+        bean_map = {b['id']: b for b in bean_list}
+        detail = _load_detail(db, first_id, compact=True, cid=cid, ai_on=ai_on, bean_map=bean_map) if first_id else None
+        result = {'status': st, 'brews': b_list, 'beans': bean_list, 'detail': detail, 'advisor': adv}
+        etag = _status_etag(st, extra=f"boot:{asset_ver}:{first_id}:{detail['ver'] if detail else ''}")
+        return result, etag
+
+    class _PooledHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 64
+        allow_reuse_address = True
+
+        def server_close(self):
+            try:
+                store.close()
+            finally:
+                super().server_close()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
 
         def setup(self):
             super().setup()
-            self.connection.settimeout(15)
+            self.connection.settimeout(65)
 
-        def reply(self, status, value, cookie=None, mime="application/json", cache="no-store", etag=None):
-            body = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode()
-            self.send_response(status)
+        def _accepts_gzip(self) -> bool:
+            return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
+        def reply(self, status, value, cookie=None, mime="application/json", cache="no-store",
+                  etag=None, gz_body=None, vary_accept=False):
+            head_only = getattr(self, "_head_only", False)
+            body = value if isinstance(value, bytes) else json.dumps(value, separators=(",", ":")).encode("utf-8")
+            content_encoding = None
+            out_body = body
+            if status == 200 and body and self._accepts_gzip():
+                if gz_body is not None:
+                    out_body = gz_body
+                    content_encoding = "gzip"
+                elif len(body) >= 512 and cache_media.is_compressible(mime):
+                    out_body = cache_media.gzip_bytes(body)
+                    content_encoding = "gzip"
+
+            try:
+                phrase = HTTPStatus(status).phrase
+            except ValueError:
+                phrase = "OK"
             if status >= 400:
                 self.close_connection = True
-                self.send_header("Connection", "close")
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", cache)
+            self.log_request(status, len(out_body))
+
+            hdrs = [f"{self.protocol_version} {status} {phrase}"]
+            hdrs.append(f"Date: {self.date_time_string()}")
+            if self.close_connection:
+                hdrs.append("Connection: close")
+            hdrs.append(f"Content-Type: {mime}")
+            hdrs.append(f"Content-Length: {len(out_body)}")
+            hdrs.append(f"Cache-Control: {cache}")
             if etag:
-                self.send_header("ETag", etag)
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                hdrs.append(f"ETag: {etag}")
+            if content_encoding:
+                hdrs.append(f"Content-Encoding: {content_encoding}")
+            vary_parts = []
+            if content_encoding:
+                vary_parts.append("Accept-Encoding")
+            if vary_accept:
+                vary_parts.append("Accept")
+            if vary_parts:
+                hdrs.append("Vary: " + ", ".join(vary_parts))
+            hdrs.append("X-Content-Type-Options: nosniff")
+            hdrs.append("Referrer-Policy: no-referrer")
+            hdrs.append(f"Content-Security-Policy: {csp_header}")
             if cookie:
-                self.send_header("Set-Cookie", cookie)
-            self.end_headers()
-            if body:
-                self.wfile.write(body)
+                hdrs.append(f"Set-Cookie: {cookie}")
+
+            head_bytes = ("\r\n".join(hdrs) + "\r\n\r\n").encode("latin-1")
+            if head_only or not out_body:
+                self.wfile.write(head_bytes)
+            else:
+                self.wfile.write(head_bytes + out_body)
+
+        def _reply_json_etag(self, obj, etag: str, cookie=None, cache="private, no-cache",
+                             raw: bytes | None = None, gz: bytes | None = None):
+            if cookie is None and _etag_matches(self.headers.get("If-None-Match"), etag):
+                self.reply(304, b"", mime="application/json", cache=cache, etag=etag)
+                return
+            payload = raw if raw is not None else json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            self.reply(200, payload, cookie=cookie, mime="application/json", cache=cache, etag=etag, gz_body=gz)
 
         def ip_guest_name(self) -> str:
             return guest_name_for_ip(
@@ -520,9 +355,30 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             set_cookie = None if cookie_cid == cid else f'bookoo_guest_id={cid}; Path=/; Max-Age=31536000; SameSite=Lax'
             return cid, set_cookie
 
+        def do_HEAD(self):
+            self._head_only = True
+            try:
+                self.do_GET()
+            finally:
+                self._head_only = False
+
         def do_GET(self):
             parts = urlsplit(self.path)
             route = parts.path
+            qs = parse_qs(parts.query)
+
+            if route == '/' and (qs.get('shell') == ['1']):
+                if not self.notebook_authorized():
+                    self.reply(401, {'error': '请使用私人入口登录'})
+                    return
+                sh_cache = 'no-cache' if public_notebook else 'private, no-store'
+                if public_notebook and _etag_matches(self.headers.get('If-None-Match'), shell_etag):
+                    self.reply(304, b'', mime='text/html; charset=utf-8', cache=sh_cache, etag=shell_etag)
+                    return
+                self.reply(200, shell_raw, mime='text/html; charset=utf-8', cache=sh_cache,
+                           etag=(shell_etag if public_notebook else None), gz_body=shell_gz)
+                return
+
             if route == '/' and self.notebook_authorized():
                 cid, g_cookie = self.resolve_guest_id()
                 ip_name = self.ip_guest_name()
@@ -530,25 +386,39 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 try:
                     with closing(store.connect()) as db:
                         g_prof = notebook.get_guest_profile(db, cid, ip_name)
-                        boot = _build_bootstrap(db, parts.query, ai_on, g_prof)
-                    boot_tag = f'<script id="boot-data" type="application/json">{_html_safe_json(boot)}</script>'
-                    page = html_template.replace('<div id="app" hidden>', '<div id="app">', 1)
-                    page = page.replace('</body>', boot_tag + '\n</body>', 1)
-                    self.reply(200, page.encode('utf-8'), cookie=g_cookie, mime='text/html; charset=utf-8', cache='no-store')
+                        boot, boot_etag = _build_bootstrap(db, parts.query, ai_on, g_prof)
+                    page_cache = 'private, no-cache' if public_notebook else 'private, no-store'
+                    if public_notebook and g_cookie is None and _etag_matches(self.headers.get('If-None-Match'), boot_etag):
+                        self.reply(304, b'', mime='text/html; charset=utf-8', cache=page_cache, etag=boot_etag)
+                        return
+                    page = (
+                        auth_prefix
+                        + '<script id="boot-data" type="application/json">'
+                        + _html_safe_json(boot)
+                        + '</script>\n'
+                        + auth_suffix
+                    ).encode('utf-8')
+                    self.reply(200, page, cookie=g_cookie, mime='text/html; charset=utf-8',
+                               cache=page_cache, etag=(boot_etag if public_notebook else None))
                     return
                 except sqlite3.Error:
                     logging.exception('inline bootstrap failed; serving static shell')
+
             if route in static_assets:
-                data, mime, immutable = static_assets[route]
+                data, gz, mime, immutable = static_assets[route]
                 etag = f'"{asset_ver}"'
                 if _etag_matches(self.headers.get('If-None-Match'), etag):
                     self.reply(304, b'', mime=mime, cache='no-cache', etag=etag)
                     return
                 cache = 'public, max-age=31536000, immutable' if (immutable and f'v={asset_ver}' in parts.query) else 'no-cache'
-                self.reply(200, data, mime=mime, cache=cache, etag=etag)
-            elif route == '/healthz':
-                self.reply(200, {'status':'ok'})
-            elif route == '/api/usage':
+                self.reply(200, data, mime=mime, cache=cache, etag=etag, gz_body=gz)
+                return
+
+            if route == '/healthz':
+                self.reply(200, {'status': 'ok'})
+                return
+
+            if route == '/api/usage':
                 auth = self.headers.get('Authorization', '').encode()
                 valid_tokens = [t for t in (token, notebook_token) if t]
                 if not any(hmac.compare_digest(auth, ('Bearer ' + t).encode()) for t in valid_tokens):
@@ -557,271 +427,518 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 with closing(store.connect()) as db:
                     self.reply(200, usage_ledger.usage_summary(db))
                 return
-            elif route.startswith('/api/'):
-                if not self.notebook_authorized():
-                    self.reply(401, {'error':'请使用私人入口登录'})
+
+            if not route.startswith('/api/'):
+                self.reply(404, {'error': 'not found'})
+                return
+
+            if not self.notebook_authorized():
+                self.reply(401, {'error': '请使用私人入口登录'})
+                return
+
+            try:
+                self._handle_api_get(route, parts.query, qs)
+            except LookupError:
+                self.reply(404, {'error': '记录不存在'})
+            except sqlite3.Error:
+                logging.exception('notebook read failure')
+                self.reply(503, {'error': '暂时无法读取，请稍后重试'})
+
+        def _handle_api_get(self, route: str, query: str, qs: dict):
+            cid, g_cookie = self.resolve_guest_id()
+            ip_name = self.ip_guest_name()
+            ai_on = bool(reviewer and reviewer.enabled)
+
+            if route == '/api/sync':
+                self._handle_sync(query, qs, cid, g_cookie, ip_name, ai_on)
+                return
+
+            m_bimg = RE_BEAN_IMAGE.fullmatch(route)
+            if m_bimg:
+                with closing(store.connect()) as db:
+                    mpath, ext = beans.resolve_image_path(db, store.path, int(m_bimg.group(1)))
+                self._reply_media(mpath, ext, query, qs)
+                return
+
+            m_bart = RE_BEAN_ART.fullmatch(route)
+            if m_bart:
+                with closing(store.connect()) as db:
+                    mpath, ext = bean_art.resolve_art_path(db, store.path, int(m_bart.group(1)))
+                self._reply_media(mpath, ext, query, qs)
+                return
+
+            m_cmed = RE_COMMENT_MEDIA.fullmatch(route)
+            if m_cmed:
+                with closing(store.connect()) as db:
+                    mpath, ext = comment_coach_mod.resolve_comment_media_path(
+                        db, store.path, int(m_cmed.group(1)), m_cmed.group(2)
+                    )
+                self._reply_media(mpath, ext, query, qs)
+                return
+
+            with closing(store.connect()) as db:
+                if route == '/api/status':
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name)
+                    result = _attach_status_ctx(store.cached_overview(db), ai_on, g_prof)
+                    self._reply_json_etag(result, _status_etag(result), cookie=g_cookie)
                     return
-                try:
-                    cid, g_cookie = self.resolve_guest_id()
-                    ip_name = self.ip_guest_name()
-                    ai_on = bool(reviewer and reviewer.enabled)
-                    with closing(store.connect()) as db:
-                        if route == '/api/status':
-                            g_prof = notebook.get_guest_profile(db, cid, ip_name)
-                            result = notebook.overview(db)
-                            result['ai_enabled'] = ai_on
-                            result['guest_name'] = g_prof['name']
-                            result['guest'] = g_prof
-                        elif route == '/api/bootstrap':
-                            g_prof = notebook.get_guest_profile(db, cid, ip_name)
-                            result = _build_bootstrap(db, parts.query, ai_on, g_prof)
-                        elif route == '/api/brews':
-                            result = notebook.list_brews(db)
-                        elif re.fullmatch(r'/api/brews/[1-9][0-9]*',route):
-                            compact = 'compact=1' in parts.query
-                            bid = int(route.rsplit('/',1)[1])
-                            result = notebook.brew_detail(db, bid, compact=compact, client_id=cid)
-                            result['ai_enabled'] = ai_on
-                            sc = ai_review.read_kv(db, f'share_card:{bid}')
-                            result['share_card'] = sc
-                            if sc is None and result.get('comments'):
-                                schedule_share_card(bid)
-                        elif route == '/api/beans':
-                            result = beans.list_beans(db)
-                        elif route == '/api/beans/advisor':
-                            adv = ai_review.read_kv(db, 'bean_advisor')
-                            maybe_schedule_daily_advisor(db, adv)
-                            result = adv or {}
-                        elif re.fullmatch(r'/api/beans/[1-9][0-9]*', route):
-                            result = beans.get_bean(db, int(route.rsplit('/', 1)[1]))
-                        elif re.fullmatch(r'/api/beans/[1-9][0-9]*/image', route):
-                            img_bytes, img_mime = beans.read_image(db, store.path, int(route.split('/')[3]))
-                            m_cache = 'public, max-age=31536000, immutable' if 'v=' in parts.query else 'public, max-age=86400'
-                            self.reply(200, img_bytes, mime=img_mime, cache=m_cache)
-                            return
-                        elif re.fullmatch(r'/api/beans/[1-9][0-9]*/art', route):
-                            art_bytes, art_mime = bean_art.read_art(db, store.path, int(route.split('/')[3]))
-                            m_cache = 'public, max-age=31536000, immutable' if 'v=' in parts.query else 'public, max-age=86400'
-                            self.reply(200, art_bytes, mime=art_mime, cache=m_cache)
-                            return
-                        elif re.fullmatch(r'/api/comments/[1-9][0-9]*/(image|guide)', route):
-                            parts_p = route.split('/')
-                            m_bytes, m_mime = comment_coach_mod.read_comment_media(db, store.path, int(parts_p[3]), parts_p[4])
-                            m_cache = 'public, max-age=31536000, immutable' if 'v=' in parts.query else 'public, max-age=86400'
-                            self.reply(200, m_bytes, mime=m_mime, cache=m_cache)
-                            return
-                        else:
-                            raise LookupError()
-                    self.reply(200, result, cookie=(g_cookie if route in ('/api/status', '/api/bootstrap') else None))
-                except LookupError:
-                    self.reply(404,{'error':'记录不存在'})
-                except sqlite3.Error:
-                    logging.exception('notebook read failure')
-                    self.reply(503,{'error':'暂时无法读取，请稍后重试'})
-            else:
-                self.reply(404, {'error':'not found'})
+
+                if route == '/api/bootstrap':
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name)
+                    result, etag = _build_bootstrap(db, query, ai_on, g_prof)
+                    self._reply_json_etag(result, etag, cookie=g_cookie)
+                    return
+
+                if route == '/api/brews':
+                    hit = store.cache.get_encoded('api:brews')
+                    if hit is not None:
+                        self._reply_json_etag(None, hit[2], raw=hit[0], gz=hit[1])
+                        return
+                    stamp = store.stamp()
+                    result = store.cached_list_brews(db)
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    gz = cache_media.gzip_bytes(raw) if len(raw) >= 512 else None
+                    etag = cache_media.make_etag(raw)
+                    if not any(b['status'] == 'running' for b in result):
+                        store.cache.set_encoded('api:brews', stamp, raw, gz, etag)
+                    self._reply_json_etag(None, etag, raw=raw, gz=gz)
+                    return
+
+                if route == '/api/brews/batch':
+                    raw_ids = (qs.get('ids') or [''])[0]
+                    ids = [int(x) for x in raw_ids.split(',') if x.strip().isdigit() and int(x.strip()) > 0][:10]
+                    compact = 'compact=0' not in query
+                    no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
+                    items = notebook.batch_brew_details(
+                        db, ids, compact=compact, client_id=cid, no_bean_card=no_bc,
+                        db_path=store.path, points_cache=store.points_cache, ai_enabled=ai_on,
+                    )
+                    raw = json.dumps({'items': items}, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                m_bid = RE_BREW_ID.fullmatch(route)
+                if m_bid:
+                    compact = 'compact=1' in query
+                    no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
+                    bid = int(m_bid.group(1))
+                    result = _load_detail(db, bid, compact=compact, cid=cid, ai_on=ai_on, no_bean_card=no_bc)
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                if route == '/api/beans':
+                    hit = store.cache.get_encoded('api:beans')
+                    if hit is not None:
+                        self._reply_json_etag(None, hit[2], raw=hit[0], gz=hit[1])
+                        return
+                    stamp = store.stamp()
+                    result = store.cached_list_beans(db)
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    gz = cache_media.gzip_bytes(raw) if len(raw) >= 512 else None
+                    etag = cache_media.make_etag(raw)
+                    if not any(b['ai_status'] == 'pending' or b['art_status'] == 'pending' for b in result):
+                        store.cache.set_encoded('api:beans', stamp, raw, gz, etag)
+                    self._reply_json_etag(None, etag, raw=raw, gz=gz)
+                    return
+
+                if route == '/api/beans/advisor':
+                    adv = store.cached_advisor(db)
+                    has_beans = bool(store.cached_list_beans(db))
+                    maybe_schedule_daily_advisor(has_beans, adv)
+                    result = adv or {}
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                m_bean = RE_BEAN_ID.fullmatch(route)
+                if m_bean:
+                    result = beans.get_bean(db, int(m_bean.group(1)), db_path=store.path)
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                raise LookupError()
+
+        def _handle_sync(self, query: str, qs: dict, cid: str, g_cookie, ip_name: str, ai_on: bool):
+            brews_v = (qs.get('brews_v') or [''])[0]
+            beans_v = (qs.get('beans_v') or [''])[0]
+            req_bid = _parse_int_param(qs, 'brew')
+            detail_v = (qs.get('detail_v') or [''])[0]
+            no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
+            try:
+                wait_s = min(12.0, max(0.0, float((qs.get('wait') or ['0'])[0])))
+            except ValueError:
+                wait_s = 0.0
+
+            def _snapshot():
+                gen = store.stamp()[0]
+                with closing(store.connect()) as db:
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name)
+                    b_list = store.cached_list_brews(db)
+                    ov = store.cached_overview(db)
+                    st = _attach_status_ctx(ov, ai_on, g_prof)
+                    cur_bv = st['versions']['brews']
+                    cur_bnv = st['versions']['beans']
+                    target_b = next((b for b in b_list if b['id'] == req_bid), None) if req_bid else None
+                    cur_dv = target_b['ver'] if target_b else ''
+                    b_chg = brews_v != cur_bv
+                    bn_chg = beans_v != cur_bnv
+                    d_chg = bool(req_bid and cur_dv and detail_v != cur_dv)
+                    unchanged = not (b_chg or bn_chg or d_chg)
+                    if unchanged:
+                        return gen, unchanged, st, b_list, None, None, None, cur_dv, b_chg, bn_chg, d_chg
+                    bean_list = store.cached_list_beans(db) if bn_chg else None
+                    adv = store.cached_advisor(db) if bn_chg else None
+                    if bn_chg:
+                        maybe_schedule_daily_advisor(bool(bean_list), adv)
+                    detail = None
+                    if req_bid and (d_chg or (b_chg and not detail_v)):
+                        bmap = {b['id']: b for b in bean_list} if bean_list is not None else None
+                        try:
+                            detail = _load_detail(db, req_bid, compact=True, cid=cid, ai_on=ai_on,
+                                                  no_bean_card=no_bc, bean_map=bmap)
+                            cur_dv = detail['ver']
+                        except LookupError:
+                            detail = None
+                    return gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg
+
+            gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg = _snapshot()
+            if wait_s > 0 and unchanged:
+                if store.wait_for_change(gen, wait_s):
+                    gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg = _snapshot()
+
+            payload = {
+                'unchanged': unchanged,
+                'status': st,
+                'versions': {'brews': st['versions']['brews'], 'beans': st['versions']['beans'], 'detail': cur_dv},
+            }
+            if b_chg:
+                payload['brews'] = b_list
+            if bn_chg:
+                payload['beans'] = bean_list
+                payload['advisor'] = adv
+            if detail is not None:
+                payload['detail'] = detail
+
+            etag = _status_etag(st, extra=f"sync:{int(unchanged)}:{req_bid}:{cur_dv}:{int(b_chg)}:{int(bn_chg)}")
+            if wait_s == 0 and g_cookie is None and _etag_matches(self.headers.get('If-None-Match'), etag):
+                self.reply(304, b'', mime='application/json', cache='private, no-cache', etag=etag)
+                return
+            self.reply(200, payload, cookie=g_cookie, mime='application/json', cache='private, no-cache', etag=etag)
+
+        def _reply_media(self, path: Path, ext: str, query: str, qs: dict):
+            w = _parse_thumb_width(qs)
+            fmt_webp = (qs.get('fmt') == ['webp'])
+            accept = (self.headers.get('Accept') or '').lower()
+            want_webp = fmt_webp or ('image/webp' in accept)
+            data, mime, etag, vary_accept = cache_media.DEFAULT_MEDIA_CACHE.read_variant(
+                path, ext, width=w, want_webp=want_webp, negotiated_accept=(not fmt_webp),
+            )
+            scope = 'public' if public_notebook else 'private'
+            m_cache = f'{scope}, max-age=31536000, immutable' if 'v=' in query else f'{scope}, max-age=86400'
+            if _etag_matches(self.headers.get('If-None-Match'), etag):
+                self.reply(304, b'', mime=mime, cache=m_cache, etag=etag, vary_accept=vary_accept)
+                return
+            self.reply(200, data, mime=mime, cache=m_cache, etag=etag, vary_accept=vary_accept)
 
         def notebook_authorized(self):
             if public_notebook:
                 return True
             try:
-                cookies = SimpleCookie(self.headers.get('Cookie',''))
+                cookies = SimpleCookie(self.headers.get('Cookie', ''))
                 value = cookies['bookoo_notebook'].value if 'bookoo_notebook' in cookies else ''
-                return bool(notebook_token) and hmac.compare_digest(value.encode(),notebook_token.encode())
+                return bool(notebook_token) and hmac.compare_digest(value.encode(), notebook_token.encode())
             except CookieError:
                 return False
 
         def notebook_post(self):
             if self.headers.get('X-Notebook') != '1':
-                self.reply(403,{'error':'请求来源不符'})
+                self.reply(403, {'error': '请求来源不符'})
                 return
             parts = urlsplit(self.path)
             route = parts.path
             compact = 'compact=1' in parts.query
+            lite = 'lite=1' in parts.query
             if route != '/api/login' and not self.notebook_authorized():
-                self.reply(401,{'error':'请重新登录'})
+                self.reply(401, {'error': '请重新登录'})
                 return
             try:
-                size = int(self.headers.get('Content-Length','0'))
+                size = int(self.headers.get('Content-Length', '0'))
                 allows_img = (
                     route == '/api/beans'
-                    or bool(re.fullmatch(r'/api/beans/[1-9][0-9]*', route))
-                    or bool(re.fullmatch(r'/api/brews/[1-9][0-9]*/comments', route))
+                    or bool(RE_BEAN_ID.fullmatch(route))
+                    or bool(RE_BREW_COMMENTS.fullmatch(route))
                 )
                 max_len = MAX_BEAN_BODY if allows_img else 10000
-                if not 0 < size <= max_len or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type','').split(';')[0] != 'application/json':
+                if not 0 < size <= max_len or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     raise ValueError()
                 body = json.loads(self.rfile.read(size))
-                if route == '/api/login':
-                    supplied = body.get('key') if isinstance(body,dict) else None
-                    if not isinstance(supplied,str) or not notebook_token or not hmac.compare_digest(supplied.encode(),notebook_token.encode()):
-                        self.reply(401,{'error':'访问码不正确'})
-                        return
-                    self.reply(200,{'ok':True},cookie=f'bookoo_notebook={notebook_token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000')
-                elif route == '/api/guest':
-                    if not isinstance(body, dict):
-                        raise ValueError()
-                    cid, g_cookie = self.resolve_guest_id()
-                    ip_name = self.ip_guest_name()
-                    with closing(store.connect()) as db:
-                        prof = notebook.save_guest_profile(
-                            db, cid, body.get('nickname', ''), ip_name,
-                            claim_ids=body.get('claim_comment_ids'),
-                            claim_ip_legacy=bool(body.get('claim_ip_legacy')),
-                            claim_legacy_authors=body.get('claim_legacy_authors'),
-                        )
-                    for bid in (prof.pop('affected_brews', None) or [])[:3]:
-                        schedule_share_card(int(bid))
-                    self.reply(200, prof, cookie=g_cookie)
-                elif re.fullmatch(r'/api/brews/[1-9][0-9]*',route):
-                    brew_id = int(route.rsplit('/',1)[1])
-                    cid, _ = self.resolve_guest_id()
-                    with closing(store.connect()) as db:
-                        notebook.annotate(db, brew_id, body)
-                        result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
-                        result['ai_enabled'] = bool(reviewer and reviewer.enabled)
-                        result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
-                    if isinstance(body, dict) and ('dose_g' in body or 'bean_id' in body):
-                        schedule_advisor()
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/brews/[1-9][0-9]*/comments',route):
-                    brew_id = int(route.split('/')[3])
-                    cid, g_cookie = self.resolve_guest_id()
-                    ip_name = self.ip_guest_name()
-                    with closing(store.connect()) as db:
-                        prof = notebook.get_guest_profile(db, cid, ip_name)
-                        if isinstance(body, dict):
-                            body = dict(body)
-                            if prof['custom']:
-                                body['author'] = prof['name']
-                            elif not str(body.get('author') or '').strip():
-                                body['author'] = prof['name']
-                        created = notebook.add_comment(db, brew_id, body, db_path=store.path, client_id=cid)
-                    if comment_coach and comment_coach.enabled:
-                        try:
-                            comment_coach.schedule(brew_id, created['id'])
-                        except (PermissionError, RuntimeError, LookupError):
-                            pass
-                    with closing(store.connect()) as db:
-                        result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
-                        result['ai_enabled'] = bool(reviewer and reviewer.enabled)
-                        result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
-                    schedule_share_card(brew_id)
-                    self.reply(200, result, cookie=g_cookie)
-                elif re.fullmatch(r'/api/brews/[1-9][0-9]*/comments/[1-9][0-9]*/delete', route):
-                    parts_r = route.split('/')
-                    brew_id, comment_id = int(parts_r[3]), int(parts_r[5])
-                    cid, _ = self.resolve_guest_id()
-                    with closing(store.connect()) as db:
-                        notebook.delete_comment(db, brew_id, comment_id, db_path=store.path)
-                        result = notebook.brew_detail(db, brew_id, compact=compact, client_id=cid)
-                        result['ai_enabled'] = bool(reviewer and reviewer.enabled)
-                        result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
-                    schedule_share_card(brew_id)
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/brews/[1-9][0-9]*/review',route):
-                    brew_id = int(route.split('/')[3])
-                    cid, _ = self.resolve_guest_id()
-                    if not reviewer or not reviewer.enabled:
-                        self.reply(503,{'error':'AI 点评尚未启用'})
-                        return
-                    reviewer.schedule(brew_id, auto=False)
-                    with closing(store.connect()) as db:
-                        result = notebook.brew_detail(db, brew_id, compact=True, client_id=cid)
-                        result['ai_enabled'] = True
-                        result['share_card'] = ai_review.read_kv(db, f'share_card:{brew_id}')
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/brews/[1-9][0-9]*/share-card', route):
-                    brew_id = int(route.split('/')[3])
-                    if not reviewer or not reviewer.enabled:
-                        self.reply(503, {'error': 'AI 风味卡尚未启用'})
-                        return
-                    card = ai_review.generate_share_card(store, brew_id, reviewer.api_key, model=sol_model, caller=getattr(reviewer, 'schema_caller', None))
-                    self.reply(200, card)
-                elif route == '/api/beans/advisor':
-                    if not reviewer or not reviewer.enabled:
-                        self.reply(503, {'error': 'AI 管家尚未启用'})
-                        return
-                    with advisor_mu:
-                        if advisor_state['running']:
-                            self.reply(429, {'error': '管家正在思考中，请稍候几秒'})
-                            return
-                        advisor_state['running'] = True
-                    try:
-                        res = ai_review.generate_bean_advisor(store, reviewer.api_key, model=sol_model, caller=getattr(reviewer, 'schema_caller', None))
-                    finally:
-                        with advisor_mu:
-                            advisor_state['running'] = False
-                    self.reply(200, res)
-                elif route == '/api/beans':
-                    with closing(store.connect()) as db:
-                        bean, has_img = beans.create_bean(db, store.path, body)
-                    scheduled_ocr = False
-                    if (has_img or body.get('analyze', True)) and bean_analyzer and bean_analyzer.enabled:
-                        try:
-                            bean_analyzer.schedule(bean['id'])
-                            scheduled_ocr = True
-                        except PermissionError:
-                            pass
-                    if not scheduled_ocr:
-                        schedule_advisor()
-                    with closing(store.connect()) as db:
-                        result = beans.get_bean(db, bean['id'])
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/beans/[1-9][0-9]*', route):
-                    bean_id = int(route.rsplit('/', 1)[1])
-                    with closing(store.connect()) as db:
-                        bean, new_img = beans.update_bean(db, store.path, bean_id, body)
-                    scheduled_ocr = False
-                    if new_img and bean_analyzer and bean_analyzer.enabled:
-                        try:
-                            bean_analyzer.schedule(bean_id)
-                            scheduled_ocr = True
-                        except PermissionError:
-                            pass
-                    if not scheduled_ocr and isinstance(body, dict) and (set(body) & {'weight_g', 'roast_date', 'name', 'roast_level', 'notes', 'active'}):
-                        schedule_advisor()
-                    with closing(store.connect()) as db:
-                        result = beans.get_bean(db, bean_id)
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/beans/[1-9][0-9]*/activate', route):
-                    bean_id = int(route.split('/')[3])
-                    with closing(store.connect()) as db:
-                        result = beans.activate_bean(db, bean_id)
-                    schedule_advisor()
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/beans/[1-9][0-9]*/analyze', route):
-                    bean_id = int(route.split('/')[3])
-                    if not bean_analyzer or not bean_analyzer.enabled:
-                        self.reply(503, {'error': 'AI 识卡尚未启用'})
-                        return
-                    bean_analyzer.schedule(bean_id)
-                    with closing(store.connect()) as db:
-                        result = beans.get_bean(db, bean_id)
-                    self.reply(200, result)
-                elif re.fullmatch(r'/api/beans/[1-9][0-9]*/illustrate', route):
-                    bean_id = int(route.split('/')[3])
-                    if not bean_illustrator or not bean_illustrator.enabled:
-                        self.reply(503, {'error': 'AI 手绘插画尚未启用'})
-                        return
-                    bean_illustrator.schedule(bean_id)
-                    with closing(store.connect()) as db:
-                        result = beans.get_bean(db, bean_id)
-                    self.reply(200, result)
-                else:
-                    self.reply(404,{'error':'not found'})
+                self._handle_api_post(route, parts.query, compact, lite, body)
             except PermissionError as e:
-                self.reply(429,{'error':str(e)})
+                self.reply(429, {'error': str(e)})
             except RuntimeError as e:
-                self.reply(503,{'error':str(e)})
-            except (ValueError,UnicodeError,RecursionError) as e:
+                self.reply(503, {'error': str(e)})
+            except (ValueError, UnicodeError, RecursionError) as e:
                 msg = str(e) if (isinstance(e, ValueError) and str(e) and any('\u4e00' <= ch <= '\u9fff' for ch in str(e))) else '内容格式不正确或超出长度限制'
-                self.reply(400,{'error':msg})
+                self.reply(400, {'error': msg})
             except LookupError:
-                self.reply(404,{'error':'记录不存在'})
+                self.reply(404, {'error': '记录不存在'})
             except sqlite3.Error:
                 logging.exception('notebook write failure')
-                self.reply(503,{'error':'保存失败，请重试；你填写的内容仍保留在页面'})
+                self.reply(503, {'error': '保存失败，请重试；你填写的内容仍保留在页面'})
+
+        def _handle_api_post(self, route: str, query: str, compact: bool, lite: bool, body):
+            ai_on = bool(reviewer and reviewer.enabled)
+
+            if route == '/api/login':
+                supplied = body.get('key') if isinstance(body, dict) else None
+                if not isinstance(supplied, str) or not notebook_token or not hmac.compare_digest(supplied.encode(), notebook_token.encode()):
+                    self.reply(401, {'error': '访问码不正确'})
+                    return
+                self.reply(200, {'ok': True}, cookie=f'bookoo_notebook={notebook_token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000')
+                return
+
+            if route == '/api/guest':
+                if not isinstance(body, dict):
+                    raise ValueError()
+                cid, g_cookie = self.resolve_guest_id()
+                ip_name = self.ip_guest_name()
+                with closing(store.connect()) as db:
+                    prof = notebook.save_guest_profile(
+                        db, cid, body.get('nickname', ''), ip_name,
+                        claim_ids=body.get('claim_comment_ids'),
+                        claim_ip_legacy=bool(body.get('claim_ip_legacy')),
+                        claim_legacy_authors=body.get('claim_legacy_authors'),
+                    )
+                    store.bump()
+                    prof['_versions'] = store.current_versions(db)
+                for bid in (prof.pop('affected_brews', None) or [])[:3]:
+                    schedule_share_card(int(bid))
+                self.reply(200, prof, cookie=g_cookie)
+                return
+
+            m = RE_BREW_ID.fullmatch(route)
+            if m:
+                brew_id = int(m.group(1))
+                cid, _ = self.resolve_guest_id()
+                with closing(store.connect()) as db:
+                    notebook.annotate(db, brew_id, body)
+                    store.bump()
+                    result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on)
+                    result['_versions'] = store.current_versions(db)
+                if isinstance(body, dict) and ('dose_g' in body or 'bean_id' in body):
+                    schedule_advisor()
+                self.reply(200, result)
+                return
+
+            m = RE_BREW_COMMENTS.fullmatch(route)
+            if m:
+                brew_id = int(m.group(1))
+                cid, g_cookie = self.resolve_guest_id()
+                ip_name = self.ip_guest_name()
+                with closing(store.connect()) as db:
+                    prof = notebook.get_guest_profile(db, cid, ip_name)
+                    if isinstance(body, dict):
+                        body = dict(body)
+                        if prof['custom']:
+                            body['author'] = prof['name']
+                        elif not str(body.get('author') or '').strip():
+                            body['author'] = prof['name']
+                    created = notebook.add_comment(db, brew_id, body, db_path=store.path, client_id=cid)
+                store.bump()
+                if comment_coach and comment_coach.enabled:
+                    try:
+                        comment_coach.schedule(brew_id, created['id'])
+                    except (PermissionError, RuntimeError, LookupError):
+                        pass
+                schedule_share_card(brew_id)
+                with closing(store.connect()) as db:
+                    if lite:
+                        result = self._lite_comments_reply(db, brew_id, cid)
+                    else:
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on)
+                        result['_versions'] = store.current_versions(db)
+                self.reply(200, result, cookie=g_cookie)
+                return
+
+            m = RE_BREW_COMMENT_DEL.fullmatch(route)
+            if m:
+                brew_id, comment_id = int(m.group(1)), int(m.group(2))
+                cid, _ = self.resolve_guest_id()
+                with closing(store.connect()) as db:
+                    notebook.delete_comment(db, brew_id, comment_id, db_path=store.path)
+                store.bump()
+                schedule_share_card(brew_id)
+                with closing(store.connect()) as db:
+                    if lite:
+                        result = self._lite_comments_reply(db, brew_id, cid)
+                    else:
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on)
+                        result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            m = RE_BREW_REVIEW.fullmatch(route)
+            if m:
+                brew_id = int(m.group(1))
+                cid, _ = self.resolve_guest_id()
+                if not reviewer or not reviewer.enabled:
+                    self.reply(503, {'error': 'AI 点评尚未启用'})
+                    return
+                reviewer.schedule(brew_id, auto=False)
+                with closing(store.connect()) as db:
+                    result = _load_detail(db, brew_id, compact=True, cid=cid, ai_on=True)
+                    result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            m = RE_BREW_SHARE.fullmatch(route)
+            if m:
+                brew_id = int(m.group(1))
+                if not reviewer or not reviewer.enabled:
+                    self.reply(503, {'error': 'AI 风味卡尚未启用'})
+                    return
+                force = ('force=1' in query) or (isinstance(body, dict) and bool(body.get('force')))
+                want_async = 'async=1' in query
+                if not force and not share_jobs.is_running(brew_id):
+                    with closing(store.connect()) as db:
+                        cached = ai_review.read_kv(db, f'share_card:{brew_id}')
+                    if cached:
+                        self.reply(200, cached)
+                        return
+                if want_async:
+                    with closing(store.connect()) as db:
+                        if not db.execute('SELECT 1 FROM brews WHERE id=?', (brew_id,)).fetchone():
+                            raise LookupError('brew not found')
+                        if not db.execute('SELECT 1 FROM brew_comments WHERE brew_id=? LIMIT 1', (brew_id,)).fetchone():
+                            raise ValueError('先让至少一位咖友写一句喝后感，再生成共饮风味卡')
+                    share_jobs.schedule(
+                        brew_id,
+                        lambda: _run_share_card(brew_id),
+                        on_error=lambda e: _on_share_error(brew_id, e),
+                        mark_dirty=force,
+                    )
+                    self.reply(202, {'status': 'pending'})
+                    return
+                card = share_jobs.await_or_run(
+                    brew_id,
+                    lambda: _run_share_card(brew_id),
+                    on_error=lambda e: _on_share_error(brew_id, e),
+                    mark_dirty=force,
+                )
+                self.reply(200, card)
+                return
+
+            if route == '/api/beans/advisor':
+                if not reviewer or not reviewer.enabled:
+                    self.reply(503, {'error': 'AI 管家尚未启用'})
+                    return
+                res = advisor_jobs.await_or_run("advisor", _run_advisor)
+                self.reply(200, res)
+                return
+
+            if route == '/api/beans':
+                with closing(store.connect()) as db:
+                    bean, has_img = beans.create_bean(db, store.path, body)
+                store.bump()
+                scheduled_ocr = False
+                if (has_img or body.get('analyze', True)) and bean_analyzer and bean_analyzer.enabled:
+                    try:
+                        bean_analyzer.schedule(bean['id'])
+                        scheduled_ocr = True
+                    except PermissionError:
+                        pass
+                if not scheduled_ocr:
+                    schedule_advisor()
+                with closing(store.connect()) as db:
+                    result = beans.get_bean(db, bean['id'], db_path=store.path)
+                    result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            m = RE_BEAN_ID.fullmatch(route)
+            if m:
+                bean_id = int(m.group(1))
+                with closing(store.connect()) as db:
+                    _, new_img = beans.update_bean(db, store.path, bean_id, body)
+                store.bump()
+                scheduled_ocr = False
+                if new_img and bean_analyzer and bean_analyzer.enabled:
+                    try:
+                        bean_analyzer.schedule(bean_id)
+                        scheduled_ocr = True
+                    except PermissionError:
+                        pass
+                if not scheduled_ocr and isinstance(body, dict) and (set(body) & {'weight_g', 'roast_date', 'name', 'roast_level', 'notes', 'active'}):
+                    schedule_advisor()
+                with closing(store.connect()) as db:
+                    result = beans.get_bean(db, bean_id, db_path=store.path)
+                    result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            m = RE_BEAN_ACTIVATE.fullmatch(route)
+            if m:
+                bean_id = int(m.group(1))
+                with closing(store.connect()) as db:
+                    result = beans.activate_bean(db, bean_id, db_path=store.path)
+                    store.bump()
+                    result['_versions'] = store.current_versions(db)
+                schedule_advisor()
+                self.reply(200, result)
+                return
+
+            m = RE_BEAN_ANALYZE.fullmatch(route)
+            if m:
+                bean_id = int(m.group(1))
+                if not bean_analyzer or not bean_analyzer.enabled:
+                    self.reply(503, {'error': 'AI 识卡尚未启用'})
+                    return
+                bean_analyzer.schedule(bean_id)
+                with closing(store.connect()) as db:
+                    result = beans.get_bean(db, bean_id, db_path=store.path)
+                    result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            m = RE_BEAN_ILLUSTRATE.fullmatch(route)
+            if m:
+                bean_id = int(m.group(1))
+                if not bean_illustrator or not bean_illustrator.enabled:
+                    self.reply(503, {'error': 'AI 手绘插画尚未启用'})
+                    return
+                bean_illustrator.schedule(bean_id)
+                with closing(store.connect()) as db:
+                    result = beans.get_bean(db, bean_id, db_path=store.path)
+                    result['_versions'] = store.current_versions(db)
+                self.reply(200, result)
+                return
+
+            self.reply(404, {'error': 'not found'})
+
+        def _lite_comments_reply(self, db, brew_id: int, cid: str) -> dict:
+            row = db.execute('SELECT * FROM brews WHERE id=?', (brew_id,)).fetchone()
+            if not row:
+                raise LookupError('brew not found')
+            comments = notebook.list_comments(db, brew_id, client_id=cid, db_path=store.path)
+            review = ai_review.read_review(db, brew_id)
+            sc = ai_review.read_kv(db, f'share_card:{brew_id}')
+            b = notebook.public_brew(row, len(comments), review['status'] if review else None)
+            ver = notebook._brew_ver(
+                b, notebook._comments_sig(comments),
+                review['status'] if review else None,
+                int(review['updated_ms']) if review else 0,
+                int(sc['updated_ms']) if isinstance(sc, dict) and sc.get('updated_ms') else 0,
+            )
+            return {
+                'id': brew_id,
+                'comment_count': len(comments),
+                'comments': comments,
+                'share_card': sc,
+                'ver': ver,
+                '_versions': store.current_versions(db),
+            }
 
         def do_POST(self):
             if urlsplit(self.path).path.startswith('/api/'):
@@ -859,7 +976,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         def log_message(self, fmt, *args):
             logging.info("%s %s", self.address_string(), fmt % args)
 
-    return ThreadingHTTPServer(address, Handler)
+    return _PooledHTTPServer(address, Handler)
 
 
 if __name__ == "__main__":

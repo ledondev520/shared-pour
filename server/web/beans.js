@@ -1,6 +1,12 @@
 'use strict';
 let uploadTargetBeanId = null;
 let lightboxState = null;
+let lastBeansSig = '';
+let _webpEncodeSupported = null;
+
+function markBeansDirty() {
+  lastBeansSig = '';
+}
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -11,26 +17,65 @@ function fileToDataUrl(file) {
   });
 }
 
-function drawToJpeg(source, w, h) {
+function _encodeBlob(canvas, mime, quality) {
+  if (typeof canvas.convertToBlob === 'function') {
+    return canvas.convertToBlob({type: mime, quality});
+  }
+  return new Promise(resolve => {
+    if (typeof canvas.toBlob === 'function') canvas.toBlob(b => resolve(b), mime, quality);
+    else resolve(null);
+  });
+}
+
+async function drawToCompressedDataUrl(source, w, h) {
   const scale = Math.min(1, 1280 / Math.max(w, h));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(w * scale));
-  canvas.height = Math.max(1, Math.round(h * scale));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const useOff = typeof OffscreenCanvas !== 'undefined';
+  const canvas = useOff ? new OffscreenCanvas(cw, ch) : document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-  let out = canvas.toDataURL('image/jpeg', 0.82);
-  if (out.length > 900_000) out = canvas.toDataURL('image/jpeg', 0.65);
-  if (out.length > 1_200_000) out = canvas.toDataURL('image/jpeg', 0.45);
-  return out;
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(source, 0, 0, cw, ch);
+
+  let blob = null;
+  if (_webpEncodeSupported !== false) {
+    try {
+      const wb = await _encodeBlob(canvas, 'image/webp', 0.80);
+      if (wb && wb.type === 'image/webp') {
+        _webpEncodeSupported = true;
+        blob = wb;
+        if (blob.size > 650_000) blob = await _encodeBlob(canvas, 'image/webp', 0.62);
+        if (blob && blob.size > 850_000) blob = await _encodeBlob(canvas, 'image/webp', 0.45);
+      } else {
+        _webpEncodeSupported = false;
+      }
+    } catch {
+      _webpEncodeSupported = false;
+    }
+  }
+  if (!blob) {
+    blob = await _encodeBlob(canvas, 'image/jpeg', 0.82);
+    if (blob && blob.size > 650_000) blob = await _encodeBlob(canvas, 'image/jpeg', 0.65);
+    if (blob && blob.size > 850_000) blob = await _encodeBlob(canvas, 'image/jpeg', 0.45);
+  }
+  if (blob) return fileToDataUrl(blob);
+  if (!useOff && typeof canvas.toDataURL === 'function') {
+    let out = canvas.toDataURL('image/jpeg', 0.82);
+    if (out.length > 900_000) out = canvas.toDataURL('image/jpeg', 0.65);
+    if (out.length > 1_200_000) out = canvas.toDataURL('image/jpeg', 0.45);
+    return out;
+  }
+  throw new Error('图片压缩失败，请重试');
 }
 
 async function compressImage(file) {
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(file);
-      try { return drawToJpeg(bmp, bmp.width, bmp.height); }
+      try { return await drawToCompressedDataUrl(bmp, bmp.width, bmp.height); }
       finally { bmp.close(); }
     } catch {}
   }
@@ -42,13 +87,32 @@ async function compressImage(file) {
       i.onerror = () => reject(new Error('图片解码失败'));
       i.src = rawUrl;
     });
-    return drawToJpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    return await drawToCompressedDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
   } catch {
     if (file.size <= 950_000 && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawUrl)) {
       return rawUrl;
     }
     throw new Error('当前图片格式暂无法解析，请用手机直接拍照或选 JPG/PNG 图片');
   }
+}
+
+function upsertBeanLocal(bean) {
+  if (!bean || !bean.id) return;
+  if (bean._versions) applyReturnedVersions(bean._versions);
+  const idx = beanList.findIndex(x => x.id === bean.id);
+  if (idx >= 0) beanList[idx] = {...beanList[idx], ...bean};
+  else beanList = [bean, ...beanList];
+  if (bean.active) {
+    for (const x of beanList) if (x.id !== bean.id) x.active = false;
+    if (lastStatus) lastStatus.active_bean = bean;
+    if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(bean);
+  }
+  if (lastStatus && lastStatus.stats) {
+    lastStatus.stats.beans = beanList.length;
+    if ($('bean-count')) $('bean-count').textContent = String(beanList.length);
+  }
+  markBeansDirty();
+  if (!dirty && current) renderBeanSelect(current.bean_id, current.bean);
 }
 
 $('bean-scan-btn').addEventListener('click', () => {
@@ -60,21 +124,26 @@ $('bean-scan-btn').addEventListener('click', () => {
 $('bean-file').addEventListener('change', async () => {
   const file = $('bean-file').files[0];
   if (!file) return;
+  const targetId = uploadTargetBeanId;
   const btn = $('bean-scan-btn');
   btn.disabled = true;
   toast('正在压缩并上传豆卡...');
+  abortActivePoll();
   try {
     const dataUrl = await compressImage(file);
-    if (uploadTargetBeanId) {
-      await api(`/api/beans/${uploadTargetBeanId}`, {image_data: dataUrl});
+    let saved;
+    if (targetId) {
+      saved = await api(`/api/beans/${targetId}`, {image_data: dataUrl});
       toast('已更新豆卡，AI 正在重新识别...');
     } else {
-      await api('/api/beans', {image_data: dataUrl, active: true});
+      saved = await api('/api/beans', {image_data: dataUrl, active: true});
       toast('豆卡已上传，AI 正在识卡并生成配方...');
     }
-    pollDelayMs = 4000;
-    await forceRefresh();
-    renderBeans();
+    if (saved && saved.id) upsertBeanLocal(saved);
+    pollDelayMs = 1200;
+    renderBeans(true);
+    persistCurrentSnapshot();
+    schedulePoll(350);
   } catch (error) { toast(error.message); }
   finally { uploadTargetBeanId = null; btn.disabled = false; }
 });
@@ -93,11 +162,16 @@ function renderAdvisor(adv) {
 function openPairLightbox(pair, showAlt) {
   lightboxState = {pair, showAlt: Boolean(showAlt && pair.altUrl)};
   const showingAlt = lightboxState.showAlt;
-  $('lightbox-img').src = showingAlt ? pair.altUrl : pair.url;
+  const activeUrl = showingAlt ? pair.altUrl : pair.url;
+  const otherUrl = showingAlt ? pair.url : pair.altUrl;
+  $('lightbox-img').src = activeUrl;
   $('lightbox-caption').textContent = showingAlt ? pair.altCaption : pair.caption;
   const both = Boolean(pair.url && pair.altUrl);
   $('lightbox-switch').hidden = !both;
-  if (both) $('lightbox-switch').textContent = showingAlt ? pair.toMain : pair.toAlt;
+  if (both) {
+    $('lightbox-switch').textContent = showingAlt ? pair.toMain : pair.toAlt;
+    if (otherUrl) warmImageUrl(otherUrl);
+  }
   const actBox = $('lightbox-actions');
   if (actBox) {
     actBox.replaceChildren();
@@ -113,6 +187,7 @@ function openPairLightbox(pair, showAlt) {
   $('lightbox-bar').hidden = false;
   $('lightbox').hidden = false;
 }
+
 function openLightbox(bean, mode) {
   const actions = [
     {
@@ -124,8 +199,25 @@ function openLightbox(bean, mode) {
     actions.push({
       label: bean.has_art ? '重绘插画' : '绘插画',
       onClick: async () => {
-        try { await api(`/api/beans/${bean.id}/illustrate`, {}); toast('开始研判风味并绘制手绘插画...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
+        const prevStatus = bean.art_status;
+        bean.art_status = 'pending';
+        markBeansDirty();
+        renderBeans(true);
+        toast('开始研判风味并绘制手绘插画...');
+        abortActivePoll();
+        try {
+          const updated = await api(`/api/beans/${bean.id}/illustrate`, {});
+          if (updated && updated.id) upsertBeanLocal(updated);
+          pollDelayMs = 1200;
+          renderBeans(true);
+          persistCurrentSnapshot();
+          schedulePoll(350);
+        } catch (err) {
+          bean.art_status = prevStatus;
+          markBeansDirty();
+          renderBeans(true);
+          toast(err.message);
+        }
       },
     });
   }
@@ -170,19 +262,51 @@ if ($('weight-form')) {
   $('weight-form').addEventListener('submit', async ev => {
     ev.preventDefault();
     if (!weightEditBeanId) return;
+    const bid = weightEditBeanId;
     const raw = ($('weight-input').value || '').trim();
     const val = raw === '' ? null : Number(raw);
     if (val !== null && (!Number.isFinite(val) || val <= 0 || val > 5000)) { toast('请输入 1–5000 之间的克数'); return; }
-    const btn = $('weight-save-btn');
-    btn.disabled = true;
+    const target = beanList.find(x => x.id === bid);
+    const prev = target ? {weight_g: target.weight_g, remaining_g: target.remaining_g, remaining_cups: target.remaining_cups} : null;
+    if (target) {
+      const used = Number(target.used_g || 0);
+      target.weight_g = val;
+      target.remaining_g = val != null ? Math.round(Math.max(0, val - used) * 10) / 10 : null;
+      const refDose = (target.recipe && target.recipe.dose_g) || 15;
+      target.remaining_cups = (target.remaining_g != null && refDose > 0) ? Math.floor(target.remaining_g / refDose) : null;
+      if (target.active) {
+        if (lastStatus) lastStatus.active_bean = target;
+        if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(target);
+      }
+      markBeansDirty();
+      renderBeans(true);
+      persistCurrentSnapshot();
+    }
+    closeWeightSheet();
+    toast('库存克重已更新');
+    beginMutation();
     try {
-      await api(`/api/beans/${weightEditBeanId}`, {weight_g: val});
-      closeWeightSheet();
-      toast('库存克重已更新');
-      await forceRefresh();
-      renderBeans();
-    } catch (err) { toast(err.message); }
-    finally { btn.disabled = false; }
+      const saved = await api(`/api/beans/${bid}`, {weight_g: val});
+      if (saved && saved.id) {
+        upsertBeanLocal(saved);
+        renderBeans(true);
+        persistCurrentSnapshot();
+      }
+    } catch (err) {
+      if (target && prev) {
+        Object.assign(target, prev);
+        if (target.active) {
+          if (lastStatus) lastStatus.active_bean = target;
+          if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(target);
+        }
+        markBeansDirty();
+        renderBeans(true);
+        persistCurrentSnapshot();
+      }
+      toast(err.message);
+    } finally {
+      endMutation();
+    }
   });
 }
 
@@ -202,33 +326,98 @@ function tinyIcon(kind) {
   return s;
 }
 
-function renderBeans() {
+function beanDisplayThumb(b, isArt) {
+  return isArt ? (b.art_thumb_url || b.art_url) : (b.image_thumb_url || b.image_url);
+}
+
+function warmBeanThumbs() {
+  for (const b of beanList.slice(0, 3)) {
+    const showArt = Boolean(b.has_art && (b.show_art || !b.has_image));
+    const url = beanDisplayThumb(b, showArt);
+    if (url) warmImageUrl(url);
+  }
+}
+
+function computeBeansSig() {
+  const advKey = cachedAdvisor ? `${cachedAdvisor.updated_ms || 0}:${cachedAdvisor.pick_today || ''}` : '';
+  return advKey + '|' + beanList.map(b =>
+    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}`
+  ).join(';');
+}
+
+function renderBeans(force = false) {
   renderAdvisor(cachedAdvisor);
+  const sig = computeBeansSig();
   const container = $('bean-list');
-  container.replaceChildren();
   $('bean-empty').hidden = beanList.length > 0;
+  if (!force && sig === lastBeansSig && container.childElementCount === beanList.length) return;
+  lastBeansSig = sig;
+
+  const frag = document.createDocumentFragment();
   for (const b of beanList) {
     const card = element('article', 'bean-card' + (b.active ? ' active' : ''));
     const head = element('div', 'bean-head');
     const showingArt = Boolean(b.has_art && (b.show_art || !b.has_image));
-    const displayUrl = showingArt ? b.art_url : b.image_url;
+    const displayUrl = beanDisplayThumb(b, showingArt);
     const media = element('div', 'bean-media');
     if (displayUrl) {
       const img = element('img', 'bean-thumb');
-      img.src = displayUrl; img.alt = b.name; img.loading = b.active ? 'eager' : 'lazy'; img.decoding = 'async';
-      img.addEventListener('click', () => openLightbox(b, showingArt ? 'art' : 'orig'));
+      img.width = 72;
+      img.height = 90;
+      img.src = displayUrl;
+      img.alt = b.name;
+      img.loading = b.active ? 'eager' : 'lazy';
+      img.decoding = 'async';
+      if (b.active) img.fetchPriority = 'high';
+      img.dataset.mode = showingArt ? 'art' : 'orig';
+      img.addEventListener('click', () => openLightbox(b, img.dataset.mode));
       media.append(img);
       if (b.has_image && b.has_art) {
         const tog = element('div', 'media-toggle');
+        const toggleBtns = [];
         for (const [isArtMode, label] of [[true, '插画'], [false, '原图']]) {
           const tb = document.createElement('button');
           tb.type = 'button'; tb.textContent = label;
           tb.setAttribute('aria-pressed', String(showingArt === isArtMode));
+          toggleBtns.push([isArtMode, tb]);
           tb.addEventListener('click', async () => {
-            if (showingArt === isArtMode) return;
-            b.show_art = isArtMode; renderBeans();
-            try { await api(`/api/beans/${b.id}`, {show_art: isArtMode}); }
-            catch (err) { toast(err.message); }
+            const curArt = Boolean(b.show_art);
+            if (curArt === isArtMode) return;
+            const prevArt = curArt;
+            const seq = (b._showArtSeq || 0) + 1;
+            b._showArtSeq = seq;
+            b.show_art = isArtMode;
+            img.src = beanDisplayThumb(b, isArtMode);
+            img.dataset.mode = isArtMode ? 'art' : 'orig';
+            for (const [m, ob] of toggleBtns) ob.setAttribute('aria-pressed', String(m === isArtMode));
+            lastBeansSig = computeBeansSig();
+            persistCurrentSnapshot();
+            beginMutation();
+            try {
+              const saved = await api(`/api/beans/${b.id}`, {show_art: isArtMode});
+              if (saved && saved._versions) applyReturnedVersions(saved._versions);
+              if (seq !== b._showArtSeq) return;
+              if (saved && saved.id) {
+                Object.assign(b, saved, {show_art: Boolean(saved.show_art), _showArtSeq: seq});
+                const liveArt = Boolean(b.has_art && (b.show_art || !b.has_image));
+                img.src = beanDisplayThumb(b, liveArt);
+                img.dataset.mode = liveArt ? 'art' : 'orig';
+                for (const [m, ob] of toggleBtns) ob.setAttribute('aria-pressed', String(m === liveArt));
+                lastBeansSig = computeBeansSig();
+                persistCurrentSnapshot();
+              }
+            } catch (err) {
+              if (seq !== b._showArtSeq) return;
+              b.show_art = prevArt;
+              img.src = beanDisplayThumb(b, prevArt);
+              img.dataset.mode = prevArt ? 'art' : 'orig';
+              for (const [m, ob] of toggleBtns) ob.setAttribute('aria-pressed', String(m === prevArt));
+              lastBeansSig = computeBeansSig();
+              persistCurrentSnapshot();
+              toast(err.message);
+            } finally {
+              endMutation();
+            }
           });
           tog.append(tb);
         }
@@ -256,8 +445,35 @@ function renderBeans() {
       const actBtn = element('button', 'bean-set-active-btn', '设为正在喝');
       actBtn.type = 'button';
       actBtn.addEventListener('click', async () => {
-        try { await api(`/api/beans/${b.id}/activate`, {}); toast(`已将「${b.name}」设为正在喝`); await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
+        const prevActiveId = beanList.find(x => x.active)?.id || null;
+        for (const x of beanList) x.active = x.id === b.id;
+        if (lastStatus) lastStatus.active_bean = b;
+        if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(b);
+        markBeansDirty();
+        renderBeans(true);
+        if (!dirty && current) renderBeanSelect(current.bean_id, current.bean);
+        persistCurrentSnapshot();
+        toast(`已将「${b.name}」设为正在喝`);
+        beginMutation();
+        try {
+          const saved = await api(`/api/beans/${b.id}/activate`, {});
+          if (saved && saved.id) {
+            upsertBeanLocal(saved);
+            renderBeans(true);
+            persistCurrentSnapshot();
+          }
+        } catch (err) {
+          for (const x of beanList) x.active = x.id === prevActiveId;
+          const prevBean = beanList.find(x => x.id === prevActiveId) || null;
+          if (lastStatus) lastStatus.active_bean = prevBean;
+          if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(prevBean);
+          markBeansDirty();
+          renderBeans(true);
+          persistCurrentSnapshot();
+          toast(err.message);
+        } finally {
+          endMutation();
+        }
       });
       topRow.append(actBtn);
     }
@@ -325,11 +541,7 @@ function renderBeans() {
       recalBtn.setAttribute('aria-label', '重新生成推荐配方');
       recalBtn.title = '重新生成推荐配方';
       recalBtn.append(tinyIcon('refresh'));
-      recalBtn.addEventListener('click', async () => {
-        recalBtn.disabled = true;
-        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在重新生成推荐配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); recalBtn.disabled = false; }
-      });
+      recalBtn.addEventListener('click', () => triggerBeanAnalyze(b, '正在重新生成推荐配方...'));
       rHead.append(recalBtn);
       box.append(rHead);
       if (b.recipe_note) box.append(element('p', 'bean-evolve-note', b.recipe_note));
@@ -350,14 +562,33 @@ function renderBeans() {
     } else if (b.ai_status !== 'pending' && !b.recipe) {
       const retry = element('button', 'quiet-btn copy-btn', '生成推荐配方');
       retry.type = 'button';
-      retry.addEventListener('click', async () => {
-        try { await api(`/api/beans/${b.id}/analyze`, {}); toast('正在识别豆卡并生成配方...'); pollDelayMs = 4000; await forceRefresh(); renderBeans(); }
-        catch (err) { toast(err.message); }
-      });
+      retry.addEventListener('click', () => triggerBeanAnalyze(b, '正在识别豆卡并生成配方...'));
       card.append(retry);
     }
+    frag.append(card);
+  }
+  container.replaceChildren(frag);
+}
 
-    container.append(card);
+async function triggerBeanAnalyze(b, msg) {
+  const prevStatus = b.ai_status;
+  b.ai_status = 'pending';
+  markBeansDirty();
+  renderBeans(true);
+  toast(msg);
+  abortActivePoll();
+  try {
+    const saved = await api(`/api/beans/${b.id}/analyze`, {});
+    if (saved && saved.id) upsertBeanLocal(saved);
+    pollDelayMs = 1200;
+    renderBeans(true);
+    persistCurrentSnapshot();
+    schedulePoll(350);
+  } catch (err) {
+    b.ai_status = prevStatus;
+    markBeansDirty();
+    renderBeans(true);
+    toast(err.message);
   }
 }
 
@@ -379,7 +610,7 @@ function buildThreadFoldBar(rootId, replies) {
   bar.append(left, chev);
   bar.addEventListener('click', () => {
     expandedThreads.add(rootId);
-    renderComments(current?.comments || []);
+    renderComments(current?.comments || [], true);
   });
   return bar;
 }
@@ -507,42 +738,63 @@ function openGuestSheet() {
   setTimeout(() => { try { inp.focus({preventScroll: true}); } catch { inp.focus(); } }, 40);
 }
 
+function _renameCommentsLocal(nextName, claimSet) {
+  const touched = [];
+  const patchList = comments => {
+    if (!Array.isArray(comments)) return;
+    for (const c of comments) {
+      if (c.is_mine || myCommentIds.has(c.id) || (claimSet && claimSet.has(c.author))) {
+        touched.push([c, c.author, c.is_mine]);
+        c.author = nextName;
+        c.is_mine = true;
+      }
+    }
+  };
+  if (current) patchList(current.comments);
+  for (const d of detailCache.values()) if (d !== current) patchList(d.comments);
+  return touched;
+}
+
 if ($('guest-btn')) {
   $('guest-btn').addEventListener('click', openGuestSheet);
   $('guest-sheet-close').addEventListener('click', closeGuestSheet);
   $('guest-sheet-backdrop').addEventListener('click', ev => { if (ev.target === $('guest-sheet-backdrop')) closeGuestSheet(); });
   $('guest-form').addEventListener('submit', async ev => {
     ev.preventDefault();
-    const btn = $('guest-save-btn');
     const nickname = ($('guest-nick-input').value || '').trim();
     const claimAuthors = [...document.querySelectorAll('#guest-claim-list input:checked')].map(el => el.value);
-    btn.disabled = true;
+    const prevProf = {...guestInfo};
+    const nextDisplay = nickname || guestInfo.ip_name || '咖友';
+    const claimSet = new Set(claimAuthors);
+    const touched = _renameCommentsLocal(nextDisplay, claimSet);
+    applyGuestProfile({name: nextDisplay, custom: Boolean(nickname)});
+    closeGuestSheet();
+    if (current) renderComments(current.comments, true);
+    persistCurrentSnapshot();
+    beginMutation();
+    let syncAfter = false;
     try {
       const prof = await api('/api/guest', {
         nickname,
         claim_comment_ids: [...myCommentIds],
         claim_legacy_authors: claimAuthors,
       });
+      if (prof._versions) applyReturnedVersions(prof._versions);
       applyGuestProfile(prof);
-      closeGuestSheet();
+      if (lastStatus) { lastStatus.guest = guestInfo; lastStatus.guest_name = guestName; }
       const n = Number(prof.updated_comments || 0);
       toast(nickname ? (n > 0 ? `昵称已设为「${prof.name}」，归并了 ${n} 条历史记录` : `昵称已设为「${prof.name}」`) : `已恢复默认名称「${prof.name}」`);
-      await forceRefresh();
+      persistCurrentSnapshot();
+      if (n > 0) syncAfter = true;
     } catch (err) {
+      for (const [c, oldAuth, oldMine] of touched) { c.author = oldAuth; c.is_mine = oldMine; }
+      applyGuestProfile(prevProf);
+      if (current) renderComments(current.comments, true);
+      persistCurrentSnapshot();
       toast(err.message);
     } finally {
-      btn.disabled = false;
+      endMutation();
+      if (syncAfter) syncState({wait: 0});
     }
   });
 }
-
-(async () => {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  const key = fragment.get('key');
-  if (key) {
-    history.replaceState(null, '', location.pathname);
-    try { await login(key); return; }
-    catch (error) { showLogin(); $('login-error').textContent = error.message; return; }
-  }
-  await bootstrapLoad();
-})();
