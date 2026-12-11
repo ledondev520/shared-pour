@@ -326,6 +326,13 @@ label input,label textarea,label select{margin-top:5px}
 .beans-actions{display:flex;align-items:center;gap:7px}
 .bean-grid{display:grid;gap:12px}
 .bean-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:11px;content-visibility:auto;contain-intrinsic-size:auto 340px;contain:layout style}
+.finished-bean{display:block;contain-intrinsic-size:auto 50px}
+.bean-fold{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer;list-style:none}
+.bean-fold::-webkit-details-marker{display:none}
+.bean-fold .bean-roaster{margin:0 0 0 auto;white-space:nowrap}
+.bean-fold .ic{width:15px;color:var(--green)}
+.finished-bean[open]>.bean-fold .ic{transform:rotate(180deg)}
+.finished-bean[open]>:not(summary){margin-top:11px}
 .bean-card.active{border-color:var(--green);box-shadow:inset 3px 0 var(--green)}
 .bean-head{display:flex;gap:12px;align-items:flex-start}
 .bean-media{display:grid;gap:5px;flex-shrink:0;width:72px}
@@ -343,6 +350,8 @@ label input,label textarea,label select{margin-top:5px}
 .bean-thumb-empty{display:flex;align-items:center;justify-content:center;border:1px dashed #c6cabc;background:var(--paper);color:var(--muted)}
 .bean-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
 .bean-tag{font-size:11px;color:#4a5144;background:var(--paper);padding:2px 7px;border-radius:6px}
+.roast-date{display:inline-flex;gap:4px;align-items:center;min-height:24px;color:var(--green)}
+.roast-date .ic{width:11px;height:11px}
 .bean-flavors{font-size:13px;color:var(--green);margin:7px 0 0;font-weight:500}
 .bean-stock{margin-top:8px;display:grid;gap:4px}
 .bean-stock-row{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:#4a5144;font-variant-numeric:tabular-nums}

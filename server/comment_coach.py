@@ -380,8 +380,8 @@ class CommentCoach:
                 if stage:
                     with closing(self.store.connect()) as db:
                         with db:
-                            db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
-                                       (stage, time.time_ns() // 1_000_000, matched_bean_id))
+                            db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=? AND roast_date=?",
+                                       (stage, time.time_ns() // 1_000_000, matched_bean_id, binfo["roast_date"]))
                     if hasattr(self.store, "bump"):
                         self.store.bump()
         except Exception as fe:

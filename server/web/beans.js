@@ -238,77 +238,63 @@ $('lightbox-switch').addEventListener('click', () => {
   openPairLightbox(lightboxState.pair, !lightboxState.showAlt);
 });
 
-let weightEditBeanId = null;
-function closeWeightSheet() {
-  const bd = $('weight-sheet-backdrop');
-  if (!bd) return;
-  bd.hidden = true;
-  bd.setAttribute('aria-hidden', 'true');
-  weightEditBeanId = null;
+let editingBean = null;
+function closeBeanSheet() {
+  $('weight-sheet-backdrop').hidden = true;
+  $('weight-sheet-backdrop').setAttribute('aria-hidden', 'true');
+  editingBean = null;
 }
-function openWeightSheet(bean) {
-  const bd = $('weight-sheet-backdrop'), inp = $('weight-input'), title = $('weight-sheet-title');
-  if (!bd || !inp) return;
-  weightEditBeanId = bean.id;
-  if (title) title.textContent = `${bean.name || '豆子'} · 整袋净重`;
-  inp.value = bean.weight_g != null ? String(bean.weight_g) : '';
-  bd.hidden = false;
-  bd.setAttribute('aria-hidden', 'false');
-  setTimeout(() => { try { inp.focus({preventScroll: true}); inp.select(); } catch { inp.focus(); } }, 40);
+function openBeanSheet(bean, field) {
+  const isDate = field === 'roast_date';
+  const input = $(isDate ? 'roast-date-input' : 'weight-input');
+  const other = $(isDate ? 'weight-input' : 'roast-date-input');
+  input.disabled = input.hidden = false;
+  other.disabled = other.hidden = true;
+  $('weight-hint').hidden = isDate;
+  $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isDate ? '烘焙日期' : '整袋净重'}`;
+  $('weight-save-btn').textContent = isDate ? '保存日期' : '保存克重';
+  const raw = bean[field] ?? '';
+  if (isDate) {
+    const m = String(raw).match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
+    input.value = m ? [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('-') : '';
+  } else {
+    input.value = raw;
+  }
+  editingBean = {id: bean.id, field};
+  $('weight-sheet-backdrop').hidden = false;
+  $('weight-sheet-backdrop').setAttribute('aria-hidden', 'false');
+  input.focus({preventScroll: true});
 }
-if ($('weight-form')) {
-  $('weight-sheet-close').addEventListener('click', closeWeightSheet);
-  $('weight-sheet-backdrop').addEventListener('click', ev => { if (ev.target === $('weight-sheet-backdrop')) closeWeightSheet(); });
-  $('weight-form').addEventListener('submit', async ev => {
-    ev.preventDefault();
-    if (!weightEditBeanId) return;
-    const bid = weightEditBeanId;
-    const raw = ($('weight-input').value || '').trim();
-    const val = raw === '' ? null : Number(raw);
-    if (val !== null && (!Number.isFinite(val) || val <= 0 || val > 5000)) { toast('请输入 1–5000 之间的克数'); return; }
-    const target = beanList.find(x => x.id === bid);
-    const prev = target ? {weight_g: target.weight_g, remaining_g: target.remaining_g, remaining_cups: target.remaining_cups} : null;
-    if (target) {
-      const used = Number(target.used_g || 0);
-      target.weight_g = val;
-      target.remaining_g = val != null ? Math.round(Math.max(0, val - used) * 10) / 10 : null;
-      const refDose = (target.recipe && target.recipe.dose_g) || 15;
-      target.remaining_cups = (target.remaining_g != null && refDose > 0) ? Math.floor(target.remaining_g / refDose) : null;
-      if (target.active) {
-        if (lastStatus) lastStatus.active_bean = target;
-        if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(target);
-      }
-      markBeansDirty();
-      renderBeans(true);
-      persistCurrentSnapshot();
-    }
-    closeWeightSheet();
-    toast('库存克重已更新');
-    beginMutation();
-    try {
-      const saved = await api(`/api/beans/${bid}`, {weight_g: val});
-      if (saved && saved.id) {
-        upsertBeanLocal(saved);
-        renderBeans(true);
-        persistCurrentSnapshot();
-      }
-    } catch (err) {
-      if (target && prev) {
-        Object.assign(target, prev);
-        if (target.active) {
-          if (lastStatus) lastStatus.active_bean = target;
-          if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(target);
-        }
-        markBeansDirty();
-        renderBeans(true);
-        persistCurrentSnapshot();
-      }
-      toast(err.message);
-    } finally {
-      endMutation();
-    }
-  });
-}
+$('weight-sheet-close').addEventListener('click', closeBeanSheet);
+$('weight-sheet-backdrop').addEventListener('click', ev => {
+  if (ev.target === $('weight-sheet-backdrop')) closeBeanSheet();
+});
+document.addEventListener('keydown', ev => {
+  if (editingBean && ev.key === 'Escape') closeBeanSheet();
+});
+$('weight-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (!editingBean || $('weight-save-btn').disabled) return;
+  const edit = editingBean;
+  const isDate = edit.field === 'roast_date';
+  const grams = $('weight-input').value;
+  const value = isDate ? $('roast-date-input').value : (grams ? Number(grams) : null);
+  $('weight-save-btn').disabled = true;
+  beginMutation();
+  try {
+    const saved = await api(`/api/beans/${edit.id}`, {[edit.field]: value});
+    upsertBeanLocal(saved);
+    renderBeans(true);
+    persistCurrentSnapshot();
+    if (editingBean === edit) closeBeanSheet();
+    toast(isDate ? '烘焙日期已保存' : '库存克重已更新');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $('weight-save-btn').disabled = false;
+    endMutation();
+  }
+});
 
 function tinyIcon(kind) {
   const s = document.createElementNS(SVG_NS, 'svg');
@@ -319,6 +305,8 @@ function tinyIcon(kind) {
     for (const d of ['M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'M15 5l4 4']) {
       const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', d); s.append(p);
     }
+  } else if (kind === 'chevron') {
+    const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', 'm6 9 6 6 6-6'); s.append(p);
   } else if (kind === 'refresh') {
     const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', 'M21 12a9 9 0 1 1-2.64-6.36'); s.append(p);
     const pl = document.createElementNS(SVG_NS, 'polyline'); pl.setAttribute('points', '21 3 21 9 15 9'); s.append(pl);
@@ -339,10 +327,28 @@ function warmBeanThumbs() {
 }
 
 function computeBeansSig() {
-  const advKey = cachedAdvisor ? `${cachedAdvisor.updated_ms || 0}:${cachedAdvisor.pick_today || ''}` : '';
-  return advKey + '|' + beanList.map(b =>
-    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}`
+  return beanList.map(b =>
+    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}`
   ).join(';');
+}
+
+const foldedBeans = new Map();
+function finishedBeanCard(bean) {
+  const card = element('details', 'bean-card finished-bean' + (bean.active ? ' active' : ''));
+  const summary = element('summary', 'bean-fold');
+  summary.append(element('strong', 'bean-name', bean.name || `豆子 #${bean.id}`),
+    element('span', 'bean-roaster', `已喝完 · ${bean.brew_count} 杯`), tinyIcon('chevron'));
+  card.append(summary);
+  const key = `coffee_bean_folded_${bean.id}`;
+  let folded = foldedBeans.get(key);
+  try { folded = localStorage.getItem(key) === '1'; } catch {}
+  card.open = !folded;
+  card.addEventListener('toggle', () => {
+    if (!card.isConnected) return;
+    foldedBeans.set(key, !card.open);
+    try { localStorage.setItem(key, card.open ? '0' : '1'); } catch {}
+  });
+  return card;
 }
 
 function renderBeans(force = false) {
@@ -355,7 +361,8 @@ function renderBeans(force = false) {
 
   const frag = document.createDocumentFragment();
   for (const b of beanList) {
-    const card = element('article', 'bean-card' + (b.active ? ' active' : ''));
+    const finished = b.remaining_g === 0 && b.weight_g > 0;
+    const card = finished ? finishedBeanCard(b) : element('article', 'bean-card' + (b.active ? ' active' : ''));
     const head = element('div', 'bean-head');
     const showingArt = Boolean(b.has_art && (b.show_art || !b.has_image));
     const displayUrl = beanDisplayThumb(b, showingArt);
@@ -436,7 +443,7 @@ function renderBeans(force = false) {
     const info = element('div', 'bean-info');
     const topRow = element('div', 'bean-top-row');
     const titleWrap = document.createElement('div');
-    titleWrap.append(element('h3', 'bean-name', b.name || `豆子 #${b.id}`));
+    if (!finished) titleWrap.append(element('h3', 'bean-name', b.name || `豆子 #${b.id}`));
     if (b.roaster) titleWrap.append(element('p', 'bean-roaster', b.roaster));
     topRow.append(titleWrap);
     if (b.active) {
@@ -479,13 +486,17 @@ function renderBeans(force = false) {
     }
     info.append(topRow);
 
-    const tagVals = [b.origin, b.variety, b.process, b.roast_level, b.roast_date ? `烘于 ${b.roast_date}` : '', b.brew_count ? `已冲 ${b.brew_count} 杯` : ''].filter(Boolean);
-    if (tagVals.length || b.freshness_label) {
-      const tags = element('div', 'bean-tags');
-      if (b.freshness_label) tags.append(element('span', 'bean-fresh' + (b.freshness_stage === 'declining' ? ' warn' : ''), b.freshness_label));
-      for (const t of tagVals) tags.append(element('span', 'bean-tag', t));
-      info.append(tags);
-    }
+    const tags = element('div', 'bean-tags');
+    if (b.freshness_label) tags.append(element('span', 'bean-fresh' + (b.freshness_stage === 'declining' ? ' warn' : ''), b.freshness_label));
+    for (const t of [b.origin, b.variety, b.process, b.roast_level].filter(Boolean)) tags.append(element('span', 'bean-tag', t));
+    const roastDate = element('button', 'bean-tag roast-date', b.roast_date ? `烘于 ${b.roast_date}` : '烘焙日期');
+    roastDate.type = 'button';
+    roastDate.setAttribute('aria-label', b.roast_date ? `编辑烘焙日期，当前 ${b.roast_date}` : '填写烘焙日期');
+    roastDate.append(tinyIcon('pencil'));
+    roastDate.addEventListener('click', () => openBeanSheet(b, 'roast_date'));
+    tags.append(roastDate);
+    if (b.brew_count && !finished) tags.append(element('span', 'bean-tag', `已冲 ${b.brew_count} 杯`));
+    info.append(tags);
     if (b.card_hint) info.append(element('p', 'bean-hint', b.card_hint));
     if (b.notes) info.append(element('p', 'bean-flavors', b.notes));
 
@@ -497,7 +508,7 @@ function renderBeans(force = false) {
     editBtn.setAttribute('aria-label', '修改整袋净重');
     editBtn.title = '修改整袋净重';
     editBtn.append(tinyIcon('pencil'));
-    editBtn.addEventListener('click', () => openWeightSheet(b));
+    editBtn.addEventListener('click', () => openBeanSheet(b, 'weight_g'));
     if (b.weight_g) {
       const pct = Math.max(0, Math.min(100, (b.remaining_g / b.weight_g) * 100));
       const low = b.remaining_g <= 35;

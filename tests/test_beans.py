@@ -52,6 +52,29 @@ class BeanLibraryTests(unittest.TestCase):
         self.seq += 1
         return p
 
+    def test_inventory_follows_visible_brews_and_updates_all_bean_views(self):
+        from contextlib import closing
+        from server import ai_review, beans, notebook
+        from server.store import Store
+
+        store = Store(self.path)
+        self.addCleanup(store.close)
+        with closing(store.connect()) as db:
+            bean, _ = beans.create_bean(db, self.path, {"name": "测试豆", "weight_g": 100})
+            for idx, (ms, water, dose) in enumerate([
+                    (14999, 300, 20), (5200, 450, 5.2), (18000, 0, 15),
+                    (18000, None, 12), (15000, 1, 20.4), (20000, 300, None)], 1):
+                db.execute("INSERT INTO brews(id,device_id,started_ms,last_received_ms,duration_ms,"
+                           "final_cg,dose_g,bean_id) VALUES (?,'scale',0,0,?,?,?,?)",
+                           (idx, ms, water, dose, bean["id"]))
+            db.commit()
+            visible = [b for b in notebook.list_brews(db) if not b["practice"]]
+            self.assertEqual([b["id"] for b in visible], [6, 5])
+            for result in (beans.get_bean(db, bean["id"]), beans.get_active_bean(db), beans.list_beans(db)[0]):
+                self.assertEqual((result["brew_count"], result["used_g"], result["remaining_g"]), (2, 20.4, 79.6))
+            self.assertEqual(ai_review.build_prompt_payload(db, 5)["current_brew"]["bean_card"]["remaining_g"], 79.6)
+            self.assertEqual(db.execute("SELECT count(*) FROM brews").fetchone()[0], 6)
+
     def test_image_validation_rejects_bad_magic(self):
         raw, ext = decode_image_data(TINY_PNG_DATA_URL)
         self.assertEqual((raw, ext), (TINY_PNG, "png"))
@@ -156,6 +179,11 @@ class BeanLibraryTests(unittest.TestCase):
             # Recording dose_g and temp_c automatically deducts from bean inventory.
             code, updated = req("/api/brews/1", {"dose_g": 18, "temp_c": 92.5})
             self.assertEqual((code, updated["temp_c"]), (200, 92.5))
+            code, edited = req(f"/api/beans/{bean['id']}", {"roast_date": "2026/09/15"})
+            self.assertEqual((code, edited["roast_date"], edited["freshness_stage"]), (200, "2026-09-15", ""))
+            self.assertEqual(req(f"/api/beans/{bean['id']}", {"roast_date": "2026-02-30"})[0], 400)
+            self.assertEqual(req(f"/api/beans/{bean['id']}")[1]["roast_date"], "2026-09-15")
+            self.assertEqual(req(f"/api/beans/{bean['id']}", {"roast_date": ""})[1]["roast_date"], "")
             self.assertEqual(req("/api/brews/1", {"temp_c": 120})[0], 400)
             _, bean_after = req(f"/api/beans/{bean['id']}")
             self.assertEqual((bean_after["weight_g"], bean_after["used_g"], bean_after["remaining_g"], bean_after["remaining_cups"]),

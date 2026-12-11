@@ -139,7 +139,7 @@ class Store:
         self.cache.set_obj('advisor', False if adv is None else adv, stamp)
         return adv
 
-    def cached_overview(self, db, active_bean=notebook._UNSET) -> dict:
+    def cached_overview(self, db) -> dict:
         hit = self.cache.get_obj('overview')
         if hit is not None:
             volatile = bool(hit['running_brew_id'] or hit['pending_ai'] or hit['pending_dose'])
@@ -148,7 +148,7 @@ class Store:
                 out['now_ms'] = int(time.time() * 1000)
                 return out
         stamp = self.stamp()
-        ov = notebook.overview(db, db_path=self.path, active_bean=active_bean)
+        ov = notebook.overview(db, db_path=self.path, bean_list=self.cached_list_beans(db))
         self.cache.set_obj('overview', ov, stamp)
         out = dict(ov)
         out['now_ms'] = int(time.time() * 1000)

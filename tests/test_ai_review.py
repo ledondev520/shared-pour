@@ -241,6 +241,11 @@ class AIReviewTests(unittest.TestCase):
             self.assertEqual(boot["advisor"]["pick_today"], "花神")
             self.assertEqual(boot["detail"]["share_card"]["headline"], card["headline"])
 
+            # Same-day reads must not schedule a new recommendation, including a full sync.
+            for path in ("/api/beans/advisor", "/api/sync", "/api/bootstrap"):
+                self.assertEqual(req(path)[0], 200)
+            self.assertEqual(len(advisor_calls), 1)
+
             code, updated = req("/api/brews/2?compact=1", {"liked": True})
             self.assertEqual(code, 200)
             self.assertIn("points_packed", updated)

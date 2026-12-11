@@ -1,4 +1,5 @@
 """Async Gemini 4 Neon / OpenAI brew coach: pour feature extraction, flavor-linked diagnosis, and next-cup recipe."""
+import hashlib
 import json
 import logging
 import os
@@ -213,27 +214,16 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
     ]
     bean_card = None
     if brew.get("bean_id"):
-        brow = db.execute("SELECT * FROM beans WHERE id=?", (brew["bean_id"],)).fetchone()
-        if brow:
-            used_row = db.execute(
-                "SELECT COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS u FROM brews WHERE bean_id=?",
-                (brew["bean_id"],),
-            ).fetchone()
-            wt_bag = brow["weight_g"]
-            rem_g = round(max(0.0, float(wt_bag) - float(used_row["u"] or 0.0)), 1) if wt_bag else None
-            bean_card = {
-                "name": brow["name"],
-                "roaster": brow["roaster"],
-                "origin": brow["origin"],
-                "variety": brow["variety"],
-                "process": brow["process"],
-                "roast_level": brow["roast_level"],
-                "roast_date": brow["roast_date"],
-                "flavor_notes": brow["notes"],
-                "bag_weight_g": wt_bag,
-                "remaining_g": rem_g,
-                "starter_recipe": json.loads(brow["recipe_json"] or "{}"),
-            }
+        from server import beans
+        try:
+            bean = beans.get_bean(db, brew["bean_id"])
+        except LookupError:
+            bean = None
+        if bean:
+            bean_card = {k: bean[k] for k in ("name", "roaster", "origin", "variety", "process",
+                                               "roast_level", "roast_date", "remaining_g")}
+            bean_card.update(flavor_notes=bean["notes"], bag_weight_g=bean["weight_g"],
+                             starter_recipe=bean["recipe"] or {})
 
     taste_map = {"sour_weak": "偏酸 / 淡", "balanced": "均衡刚好", "bitter_astringent": "偏苦 / 涩"}
     recent = []
@@ -771,8 +761,8 @@ class Reviewer:
                         if stage:
                             with closing(self.store.connect()) as db:
                                 with db:
-                                    db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
-                                               (stage, time.time_ns() // 1_000_000, linked_bean_id))
+                                    db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=? AND roast_date=?",
+                                               (stage, time.time_ns() // 1_000_000, linked_bean_id, binfo["roast_date"]))
                             if hasattr(self.store, "bump"):
                                 self.store.bump()
                 except Exception as fe:
@@ -894,7 +884,7 @@ SHARE_SCHEMA = {
 }
 
 
-def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None) -> dict:
+def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None, *, force=False) -> dict:
     if not api_key:
         raise RuntimeError("AI 管家尚未配置 API Key")
     today = _today_cn()
@@ -903,7 +893,6 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
         blist = beans.list_beans(db)
         if not blist:
             raise ValueError("豆子库还是空的，先拍一张豆卡入库吧")
-        _consume_daily_quota(db)
         summary = [
             {
                 "name": b["name"], "roaster": b["roaster"], "process": b["process"],
@@ -912,8 +901,13 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
                 "remaining_cups": b["remaining_cups"], "brew_count": b["brew_count"],
                 "active": b["active"], "notes": b["notes"],
             }
-            for b in blist
+            for b in sorted(blist, key=lambda b: b["id"])
         ]
+        signature = hashlib.sha256(json.dumps([today, summary], ensure_ascii=False).encode()).hexdigest()
+        previous = read_kv(db, "bean_advisor")
+        if not force and previous and previous.get("input_signature") == signature:
+            return previous
+        _consume_daily_quota(db)
     prompt = f"今天是 {today}。请根据这份豆库清单，推荐今天最适合优先冲哪袋（综合赏味期、养豆天数和余量）；如果某袋剩 6–14g 零头豆，给一套专属小粉量冲煮方案；没零头豆则给一句库存/养豆实用提醒。禁止 emoji。\n" + json.dumps(summary, ensure_ascii=False)
     t0 = time.perf_counter()
     u_box: dict = {}
@@ -930,7 +924,7 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
         raise
     lat = int((time.perf_counter() - t0) * 1000)
     with closing(store.connect()) as db:
-        saved = write_kv(db, "bean_advisor", res)
+        saved = write_kv(db, "bean_advisor", res | {"input_signature": signature})
     if hasattr(store, "bump"):
         store.bump()
     usage_ledger.record_usage(

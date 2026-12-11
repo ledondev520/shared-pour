@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 from server import cache_media, decisions, usage_ledger
@@ -28,6 +29,7 @@ BEAN_SYSTEM_PROMPT = """你是一位经验丰富的精品手冲咖啡师。用�
 
 硬性要求：
 1. 图片里没写明的事实字段（烘焙商 roaster、产区 origin、品种 variety、烘焙日期 roast_date、净重 weight_g）必须返回空字符串 "" 或 0，绝不凭空编造。
+烘焙日期也要检查豆名旁、袋封和标签边缘的喷码；明确标为烘焙日期的时间戳只取年月日，统一 YYYY-MM-DD。用途不明的日期留空。
 2. 禁止使用任何 emoji。全中文简洁输出。
 3. name：简洁好认的豆子名称（如「花神」「埃塞 耶加雪菲 沃卡」；若图里看不清，结合产区/处理法给一个清晰简称）。
 4. roast_level：尽量归类为「极浅烘」「浅烘」「中浅烘」「中烘」「中深烘」「深烘」之一，未写明则根据常见烘焙风格留空。
@@ -262,12 +264,14 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | No
     }
 
 
-def _bean_usage_map(db) -> dict[int, tuple[int, float]]:
+def _bean_usage_map(db, bean_id=None) -> dict[int, tuple[int, float]]:
+    where = "bean_id IS NOT NULL" if bean_id is None else "bean_id=?"
     return {
         r["bean_id"]: (r["cnt"], float(r["used_g"] or 0.0))
         for r in db.execute(
             "SELECT bean_id, count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g "
-            "FROM brews WHERE bean_id IS NOT NULL GROUP BY bean_id"
+            f"FROM brews WHERE {where} AND duration_ms >= 15000 AND final_cg > 0 GROUP BY bean_id",
+            () if bean_id is None else (bean_id,),
         )
     }
 
@@ -284,22 +288,26 @@ def get_bean(db, bean_id: int, db_path: str | None = None) -> dict:
     row = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
     if not row:
         raise LookupError("bean not found")
-    stat = db.execute(
-        "SELECT count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g FROM brews WHERE bean_id=?",
-        (bean_id,),
-    ).fetchone()
-    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0), db_path=db_path)
+    usage = _bean_usage_map(db, bean_id)
+    return public_bean(row, *usage.get(bean_id, (0, 0.0)), db_path=db_path)
 
 
 def get_active_bean(db, db_path: str | None = None) -> dict | None:
-    row = db.execute("SELECT * FROM beans WHERE active=1 ORDER BY updated_ms DESC LIMIT 1").fetchone()
-    if not row:
-        return None
-    stat = db.execute(
-        "SELECT count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g FROM brews WHERE bean_id=?",
-        (row["id"],),
-    ).fetchone()
-    return public_bean(row, stat["cnt"], float(stat["used_g"] or 0.0), db_path=db_path)
+    row = db.execute("SELECT id FROM beans WHERE active=1 ORDER BY updated_ms DESC LIMIT 1").fetchone()
+    return get_bean(db, row["id"], db_path=db_path) if row else None
+
+
+def _clean_roast_date(value):
+    value = _clean_str(value, 40)
+    if not value:
+        return ""
+    match = re.fullmatch(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?", value)
+    if match:
+        try:
+            return date(*map(int, match.groups())).isoformat()
+        except ValueError:
+            pass
+    raise ValueError("请输入有效的烘焙日期")
 
 
 def _clean_weight(val):
@@ -343,7 +351,7 @@ def create_bean(db, db_path: str, payload: dict) -> tuple[dict, bool]:
     variety = _clean_str(payload.get("variety", ""), 80)
     process = _clean_str(payload.get("process", ""), 80)
     roast_level = _clean_str(payload.get("roast_level", ""), 40)
-    roast_date = _clean_str(payload.get("roast_date", ""), 40)
+    roast_date = _clean_roast_date(payload.get("roast_date"))
     notes = _clean_str(payload.get("notes", ""), 300)
     weight_g = _clean_weight(payload.get("weight_g"))
     set_active = bool(payload.get("active", True))
@@ -379,10 +387,14 @@ def update_bean(db, db_path: str, bean_id: int, payload: dict) -> tuple[dict, bo
         raise ValueError("包含不支持的字段")
     updates = {}
     limits = {"name": 100, "roaster": 80, "origin": 100, "variety": 80, "process": 80,
-              "roast_level": 40, "roast_date": 40, "notes": 300}
+              "roast_level": 40, "notes": 300}
     for k, mx in limits.items():
         if k in payload:
             updates[k] = _clean_str(payload[k], mx)
+    if "roast_date" in payload:
+        updates["roast_date"] = _clean_roast_date(payload["roast_date"])
+        if updates["roast_date"] != existing["roast_date"]:
+            updates["freshness_stage"] = ""
     if "weight_g" in payload:
         updates["weight_g"] = _clean_weight(payload["weight_g"])
     if "show_art" in payload:
@@ -604,6 +616,7 @@ class BeanAnalyzer:
             ocr_ms = int((time.perf_counter() - t0) * 1000)
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
                 cur = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
                 if not cur:
                     return
@@ -651,8 +664,8 @@ class BeanAnalyzer:
                     if stage:
                         with closing(self.store.connect()) as db:
                             with db:
-                                db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=?",
-                                           (stage, time.time_ns() // 1_000_000, bean_id))
+                                db.execute("UPDATE beans SET freshness_stage=?, updated_ms=? WHERE id=? AND roast_date=?",
+                                           (stage, time.time_ns() // 1_000_000, bean_id, vals["roast_date"]))
                         if hasattr(self.store, "bump"):
                             self.store.bump()
                 except Exception as fe:

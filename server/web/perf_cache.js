@@ -20,7 +20,7 @@ function element(tag, className, text) {
   return el;
 }
 
-const date = ms => new Date(ms).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+const date = ms => new Date(ms).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 const duration = ms => `${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}`;
 const grams = cg => cg == null ? '—' : (cg/100).toFixed(1);
 

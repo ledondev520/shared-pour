@@ -111,13 +111,20 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
     advisor_jobs = cache_media.CoalescedJobs()
     share_jobs = cache_media.CoalescedJobs()
 
-    def _run_advisor():
+    advisor_retry_after = 0.0
+
+    def _run_advisor(force=False):
         return ai_review.generate_bean_advisor(
             store, reviewer.api_key, model=sol_model,
-            caller=getattr(reviewer, 'schema_caller', None),
+            caller=getattr(reviewer, 'schema_caller', None), force=force,
         )
 
-    def schedule_advisor() -> bool:
+    def _advisor_failed(_exc):
+        nonlocal advisor_retry_after
+        advisor_retry_after = time.monotonic() + 300
+        logging.exception("auto bean advisor refresh failed")
+
+    def schedule_advisor(*, mark_dirty=True) -> bool:
         if not (reviewer and reviewer.enabled and (reviewer.api_key or getattr(reviewer, 'schema_caller', None))):
             return False
         with closing(store.connect()) as db:
@@ -125,7 +132,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 return False
         advisor_jobs.schedule(
             "advisor", _run_advisor,
-            on_error=lambda _e: logging.exception("auto bean advisor refresh failed"),
+            on_error=_advisor_failed, mark_dirty=mark_dirty,
         )
         return True
 
@@ -162,14 +169,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         return True
 
     def maybe_schedule_daily_advisor(has_beans: bool, adv: dict | None) -> None:
-        if not has_beans:
+        if not has_beans or time.monotonic() < advisor_retry_after:
             return
-        if not adv or not adv.get("pick_today"):
-            schedule_advisor()
-            return
-        updated_ms = int(adv.get("updated_ms") or 0)
-        if not updated_ms or ai_review._fmt_cn(updated_ms)[:10] < ai_review._today_cn():
-            schedule_advisor()
+        updated_ms = (adv or {}).get("updated_ms")
+        if not updated_ms or usage_ledger._today_cn(updated_ms) != usage_ledger._today_cn():
+            schedule_advisor(mark_dirty=False)
 
     if reviewer is not None:
         reviewer.store = store
@@ -226,8 +230,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         cid = guest_profile.get('client_id') or ''
         b_list = store.cached_list_brews(db)
         bean_list = store.cached_list_beans(db)
-        active_bean = next((b for b in bean_list if b['active']), None)
-        st = _attach_status_ctx(store.cached_overview(db, active_bean=active_bean), ai_on, guest_profile)
+        st = _attach_status_ctx(store.cached_overview(db), ai_on, guest_profile)
         adv = store.cached_advisor(db)
         maybe_schedule_daily_advisor(bool(bean_list), adv)
 
@@ -586,12 +589,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     bn_chg = beans_v != cur_bnv
                     d_chg = bool(req_bid and cur_dv and detail_v != cur_dv)
                     unchanged = not (b_chg or bn_chg or d_chg)
+                    adv = store.cached_advisor(db)
+                    maybe_schedule_daily_advisor(bool(st['stats']['beans']), adv)
                     if unchanged:
                         return gen, unchanged, st, b_list, None, None, None, cur_dv, b_chg, bn_chg, d_chg
                     bean_list = store.cached_list_beans(db) if bn_chg else None
-                    adv = store.cached_advisor(db) if bn_chg else None
-                    if bn_chg:
-                        maybe_schedule_daily_advisor(bool(bean_list), adv)
                     detail = None
                     if req_bid and (d_chg or (b_chg and not detail_v)):
                         bmap = {b['id']: b for b in bean_list} if bean_list is not None else None
@@ -834,7 +836,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 if not reviewer or not reviewer.enabled:
                     self.reply(503, {'error': 'AI 管家尚未启用'})
                     return
-                res = advisor_jobs.await_or_run("advisor", _run_advisor)
+                res = advisor_jobs.await_or_run("advisor", lambda: _run_advisor(force=True))
                 self.reply(200, res)
                 return
 

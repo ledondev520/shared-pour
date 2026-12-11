@@ -1005,7 +1005,7 @@ def annotate(db, brew_id, patch):
             raise LookupError('brew not found')
 
 
-def overview(db, *, db_path: str | None = None, active_bean=_UNSET):
+def overview(db, *, db_path: str | None = None, bean_list=None):
     last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM device_live ORDER BY received_ms DESC LIMIT 1').fetchone()
     if not last:
         last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM samples WHERE kind="weight" ORDER BY rowid DESC LIMIT 1').fetchone()
@@ -1028,10 +1028,13 @@ def overview(db, *, db_path: str | None = None, active_bean=_UNSET):
     adv_ms = int(adv_row['updated_ms']) if adv_row else 0
     sc_row = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx FROM kv_cache WHERE key LIKE 'share_card:%'").fetchone()
     sc_ms = int(sc_row['mx']) if sc_row else 0
-    if active_bean is _UNSET:
-        active_bean = beans.get_active_bean(db, db_path=db_path)
+    if bean_list is None:
+        bean_list = beans.list_beans(db, db_path=db_path)
+    active_bean = next((b for b in bean_list if b['active']), None)
+    stock = [(b['id'], b['brew_count'], b['used_g']) for b in bean_list]
+    stock_ver = hashlib.sha256(str(stock).encode()).hexdigest()[:16]
     brews_ver = f"{agg['all_total']}:{agg['max_brew_id'] or 0}:{agg['max_brew_ms'] or 0}:{agg['liked']}:{agg['meta_sig']}:{agg['param_sig']}:{c_agg['c']}:{c_agg['mx']}:{c_agg['rmx']}:{c_agg['asig']}:{r_agg['mx']}:{sc_ms}"
-    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{active_bean['used_g'] if active_bean else 0}:{adv_ms}"
+    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{stock_ver}:{adv_ms}"
     now_ms = int(time.time() * 1000)
     pending_dose = None
     for sr in db.execute('SELECT value FROM brew_state').fetchall():
@@ -1056,8 +1059,7 @@ def overview(db, *, db_path: str | None = None, active_bean=_UNSET):
 def bootstrap(db, brew_id=None, client_id: str = '', *, db_path: str | None = None, points_cache=None):
     b_list = list_brews(db)
     bean_list = beans.list_beans(db, db_path=db_path)
-    active_bean = next((b for b in bean_list if b['active']), None)
-    st = overview(db, db_path=db_path, active_bean=active_bean)
+    st = overview(db, db_path=db_path, bean_list=bean_list)
     target = next((b for b in b_list if b['id'] == brew_id), None) if brew_id else None
     first = target or next((b for b in b_list if not b['practice']), b_list[0] if b_list else None)
     bean_map = {b['id']: b for b in bean_list}
