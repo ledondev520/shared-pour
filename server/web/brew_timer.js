@@ -102,7 +102,7 @@ function _renderTimerBeanSelect() {
     }
     sel.value = chosenId ? String(chosenId) : '';
   }
-  _syncBeanDefaultsToTimer(false);
+  _syncBeanDefaultsToTimer(!prev && !timerRunning && !timerStages.length);
 }
 
 function _updateTimerParamSummary() {
