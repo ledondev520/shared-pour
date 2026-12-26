@@ -517,6 +517,7 @@ def load_static_bundle(web_dir: Path) -> dict:
 
     perf_js = _read("perf_cache.js")
     viz_js = _read("coach_viz.js")
+    barista_js = _read("barista_ux.js")
     beans_js = _read("beans.js")
     latte_guide_js = _read("latte_guide.js")
     latte_js = _read("latte.js")
@@ -530,9 +531,9 @@ def load_static_bundle(web_dir: Path) -> dict:
     raw_sw = _read("sw.js")
     fav = _read("favicon.svg")
 
-    bundle_js = b"\n;\n".join(part for part in (perf_js, viz_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js) if part)
+    bundle_js = b"\n;\n".join(part for part in (perf_js, viz_js, barista_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js) if part)
     h = hashlib.sha256()
-    for blob in (perf_js, viz_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js, poster_js, raw_css, raw_html, raw_sw, fav):
+    for blob in (perf_js, viz_js, barista_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js, poster_js, raw_css, raw_html, raw_sw, fav):
         h.update(blob)
     ver = h.hexdigest()[:10]
 
@@ -541,7 +542,7 @@ def load_static_bundle(web_dir: Path) -> dict:
     style_csp = csp_sha256(min_css_text)
 
     html = raw_html.decode("utf-8").replace("__ASSET_VER__", ver)
-    for attr_name in ("bundle.js", "app.js", "beans.js", "latte_guide.js", "latte.js", "ble_scale.js", "brew_timer.js", "space_ui.js", "coach_viz.js", "perf_cache.js", "share_poster.js"):
+    for attr_name in ("bundle.js", "app.js", "barista_ux.js", "beans.js", "latte_guide.js", "latte.js", "ble_scale.js", "brew_timer.js", "space_ui.js", "coach_viz.js", "perf_cache.js", "share_poster.js"):
         html = html.replace(f'src="{attr_name}"', f'src="{attr_name}?v={ver}"')
         html = html.replace(f'data-poster-src="{attr_name}"', f'data-poster-src="{attr_name}?v={ver}"')
     html = _LINK_CSS_RE.sub(lambda _: f"<style>{min_css_text}</style>", html, count=1)
@@ -571,6 +572,8 @@ def load_static_bundle(web_dir: Path) -> dict:
     }
     if perf_js:
         assets["/perf_cache.js"] = _entry(perf_js, "application/javascript; charset=utf-8", True)
+    if barista_js:
+        assets["/barista_ux.js"] = _entry(barista_js, "application/javascript; charset=utf-8", True)
     if beans_js:
         assets["/beans.js"] = _entry(beans_js, "application/javascript; charset=utf-8", True)
     if latte_guide_js:

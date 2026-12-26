@@ -169,12 +169,12 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             st, hdrs, raw = self._req(srv, "GET", "/")
             self.assertEqual(st, 200)
             html = raw.decode("utf-8")
-            for needle in ('id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"', 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"', 'id="notes-fold"', 'id="tm-ble-panel"', 'id="ble-connect-btn"'):
+            for needle in ('id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"', 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"', 'id="brew-params-card"', 'id="brew-role-bar"', 'id="temp-wheel-track"', 'id="bean-search-input"', 'id="grind-eval"', 'id="tm-ble-panel"', 'id="ble-connect-btn"'):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
             st_js, _, bjs = self._req(srv, "GET", "/bundle.js")
             self.assertEqual(st_js, 200)
-            for sym in (b"renderLatteWall", b"buildLatteMotionCoach", b"decodeBookooFrame", b"connectBleScale", b"buildLatteComparePanel", b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz", b"renderHeroCoaching"):
+            for sym in (b"renderLatteWall", b"buildLatteMotionCoach", b"decodeBookooFrame", b"connectBleScale", b"initTempWheel", b"sortBeansPinyin", b"applyStationMode", b"applyBrewRole", b"buildLatteComparePanel", b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz", b"renderHeroCoaching"):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)
         finally:

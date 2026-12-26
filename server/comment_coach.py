@@ -35,6 +35,7 @@ COMMENT_REPLY_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "is_coffee_bed": {"type": "boolean"},
+        "grind_assessment": {"type": "string"},
         "guide_caption": {"type": "string"},
         "guide_edit_prompt": {"type": "string"},
         "should_update_bean_recipe": {"type": "boolean"},
@@ -56,7 +57,7 @@ COMMENT_REPLY_SCHEMA = {
         },
     },
     "required": [
-        "reply", "is_coffee_bed", "guide_caption", "guide_edit_prompt",
+        "reply", "is_coffee_bed", "grind_assessment", "guide_caption", "guide_edit_prompt",
         "should_update_bean_recipe", "evolution_note", "evolved_recipe",
     ],
     "additionalProperties": False,
@@ -72,6 +73,7 @@ COMMENT_COACH_SYSTEM = LEON_PERSONA + """
 请完成以下任务：
 1. 务必顺着 `prior_dialogue` 与 `leon_main_review` 自然往下接话，像吧台边继续聊天一样直接回应咖友的新感受、追问或反驳；不要机械重复自己上一轮刚说过的话，也不要假装第一次见到对方；**尊重咖友偏好的冲煮流派与段数（比如三段、五段、十段法、一刀流），沿着他的冲法帮他调流速、水温、停顿或粗细倾向**，不强行劝改成三段法；结合实际曲线和附带的照片给顺手能落地的建议。
 2. 当附带了照片时，**务必认真观察照片内容并在 reply 中先直指问题、再给明确可执行改法，严禁一味夸奖敷衍**（不限于粉床——若是滤杯结构/肋骨、滤纸贴合、研磨颗粒粗细、手冲壶嘴、咖啡液色泽等冲煮器具或状态照，也要结合器材特性与本杯曲线指出最值钱的改进点）：
+   - 当照片是冲煮后的俯拍粉层照或干/湿磨粉照时：**必须从画面颗粒粗细、均匀度和表层细粉糊感反推出本杯研磨状态**，写入 `grind_assessment`（4–16 字极简中文结论，如「偏细 · 表层细粉偏多」「中细均匀」「略偏粗 · 颗粒偏散」「中粗 · 粗细不均」，将自动反哺写入本杯冲煮参数供下杯对照）；非粉床/磨粉照无法判断时返回空字符串 ""。
    - 当照片是冲煮后的俯拍粉层照时：**严禁只说「粉床很平整很干净，继续保持」**！必须逐项细查画面——滤纸壁哪个方位挂粉偏高、表层有没有发亮糊状细粉层、中心或边缘有没有微凹坑/斜坡/冲刷沟槽、颗粒分布均不均匀。reply 必须按「**画面最明显的 1–2 个扣分/待优化点（说清具体方位和成因） → 下一壶明确只改哪一件事（写清哪一段、壶嘴多高、绕圈范围/中心注水比例、水流快慢或停顿秒数）**」来写，让对方看完立刻知道下杯手怎么动；哪怕粉床整体平整，也要结合表层细粉厚度与本杯流速/时长，明确给出能把甜感或干净度再拉高半档的单一优化动作。
    - 若为俯拍粉层照且 triage.needs_pour_guide 为 true（有任何挂壁、偏流、凹坑、倾斜或细粉淤积等可优化处）：设 is_coffee_bed=true，输出简洁中文 guide_caption（10-24 字，点明问题+改法，如「右壁挂粉偏高 · 收窄内圈稳流螺旋注水」），并输出 80-150 词英文 guide_edit_prompt（要求保留原粉层照片完全真实不变，仅在原图上方叠画极简清晰的手冲教学箭头：用柔和橙红虚线圈标出问题区域，用鲜明森林绿 #2f7a4d 带暖白外描边的螺旋/中心注水方向箭头与极小数字圆标 1、2、3 标出下杯建议路径，严禁任何文字单词与水印）。
    - 若照片是滤杯、器具、磨粉、成品杯等非粉床照，或确无方位瑕疵可画箭头：设 is_coffee_bed=false（非粉床照）或 true（平整粉床不画图），guide_caption 与 guide_edit_prompt 均返回空字符串 ""，reply 依然必须给出明确的下一壶优化抓手，不得只夸不改。
@@ -536,6 +538,7 @@ class CommentCoach:
             reply = str(res.get("reply", "")).strip()[:600]
             if not reply:
                 raise RuntimeError("教练回复为空")
+            grind_eval = str(res.get("grind_assessment", "")).strip()[:40] if has_img else ""
             allow_guide = needs_guide_gate and bool(res.get("is_coffee_bed"))
             edit_prompt = str(res.get("guide_edit_prompt", "")).strip() if allow_guide else ""
             caption = str(res.get("guide_caption", "")).strip()[:80] if allow_guide else ""
@@ -548,10 +551,15 @@ class CommentCoach:
                     db.execute(
                         """UPDATE brew_comments
                            SET ai_reply=?, ai_reply_status='ready', ai_reply_ms=?,
-                               guide_status=?, guide_caption=?, guide_error=''
+                               guide_status=?, guide_caption=?, guide_error='', grind_eval=?
                            WHERE id=?""",
-                        (reply, now, "pending" if will_draw else "idle", caption, comment_id),
+                        (reply, now, "pending" if will_draw else "idle", caption, grind_eval, comment_id),
                     )
+                    if grind_eval:
+                        db.execute(
+                            "UPDATE brews SET grind_eval=?, grind_source='bed_photo' WHERE id=?",
+                            (grind_eval, brew_id),
+                        )
                     if allow_evolve:
                         rec = res.get("evolved_recipe") or {}
                         steps = [str(s).strip() for s in rec.get("steps", []) if str(s).strip()][:12]

@@ -54,6 +54,7 @@ function applySpaceStatus(status) {
   const readOnly = Boolean(isPersonal && !sp.is_owner);
   document.body.classList.toggle('space-personal', isPersonal);
   document.body.classList.toggle('space-readonly', readOnly);
+  if (typeof applyBrewRole === 'function') applyBrewRole(readOnly ? 'taster' : brewRole, false);
 
   const brandName = $('brand-name');
   const brandSub = $('brand-sub');

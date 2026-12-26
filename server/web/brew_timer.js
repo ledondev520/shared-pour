@@ -62,22 +62,23 @@ function _renderTimerBeanSelect() {
   const sel = $('tm-bean-select');
   if (!sel) return;
   const prev = sel.value;
-  sel.replaceChildren();
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = (beanList && beanList.length) ? '不指定豆子（仅记参数）' : '暂无豆库（直接记一杯）';
-  sel.append(none);
-  for (const b of (beanList || [])) {
-    const opt = document.createElement('option');
-    opt.value = String(b.id);
-    opt.textContent = (b.active ? '[在喝] ' : '') + b.name;
-    sel.append(opt);
-  }
-  if (prev && (beanList || []).some(b => String(b.id) === prev)) {
-    sel.value = prev;
+  const ab = (beanList || []).find(b => b.active);
+  const chosenId = (prev && (beanList || []).some(b => String(b.id) === prev)) ? Number(prev) : (ab ? ab.id : '');
+  if (typeof populateBeanSelectEl === 'function') {
+    populateBeanSelectEl(sel, chosenId, '', (beanList && beanList.length) ? '不指定豆子（仅记参数）' : '暂无豆库（直接记一杯）');
   } else {
-    const ab = (beanList || []).find(b => b.active);
-    sel.value = ab ? String(ab.id) : '';
+    sel.replaceChildren();
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = (beanList && beanList.length) ? '不指定豆子（仅记参数）' : '暂无豆库（直接记一杯）';
+    sel.append(none);
+    for (const b of (beanList || [])) {
+      const opt = document.createElement('option');
+      opt.value = String(b.id);
+      opt.textContent = (b.active ? '[在喝] ' : '') + b.name;
+      sel.append(opt);
+    }
+    sel.value = chosenId ? String(chosenId) : '';
   }
   _syncBeanDefaultsToTimer(false);
 }
