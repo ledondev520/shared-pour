@@ -10,9 +10,12 @@
   - ESP32-S3 通过 BLE 自动连接 BOOKOO 电子秤，实时回传 10Hz 重量、流速与计时帧至后端 SQLite。
   - **冲前智能识粉**：称豆/倒粉入滤杯时自动识别 5–45g 稳定平台克重（过滤冲滤纸误触发），开冲时自动回填粉量。
   - **自动裁尾与防漏录**：提杯 3 秒后自动截去负重拖尾，锁定最终时长与总注水量。
-- **实时双曲线与领航冲煮**
-  - 交互式重量/流速曲线回放，叠加 AI 建议虚线轨迹对照。
+- **视觉焦点首屏与领航冲煮**
+  - 首屏同屏聚焦最新一杯核心数据、三项 SVG 环形打分（闷蒸 / 稳流 / 收尾）、带渐变填充的互动重量/流速曲线及实测-建议差值读数。
   - 支持 1–12 段任意注水流派（一刀流、三段法、十段法等）的可视化分段节奏条，以及顶部视角 V60 **领航冲煮** 实时演示动画。
+- **拉花照片墙与四维点评（`拉花` 页签）**
+  - 免登录共享拉花画廊：上传俯拍拉花照片，Leon 从奶泡、对比度、对称度与收尾四维如实打分、直指硬伤，并附杯口俯视 SVG 手法示意图。
+  - 自动绘制近期得分进步折线图，支持任意前后两杯并排对比照片与四维进度条。
 - **AI 冲煮教练（Leon）与互动风味校准**
   - 结合豆卡、水粉比、流速波动、同豆历史好喝基准杯与实尝反馈给出下一杯调优建议，严格尊重用户偏好的分段手法。
   - 卡片内支持直接点选 **「偏酸 / 淡」「均衡刚好」「偏苦 / 涩」**，持久化为后续同豆冲煮的校准参照。
@@ -37,6 +40,7 @@ Python Collector + SQLite WAL (server/)
   ├── notebook.py        分杯状态机 / 提杯裁尾 / 智能识粉 / 访客昵称
   ├── ai_review.py       多段冲煮特征提取 & AI 教练复盘
   ├── comment_coach.py   楼中楼品鉴回复 & 粉床注水方向图绘制
+  ├── latte_art.py       拉花照片墙存储、缩略图与四维视觉点评
   ├── beans.py / bean_art.py  豆卡 OCR / 赏味期管理 / 手绘风味插画
   └── web/               原生 HTML/CSS/JS（零打包框架，390px 移动优先）
 ```
@@ -48,12 +52,12 @@ Python Collector + SQLite WAL (server/)
 服务端仅依赖 Python 标准库（可选安装 `Pillow` 开启上传图片与 AI 插画自动 WebP/JPEG 压缩瘦身）：
 
 ```bash
-export BOOKOO_DB_PATH="./readings.sqlite3"
-export BOOKOO_INGEST_TOKEN="$(openssl rand -hex 24)"
+export BOOKOO_DB="./readings.sqlite3"
+export BOOKOO_TOKEN="$(openssl rand -hex 24)"
 export BOOKOO_DEVICE_ID="bookoo-s3-01"
-export BOOKOO_PUBLIC_NOTEBOOK="1"      # 设为 0 并配置 BOOKOO_NOTEBOOK_TOKEN 开启私人访问码模式
+export BOOKOO_PORT="8920"
 
-# 可选：启用 AI 教练、豆卡识别、粉床方向图与手绘插画
+# 可选：启用 Leon 手冲/拉花点评、豆卡识别、粉床方向图与手绘插画
 export GEMINI_API_KEY="your-gemini-key"
 export OPENAI_API_KEY="your-openai-key"
 
