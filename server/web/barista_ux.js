@@ -386,6 +386,12 @@ function initBaristaUx() {
   }
   $('role-tab-barista')?.addEventListener('click', () => applyBrewRole('barista', true));
   $('role-tab-taster')?.addEventListener('click', () => applyBrewRole('taster', true));
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#tasting') {
+      applyBrewRole('taster', false);
+      requestAnimationFrame(() => $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    }
+  });
   applyBrewRole(brewRole, false);
 }
 
