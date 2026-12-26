@@ -176,6 +176,7 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 'id="bean-search-input"', 'id="grind-eval"', 'id="tm-ble-panel"',
                 'id="ble-connect-btn"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
                 'id="tm-sticky-footer"', 'id="params-fold-btn"',
+                'id="tm-curve-svg"', 'id="tm-curve-pane"',
             ):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
@@ -188,7 +189,8 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz",
                 b"renderHeroCoaching", b"updateOnboardStrip", b"_updateTimerParamSummary",
                 b"updateParamsFoldSummary", b"_getTimerRecipeMarks", b"focusBrewPhase",
-                b"scrubChartByClientX",
+                b"scrubChartByClientX", b"_renderTimerCurve", b"quickSaveBeanWeight",
+                b"openLatteCompareWith",
             ):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)

@@ -355,6 +355,18 @@ function initBaristaUx() {
     const card = $('brew-params-card');
     if (card) setMobileParamsOpen(!card.classList.contains('mobile-open'));
   });
+  const metricsEl = document.querySelector('.telemetry-band .metrics');
+  if (metricsEl) {
+    metricsEl.classList.add('editable');
+    metricsEl.title = '点击快速调整粉量与水温';
+    metricsEl.addEventListener('click', () => {
+      if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
+      if (brewRole !== 'barista') applyBrewRole('barista', false);
+      setMobileParamsOpen(true);
+      $('brew-params-card')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      $('dose')?.focus({preventScroll: true});
+    });
+  }
   $('role-tab-barista')?.addEventListener('click', () => applyBrewRole('barista', true));
   $('role-tab-taster')?.addEventListener('click', () => applyBrewRole('taster', true));
   applyBrewRole(brewRole, false);
