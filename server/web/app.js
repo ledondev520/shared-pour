@@ -46,14 +46,11 @@ function updateOnboardStrip() {
   const isEmpty = visibleBrews().length === 0;
   const isReadOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
   const isPersonal = Boolean(typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main);
-  const show = !onboardDismissed && view === 'all' && !isEmpty && !isReadOnly && !isPersonal;
-  wrap.hidden = !show;
-  const spBtn = $('onboard-space-btn');
-  const spLbl = $('onboard-space-label');
+  const isHw = document.body.classList.contains('station-hardware');
+  wrap.hidden = onboardDismissed || view !== 'all' || isEmpty || isReadOnly || isPersonal || isHw;
+  const spBtn = $('onboard-space-btn'), spLbl = $('onboard-space-label');
   if (spBtn) spBtn.hidden = isPersonal;
-  if (spLbl && typeof myOwnedSpace !== 'undefined') {
-    spLbl.textContent = myOwnedSpace ? '进我的吧台' : '30 秒开我的吧台';
-  }
+  if (spLbl && typeof myOwnedSpace !== 'undefined') spLbl.textContent = myOwnedSpace ? '进我的吧台' : '开我的吧台';
 }
 
 function showLogin() { abortActivePoll(); pause(); $('login').hidden = false; $('app').hidden = true; }
@@ -287,17 +284,10 @@ if ($('empty-scan-btn')) {
   });
 }
 if ($('empty-latte-btn')) $('empty-latte-btn').addEventListener('click', () => setView('latte'));
-if ($('onboard-timer-btn')) $('onboard-timer-btn').addEventListener('click', () => {
-  if (typeof openBrewTimerSheet === 'function') openBrewTimerSheet('live');
-});
-if ($('onboard-bean-btn')) $('onboard-bean-btn').addEventListener('click', () => {
-  setView('beans');
-  setTimeout(() => $('bean-scan-btn')?.focus(), 50);
-});
-if ($('onboard-space-btn')) $('onboard-space-btn').addEventListener('click', () => {
-  if (typeof _handleSpaceButtonClick === 'function') _handleSpaceButtonClick();
-});
-if ($('onboard-close-btn')) $('onboard-close-btn').addEventListener('click', dismissOnboardStrip);
+$('onboard-timer-btn')?.addEventListener('click', () => { if (typeof openBrewTimerSheet === 'function') openBrewTimerSheet('live'); });
+$('onboard-bean-btn')?.addEventListener('click', () => { setView('beans'); setTimeout(() => $('bean-scan-btn')?.focus(), 50); });
+$('onboard-space-btn')?.addEventListener('click', () => { if (typeof _handleSpaceButtonClick === 'function') _handleSpaceButtonClick(); });
+$('onboard-close-btn')?.addEventListener('click', dismissOnboardStrip);
 if ($('hero-tasting-btn')) {
   $('hero-tasting-btn').addEventListener('click', () => {
     $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -1037,7 +1027,6 @@ $('like').addEventListener('click', async () => {
   if (!current || current._partial) return;
   const id = current.id, prevLiked = Boolean(current.liked), nextLiked = !prevLiked, seq = ++likeSeq;
   current.liked = nextLiked; $('like').setAttribute('aria-pressed', String(nextLiked));
-  if ($('like-label')) $('like-label').textContent = nextLiked ? '已标好喝' : '好喝';
   brews = brews.map(b => b.id === id ? {...b, liked: nextLiked} : b);
   renderList(); cacheDetail(current, true); persistCurrentSnapshot();
   toast(nextLiked ? '已标好喝' : '已取消标记');
@@ -1050,7 +1039,6 @@ $('like').addEventListener('click', async () => {
     if (current && current.id === id) {
       current.liked = data.liked; if (data.ver) current.ver = data.ver;
       $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
-      if ($('like-label')) $('like-label').textContent = data.liked ? '已标好喝' : '好喝';
     }
     brews = brews.map(b => b.id === id ? {...b, liked: data.liked, ver: data.ver || b.ver} : b);
     renderList(); persistCurrentSnapshot();
@@ -1059,7 +1047,6 @@ $('like').addEventListener('click', async () => {
     if (current && current.id === id) {
       current.liked = prevLiked;
       $('like').setAttribute('aria-pressed', String(prevLiked));
-      if ($('like-label')) $('like-label').textContent = prevLiked ? '已标好喝' : '好喝';
       cacheDetail(current, true);
     } else {
       const cached = lruGetDetail(id);

@@ -67,15 +67,12 @@ function sortBeansPinyin(list) {
 }
 
 function formatBeanOptionLabel(b) {
-  const ltr = pinyinInitial(b.name);
-  const prefix = ltr !== '#' ? `${ltr} · ` : '';
-  const activeTag = b.active ? '[在喝] ' : '';
   let rem = '';
   if (b.weight_g != null && b.weight_g > 0 && b.remaining_g != null) {
     const r = Math.round(Number(b.remaining_g) * 10) / 10;
     rem = r <= 0 ? ' (已喝完)' : ` (剩${r}g)`;
   }
-  return `${prefix}${activeTag}${b.name}${rem}`;
+  return `${b.name}${rem}`;
 }
 
 function populateBeanSelectEl(sel, selectedId, fallbackName, emptyHint) {
@@ -110,15 +107,16 @@ function applyStationMode(status) {
   else hideManual = hasHw && !isPersonal;
 
   document.body.classList.toggle('station-hardware', hideManual);
+  if (typeof updateOnboardStrip === 'function') updateOnboardStrip();
   const btn = $('station-mode-btn');
   if (btn) {
-    btn.title = hideManual ? '当前已隐藏手动/蓝牙直连入口（点此展开）' : '已展开手动计时与网页蓝牙入口（点此隐藏）';
+    btn.title = hideManual ? '显示手动记杯入口' : '隐藏手动记杯入口';
     btn.setAttribute('aria-pressed', String(!hideManual));
     btn.textContent = hideManual ? '手动' : '仅秤';
   }
   if ($('desk-live-idle') && !document.body.classList.contains('space-readonly')) {
-    if (hideManual) $('desk-live-idle').textContent = '已连接硬件秤网关 · 开秤即自动记杯';
-    else if (isPersonal) $('desk-live-idle').textContent = '支持网页计时、补录或直连蓝牙秤';
+    if (hideManual) $('desk-live-idle').textContent = '开秤即自动记杯';
+    else if (isPersonal) $('desk-live-idle').textContent = '支持网页计时、补录或连蓝牙秤';
     else $('desk-live-idle').textContent = '开秤自动记杯，也可无秤计时';
   }
 }
@@ -128,7 +126,7 @@ function toggleStationMode() {
   stationModePref = currentlyHidden ? 'manual' : 'hardware';
   try { localStorage.setItem(STATION_MODE_KEY, stationModePref); } catch {}
   applyStationMode(lastStatus);
-  toast(currentlyHidden ? '已展开手动计时与网页蓝牙入口' : '已切换为纯硬件秤极简模式');
+  toast(currentlyHidden ? '已显示手动记杯入口' : '已隐藏手动记杯入口');
 }
 
 /* --- Barista / Taster Role Tab inside Brew Detail --- */
@@ -304,7 +302,7 @@ function initBeanSearchUI() {
   if (sortBtn) {
     sortBtn.addEventListener('click', () => {
       beanSortMode = beanSortMode === 'pinyin' ? 'default' : 'pinyin';
-      sortBtn.textContent = beanSortMode === 'pinyin' ? 'A–Z 拼音' : '默认排序';
+      sortBtn.textContent = beanSortMode === 'pinyin' ? '按名称' : '按入库';
       sortBtn.classList.toggle('selected', beanSortMode === 'pinyin');
       if (typeof markBeansDirty === 'function') markBeansDirty();
       if (typeof renderBeans === 'function') renderBeans(true);

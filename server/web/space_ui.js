@@ -120,11 +120,19 @@ function applySpaceStatus(status) {
 }
 
 function _updateSlugPreview() {
+  const titleInp = $('sp-title');
+  const titlePrev = $('sp-title-preview');
+  if (titlePrev) titlePrev.textContent = (titleInp?.value || '').trim() || '我的手冲角';
+
   const inp = $('sp-slug');
   const prev = $('sp-slug-preview');
+  const pref = $('sp-slug-prefix');
+  const fullBase = _spaceAbsoluteUrl('__S__').replace('__S__/', '');
+  const shortBase = fullBase.replace(/^https?:\/\//, '');
+  if (pref) pref.textContent = shortBase;
   if (!inp || !prev) return;
   const clean = inp.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
-  prev.textContent = _spaceAbsoluteUrl(clean || 'your-bar');
+  prev.textContent = shortBase + (clean || 'aming-bar');
 }
 
 function openSpaceClaimSheet() {
@@ -163,7 +171,7 @@ function openSpaceManageSheet() {
     if ($('sp-edit-subtitle')) $('sp-edit-subtitle').value = currentSpace.subtitle || '';
     const q = currentSpace.ai_quota;
     if (q && !q.unlimited && $('sp-quota-text') && $('sp-quota-bar')) {
-      $('sp-quota-text').textContent = `今日 AI 点评：已用 ${q.used} / ${q.limit} 次（剩余 ${q.remaining} 次，明日自动恢复）`;
+      $('sp-quota-text').textContent = `剩余 ${q.remaining} / ${q.limit} 次`;
       $('sp-quota-bar').max = Math.max(1, q.limit);
       $('sp-quota-bar').value = Math.min(q.limit, q.used);
     }
@@ -275,6 +283,7 @@ function initSpaceUI() {
     if (!currentSpace) return;
     _copyTextToClipboard(_spaceAbsoluteUrl(currentSpace.slug), '已复制专属吧台链接');
   });
+  $('sp-title')?.addEventListener('input', _updateSlugPreview);
   $('sp-slug')?.addEventListener('input', _updateSlugPreview);
   $('space-claim-close')?.addEventListener('click', closeSpaceClaimSheet);
   $('space-claim-backdrop')?.addEventListener('click', e => {

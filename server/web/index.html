@@ -124,7 +124,7 @@
           <span class="live-head-title"><span class="live-status-dot"></span><span class="eyebrow">冲煮台</span></span>
           <span class="live-head-right">
             <span id="desk-live-hint" class="live-meta">待机</span>
-            <button id="station-mode-btn" class="station-mode-btn owner-only" type="button" title="切换硬件秤/手动计时按钮显示">手动</button>
+            <button id="station-mode-btn" class="station-mode-btn owner-only" type="button" title="切换手动记杯显示">手动</button>
           </span>
         </div>
         <div id="desk-live-nums" class="live-nums" hidden>
@@ -210,16 +210,16 @@
         </div>
 
         <article id="detail" class="detail" hidden>
-          <div id="brew-role-bar" class="brew-role-bar" role="tablist" aria-label="视角切换">
-            <button id="role-tab-barista" class="brew-role-tab selected" type="button" data-role="barista" aria-pressed="true">咖啡师 · 调参复盘</button>
-            <button id="role-tab-taster" class="brew-role-tab" type="button" data-role="taster" aria-pressed="false">品鉴者 · 口味品鉴</button>
+          <div id="brew-role-bar" class="brew-role-bar" role="tablist" aria-label="视图切换">
+            <button id="role-tab-barista" class="brew-role-tab selected" type="button" data-role="barista" aria-pressed="true">调参复盘</button>
+            <button id="role-tab-taster" class="brew-role-tab" type="button" data-role="taster" aria-pressed="false">口味品鉴</button>
           </div>
 
           <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
             <form id="notes-form" class="params-form">
               <div class="params-top-row">
                 <label class="param-bean">
-                  <span class="param-lbl">豆子（A–Z · 自动隐藏喝完）</span>
+                  <span class="param-lbl">豆子</span>
                   <select id="bean-select"><option value="">不关联豆库</option></select>
                 </label>
                 <label class="param-sm">
@@ -228,13 +228,13 @@
                 </label>
                 <label class="param-grind">
                   <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
-                  <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动识别，也可手填">
+                  <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动填入，也可手填">
                 </label>
               </div>
 
               <div class="temp-wheel-box">
                 <div class="temp-wheel-head">
-                  <span class="param-lbl">水温滑动调节（82–99°C 常用区）</span>
+                  <span class="param-lbl">水温</span>
                   <span class="temp-wheel-val-wrap">
                     <strong id="temp-wheel-val">92°C</strong>
                     <span id="save-state" class="save-state-pill" role="status"></span>
@@ -252,7 +252,7 @@
               </div>
 
               <div class="params-foot-row">
-                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="冲煮备注：滤杯、注水手法或其他记录" aria-label="冲煮备注">
+                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注：滤杯、注水手法等" aria-label="冲煮备注">
                 <button id="save" type="submit" class="quiet-btn param-save-btn">保存</button>
                 <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
               </div>
@@ -435,7 +435,7 @@
         <div id="bean-search-bar" class="bean-search-bar">
           <div class="bean-search-input-wrap">
             <svg class="ic bean-search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="bean-search-input" type="text" inputmode="search" autocomplete="off" maxlength="60" placeholder="搜豆名、烘焙商、产区、处理法或风味词..." aria-label="搜索豆子库">
+            <input id="bean-search-input" type="text" inputmode="search" autocomplete="off" maxlength="60" placeholder="搜豆名、产区、处理法或风味" aria-label="搜索豆子库">
             <button id="bean-search-clear" class="bean-search-clear" type="button" aria-label="清除搜索" hidden>×</button>
           </div>
           <div class="bean-filter-row">
@@ -449,7 +449,7 @@
             </div>
             <div class="bean-filter-right">
               <span id="bean-match-count" class="muted-sm"></span>
-              <button id="bean-sort-btn" class="quiet-btn copy-btn selected" type="button">A–Z 拼音</button>
+              <button id="bean-sort-btn" class="quiet-btn copy-btn selected" type="button">按名称</button>
             </div>
           </div>
         </div>
@@ -467,7 +467,7 @@
         <div id="bean-list" class="bean-grid"></div>
         <div id="bean-filter-empty" class="empty" hidden>
           <h3>没有匹配的豆子</h3>
-          <p class="muted-sm">换个关键词，或点上方「全部」查看包括已喝完在内的所有豆子。</p>
+          <p class="muted-sm">换个关键词，或点「全部」查看所有豆子。</p>
         </div>
         <div id="bean-empty" class="empty" hidden>
           <svg class="empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -702,7 +702,7 @@
             </div>
           </div>
           <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对 BOOKOO 蓝牙秤</button>
-          <p class="guest-hint">零额外硬件：直接读取 BOOKOO 蓝牙秤 10Hz 实时重量与流速，开秤计时即自动录制，提杯自动截尾并存入当前吧台。</p>
+          <p class="guest-hint">直连 BOOKOO 蓝牙秤实时读数，开秤自动录制，提杯保存曲线。</p>
         </div>
 
         <div id="ble-telemetry" class="ble-telemetry" hidden>
@@ -736,83 +736,130 @@
   </div>
 </div>
 
-<div id="space-claim-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
-  <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-label="认领我的专属吧台">
+<div id="space-claim-backdrop" class="sheet-backdrop modal-backdrop" hidden aria-hidden="true">
+  <div class="sheet space-sheet" role="dialog" aria-modal="true" aria-label="认领我的专属吧台">
     <div class="sheet-handle" aria-hidden="true"></div>
-    <div class="sheet-head">
-      <h3>开一间我的吧台</h3>
+    <div class="sheet-head sp-modal-head">
+      <div class="sp-head-text">
+        <h3>开一间我的吧台</h3>
+        <p class="sp-head-sub">免费拥有独立手冲记录、豆库与拉花墙</p>
+      </div>
       <button id="space-claim-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <form id="space-claim-form" class="guest-form">
-      <p class="guest-hint">每人可免费认领 1 间专属咖啡吧台：无需电子秤也能网页计时、管豆库、晒拉花墙，每日享 16 次免费 AI 点评，发链接给朋友即可免登录共饮品鉴。</p>
-      <label>吧台名称<input id="sp-title" type="text" maxlength="30" required placeholder="例如：阿明的手冲角"></label>
-      <label>专属网址代号（3–24位小写字母、数字或连字符）
-        <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" placeholder="例如：aming-bar">
-      </label>
-      <p class="sp-url-preview">专属入口：<code id="sp-slug-preview"></code></p>
-      <label>吧主管理口令（4–40位，换手机时找回管理权）
-        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="设置一个好记的口令">
-      </label>
-      <label>吧台简介（选填）<input id="sp-subtitle" type="text" maxlength="80" placeholder="例如：日常 V60 手冲与拉花练习本"></label>
+    <form id="space-claim-form" class="sp-form">
+      <div class="sp-preview-card">
+        <div class="sp-preview-top">
+          <span class="sp-preview-badge" aria-hidden="true">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </span>
+          <div class="sp-preview-info">
+            <strong id="sp-title-preview" class="sp-preview-name">我的手冲角</strong>
+            <code id="sp-slug-preview" class="sp-preview-url"></code>
+          </div>
+        </div>
+        <div class="sp-perks">
+          <span>无秤可计时</span>
+          <span>每日 16 次点评</span>
+          <span>朋友免登录共饮</span>
+        </div>
+      </div>
+
+      <div class="sp-field">
+        <label class="sp-lbl" for="sp-title"><span>吧台名称</span></label>
+        <input id="sp-title" type="text" maxlength="30" required placeholder="例如：阿明的手冲角">
+      </div>
+
+      <div class="sp-field">
+        <label class="sp-lbl" for="sp-slug"><span>专属网址</span><small>字母或数字</small></label>
+        <div class="sp-slug-wrap">
+          <span id="sp-slug-prefix" class="sp-slug-prefix">/s/</span>
+          <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" placeholder="aming-bar">
+        </div>
+      </div>
+
+      <div class="sp-field">
+        <label class="sp-lbl" for="sp-passcode"><span>管理口令</span><small>换设备时找回</small></label>
+        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="设置 4 位以上口令">
+      </div>
+
+      <div class="sp-field">
+        <label class="sp-lbl" for="sp-subtitle"><span>简介</span><small>选填</small></label>
+        <input id="sp-subtitle" type="text" maxlength="80" placeholder="一句话介绍你的冲煮风格">
+      </div>
+
       <p id="sp-claim-error" class="form-error" role="alert"></p>
-      <div class="guest-actions">
-        <button id="sp-claim-submit" class="primary" type="submit">免费认领并进入我的吧台</button>
+      <div class="sp-submit-row">
+        <button id="sp-claim-submit" class="primary sp-submit-btn" type="submit">创建我的吧台</button>
       </div>
     </form>
   </div>
 </div>
 
-<div id="space-manage-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
-  <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-labelledby="sp-manage-title">
+<div id="space-manage-backdrop" class="sheet-backdrop modal-backdrop" hidden aria-hidden="true">
+  <div class="sheet space-sheet" role="dialog" aria-modal="true" aria-labelledby="sp-manage-title">
     <div class="sheet-handle" aria-hidden="true"></div>
-    <div class="sheet-head">
-      <h3 id="sp-manage-title">吧台管理</h3>
+    <div class="sheet-head sp-modal-head">
+      <div class="sp-head-text">
+        <h3 id="sp-manage-title">吧台管理</h3>
+      </div>
       <button id="space-manage-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
 
-    <div id="sp-owner-panel" class="guest-form" hidden>
+    <div id="sp-owner-panel" class="sp-form" hidden>
       <div class="sp-share-box">
-        <span class="guest-claim-title">发给朋友一起看曲线、写品鉴（朋友免登录）</span>
+        <div class="sp-lbl"><span>分享给朋友</span><small>免登录看曲线、写品鉴</small></div>
         <div class="sp-share-row">
           <input id="sp-share-url" type="text" readonly aria-label="吧台分享链接">
-          <button id="sp-share-copy-btn" class="primary copy-btn" type="button">复制链接</button>
+          <button id="sp-share-copy-btn" class="primary copy-btn" type="button">复制</button>
         </div>
       </div>
+
       <div class="sp-quota-box">
-        <span id="sp-quota-text" class="guest-claim-title"></span>
+        <div class="sp-lbl"><span>今日 AI 点评</span><small id="sp-quota-text"></small></div>
         <progress id="sp-quota-bar" class="quota-progress" max="16" value="0"></progress>
-        <p class="guest-hint">额度次日自动恢复；额度用完后无秤计时、录杯、豆库与分享图卡仍免费使用。</p>
+        <p class="sp-muted-note">次日自动重置；手动记杯、豆库与风味图卡永久免费。</p>
       </div>
-      <div class="sp-share-box">
-        <span class="guest-claim-title">连接我的蓝牙电子秤（零额外硬件）</span>
-        <div class="sp-share-row">
-          <span class="guest-hint">支持在电脑 / 安卓 Chrome 直接配对 BOOKOO 蓝牙秤，曲线直存本吧台。</span>
-          <button id="sp-ble-open-btn" class="quiet-btn copy-btn" type="button">连蓝牙秤</button>
+
+      <div class="sp-ble-row">
+        <div class="sp-ble-copy">
+          <strong>蓝牙电子秤</strong>
+          <span>直连 BOOKOO 实时记录冲煮曲线</span>
         </div>
+        <button id="sp-ble-open-btn" class="quiet-btn copy-btn" type="button">去连接</button>
       </div>
+
       <form id="sp-edit-form" class="sp-edit-form">
-        <label>吧台名称<input id="sp-edit-title" type="text" maxlength="30" required></label>
-        <label>吧台简介<input id="sp-edit-subtitle" type="text" maxlength="80" placeholder="写一句吧台介绍"></label>
+        <div class="sp-field">
+          <label class="sp-lbl" for="sp-edit-title"><span>吧台名称</span></label>
+          <input id="sp-edit-title" type="text" maxlength="30" required>
+        </div>
+        <div class="sp-field">
+          <label class="sp-lbl" for="sp-edit-subtitle"><span>简介</span><small>选填</small></label>
+          <input id="sp-edit-subtitle" type="text" maxlength="80" placeholder="一句话介绍你的吧台">
+        </div>
         <p id="sp-manage-error" class="form-error" role="alert"></p>
-        <button id="sp-edit-submit" class="primary" type="submit">保存吧台信息</button>
+        <button id="sp-edit-submit" class="primary sp-submit-btn" type="submit">保存修改</button>
       </form>
-      <a id="sp-manage-home-link" class="quiet-btn sp-home-btn" href="../../">切换到公共主吧台</a>
+      <a id="sp-manage-home-link" class="sp-text-link" href="../../">返回主吧台</a>
     </div>
 
-    <div id="sp-unlock-panel" class="guest-form" hidden>
-      <p class="guest-hint">当前为朋友共饮模式（可免费看曲线、标口味、写品鉴与保存分享图卡）。如果你是吧主，输入认领口令即可解锁编辑权限。</p>
+    <div id="sp-unlock-panel" class="sp-form" hidden>
+      <p class="sp-muted-note">当前为访客模式，可自由看曲线、标口味与写品鉴。输入吧主口令即可编辑这间吧台。</p>
       <form id="sp-unlock-form" class="sp-edit-form">
-        <label>吧主口令<input id="sp-unlock-pass" type="password" minlength="4" maxlength="40" required autocomplete="current-password" placeholder="输入认领时设置的管理口令"></label>
+        <div class="sp-field">
+          <label class="sp-lbl" for="sp-unlock-pass"><span>吧主口令</span></label>
+          <input id="sp-unlock-pass" type="password" minlength="4" maxlength="40" required autocomplete="current-password" placeholder="输入认领时设置的口令">
+        </div>
         <p id="sp-unlock-error" class="form-error" role="alert"></p>
-        <button id="sp-unlock-submit" class="primary" type="submit">解锁吧主权限</button>
+        <button id="sp-unlock-submit" class="primary sp-submit-btn" type="submit">解锁管理权限</button>
       </form>
       <div class="sp-unlock-footer">
-        <button id="sp-unlock-claim-btn" class="quiet-btn" type="button">我也要开一间吧台</button>
-        <a class="quiet-btn" href="../../">去主吧台看看</a>
+        <button id="sp-unlock-claim-btn" class="quiet-btn" type="button">开我的吧台</button>
+        <a class="quiet-btn" href="../../">去主吧台</a>
       </div>
     </div>
   </div>
