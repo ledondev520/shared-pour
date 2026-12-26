@@ -11,7 +11,7 @@ import urllib.parse
 from contextlib import closing
 from pathlib import Path
 
-from server import beans, cache_media, usage_ledger
+from server import beans, cache_media, spaces, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_GEMINI_ENDPOINT,
@@ -142,8 +142,11 @@ def remove_latte_image(db_path: str, art_id: int) -> None:
             p.unlink(missing_ok=True)
 
 
-def resolve_latte_image_path(db, db_path: str, art_id: int) -> tuple[Path, str]:
-    row = db.execute("SELECT image_ext FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
+def resolve_latte_image_path(db, db_path: str, art_id: int, *, space_id: int | None = None) -> tuple[Path, str]:
+    if space_id is None:
+        row = db.execute("SELECT image_ext FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
+    else:
+        row = db.execute("SELECT image_ext FROM latte_arts WHERE id=? AND space_id=?", (int(art_id), int(space_id))).fetchone()
     if not row or not row["image_ext"]:
         raise LookupError("latte image not found")
     ext = row["image_ext"]
@@ -192,16 +195,19 @@ def _public_latte(row, *, client_id: str = "", db_path: str | None = None) -> di
     }
 
 
-def list_latte_arts(db, *, client_id: str = "", db_path: str | None = None, limit: int = 80) -> list[dict]:
+def list_latte_arts(db, *, client_id: str = "", db_path: str | None = None, limit: int = 80, space_id: int = 0) -> list[dict]:
     rows = db.execute(
-        "SELECT * FROM latte_arts ORDER BY created_ms DESC, id DESC LIMIT ?",
-        (int(limit),),
+        "SELECT * FROM latte_arts WHERE space_id=? ORDER BY created_ms DESC, id DESC LIMIT ?",
+        (int(space_id), int(limit)),
     ).fetchall()
     return [_public_latte(r, client_id=client_id, db_path=db_path) for r in rows]
 
 
-def get_latte_art(db, art_id: int, *, client_id: str = "", db_path: str | None = None) -> dict:
-    row = db.execute("SELECT * FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
+def get_latte_art(db, art_id: int, *, client_id: str = "", db_path: str | None = None, space_id: int | None = None) -> dict:
+    if space_id is None:
+        row = db.execute("SELECT * FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
+    else:
+        row = db.execute("SELECT * FROM latte_arts WHERE id=? AND space_id=?", (int(art_id), int(space_id))).fetchone()
     if not row:
         raise LookupError("latte art not found")
     return _public_latte(row, client_id=client_id, db_path=db_path)
@@ -214,6 +220,7 @@ def create_latte_art(
     *,
     client_id: str = "",
     default_author: str = "咖友",
+    space_id: int = 0,
 ) -> dict:
     if not isinstance(body, dict):
         raise ValueError("invalid latte art payload")
@@ -227,20 +234,25 @@ def create_latte_art(
     pattern = str(body.get("pattern") or "").strip()[:24]
     note = str(body.get("note") or "").strip()[:300]
     now_ms = time.time_ns() // 1_000_000
+    sid = int(space_id)
     with db:
         cur = db.execute(
-            """INSERT INTO latte_arts(author, client_id, title, pattern, note, image_ext, ai_status, created_ms, updated_ms)
-               VALUES (?, ?, ?, ?, ?, ?, 'idle', ?, ?)""",
-            (author, client_id[:64], title, pattern, note, ext, now_ms, now_ms),
+            """INSERT INTO latte_arts(author, client_id, title, pattern, note, image_ext, ai_status, created_ms, updated_ms, space_id)
+               VALUES (?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?)""",
+            (author, client_id[:64], title, pattern, note, ext, now_ms, now_ms, sid),
         )
         art_id = int(cur.lastrowid)
     save_latte_image(db_path, art_id, raw, ext)
-    return get_latte_art(db, art_id, client_id=client_id, db_path=db_path)
+    return get_latte_art(db, art_id, client_id=client_id, db_path=db_path, space_id=sid)
 
 
-def update_latte_art(db, art_id: int, patch: dict, *, client_id: str = "", db_path: str | None = None) -> dict:
+def update_latte_art(db, art_id: int, patch: dict, *, client_id: str = "", db_path: str | None = None,
+                     space_id: int = 0, is_owner: bool = True) -> dict:
     if not isinstance(patch, dict) or not patch or set(patch) - {"liked", "title", "pattern", "note"}:
         raise ValueError("invalid latte art patch")
+    sid = int(space_id)
+    if sid > 0 and not is_owner and (set(patch) - {"liked"}):
+        raise spaces.SpaceForbiddenError("仅吧主可以编辑拉花作品信息")
     updates: dict = {}
     if "liked" in patch:
         if type(patch["liked"]) is not bool:
@@ -254,17 +266,17 @@ def update_latte_art(db, art_id: int, patch: dict, *, client_id: str = "", db_pa
     updates["updated_ms"] = time.time_ns() // 1_000_000
     with db:
         n = db.execute(
-            "UPDATE latte_arts SET " + ",".join(f"{k}=?" for k in updates) + " WHERE id=?",
-            (*updates.values(), int(art_id)),
+            "UPDATE latte_arts SET " + ",".join(f"{k}=?" for k in updates) + " WHERE id=? AND space_id=?",
+            (*updates.values(), int(art_id), sid),
         ).rowcount
         if not n:
             raise LookupError("latte art not found")
-    return get_latte_art(db, art_id, client_id=client_id, db_path=db_path)
+    return get_latte_art(db, art_id, client_id=client_id, db_path=db_path, space_id=sid)
 
 
-def delete_latte_art(db, db_path: str, art_id: int) -> None:
+def delete_latte_art(db, db_path: str, art_id: int, *, space_id: int = 0) -> None:
     with db:
-        n = db.execute("DELETE FROM latte_arts WHERE id=?", (int(art_id),)).rowcount
+        n = db.execute("DELETE FROM latte_arts WHERE id=? AND space_id=?", (int(art_id), int(space_id))).rowcount
         if not n:
             raise LookupError("latte art not found")
     remove_latte_image(db_path, art_id)
@@ -470,10 +482,11 @@ class LatteCoach:
                 return "pending"
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
-                row = db.execute("SELECT id FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
+                row = db.execute("SELECT id, space_id FROM latte_arts WHERE id=?", (int(art_id),)).fetchone()
                 if not row:
                     raise LookupError("latte art not found")
                 _consume_daily_quota(db, self.max_per_day)
+                spaces.consume_space_ai_quota(db, int(row["space_id"] or 0))
                 with db:
                     db.execute(
                         "UPDATE latte_arts SET ai_status='pending', ai_error='', updated_ms=? WHERE id=?",
@@ -502,8 +515,8 @@ class LatteCoach:
                         "focus": ((json.loads(r["ai_json"] or "{}") or {}).get("next_drill") or {}).get("focus", ""),
                     }
                     for r in db.execute(
-                        "SELECT pattern, ai_json FROM latte_arts WHERE id != ? AND ai_status='ready' ORDER BY id DESC LIMIT 3",
-                        (art_id,),
+                        "SELECT pattern, ai_json FROM latte_arts WHERE space_id=? AND id != ? AND ai_status='ready' ORDER BY id DESC LIMIT 3",
+                        (int(row["space_id"] or 0), art_id),
                     ).fetchall()
                 ]
             meta = {
@@ -557,9 +570,12 @@ class LatteCoach:
                 self._inflight.discard(art_id)
 
 
-def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict, latte_coach) -> dict | None:
+def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict, latte_coach,
+                space_id: int = 0, is_owner: bool = True) -> dict | None:
     """Dispatch POST /api/latte* routes; returns JSON payload or None if unmatched."""
+    sid = int(space_id)
     if route == "/api/latte":
+        spaces.require_owner(sid, is_owner, "仅吧主可以在此吧台上传拉花作品")
         if not isinstance(body, dict):
             raise ValueError("内容格式不正确")
         payload = dict(body)
@@ -568,7 +584,8 @@ def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict,
         elif not str(payload.get("author") or "").strip():
             payload["author"] = guest_profile.get("name") or "咖友"
         with closing(store.connect()) as db:
-            art = create_latte_art(db, store.path, payload, client_id=client_id, default_author=guest_profile.get("name") or "咖友")
+            art = create_latte_art(db, store.path, payload, client_id=client_id,
+                                   default_author=guest_profile.get("name") or "咖友", space_id=sid)
         store.bump()
         if latte_coach and latte_coach.enabled and payload.get("analyze", True):
             try:
@@ -576,37 +593,42 @@ def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict,
             except PermissionError:
                 pass
         with closing(store.connect()) as db:
-            res = get_latte_art(db, art["id"], client_id=client_id, db_path=store.path)
-            res["_versions"] = store.current_versions(db)
+            res = get_latte_art(db, art["id"], client_id=client_id, db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
         return res
 
     m = RE_LATTE_ID.fullmatch(route)
     if m:
         art_id = int(m.group(1))
         with closing(store.connect()) as db:
-            res = update_latte_art(db, art_id, body, client_id=client_id, db_path=store.path)
+            res = update_latte_art(db, art_id, body, client_id=client_id, db_path=store.path,
+                                   space_id=sid, is_owner=is_owner)
             store.bump()
-            res["_versions"] = store.current_versions(db)
+            res["_versions"] = store.current_versions(db, space_id=sid)
         return res
 
     m = RE_LATTE_REVIEW.fullmatch(route)
     if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以触发拉花点评")
         art_id = int(m.group(1))
         if not latte_coach or not latte_coach.enabled:
             raise RuntimeError("拉花点评尚未启用")
+        with closing(store.connect()) as db:
+            get_latte_art(db, art_id, space_id=sid)
         latte_coach.schedule(art_id)
         with closing(store.connect()) as db:
-            res = get_latte_art(db, art_id, client_id=client_id, db_path=store.path)
-            res["_versions"] = store.current_versions(db)
+            res = get_latte_art(db, art_id, client_id=client_id, db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
         return res
 
     m = RE_LATTE_DELETE.fullmatch(route)
     if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以删除拉花作品")
         art_id = int(m.group(1))
         with closing(store.connect()) as db:
-            delete_latte_art(db, store.path, art_id)
+            delete_latte_art(db, store.path, art_id, space_id=sid)
             store.bump()
-            vers = store.current_versions(db)
+            vers = store.current_versions(db, space_id=sid)
         return {"ok": True, "id": art_id, "_versions": vers}
 
     return None

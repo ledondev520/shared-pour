@@ -104,61 +104,70 @@ class Store:
     def wait_for_change(self, prev_gen: int, timeout_s: float) -> bool:
         return self._pool.wait_for_change(prev_gen, timeout_s)
 
-    def cached_list_brews(self, db) -> list[dict]:
-        hit = self.cache.get_obj('brews')
+    def cached_list_brews(self, db, space_id: int = 0) -> list[dict]:
+        sid = int(space_id)
+        ckey = f'brews:{sid}'
+        hit = self.cache.get_obj(ckey)
         if hit is not None:
             if not any(b['status'] == 'running' for b in hit):
                 return hit
-            hit2 = self.cache.get_obj('brews', max_age_s=1.0)
+            hit2 = self.cache.get_obj(ckey, max_age_s=1.0)
             if hit2 is not None:
                 return hit2
         stamp = self.stamp()
-        res = notebook.list_brews(db)
-        self.cache.set_obj('brews', res, stamp)
+        res = notebook.list_brews(db, space_id=sid)
+        self.cache.set_obj(ckey, res, stamp)
         return res
 
-    def cached_list_beans(self, db) -> list[dict]:
-        hit = self.cache.get_obj('beans')
+    def cached_list_beans(self, db, space_id: int = 0) -> list[dict]:
+        sid = int(space_id)
+        ckey = f'beans:{sid}'
+        hit = self.cache.get_obj(ckey)
         if hit is not None:
             if not any(b['ai_status'] == 'pending' or b['art_status'] == 'pending' for b in hit):
                 return hit
-            hit2 = self.cache.get_obj('beans', max_age_s=1.0)
+            hit2 = self.cache.get_obj(ckey, max_age_s=1.0)
             if hit2 is not None:
                 return hit2
         stamp = self.stamp()
-        res = beans.list_beans(db, db_path=self.path)
-        self.cache.set_obj('beans', res, stamp)
+        res = beans.list_beans(db, db_path=self.path, space_id=sid)
+        self.cache.set_obj(ckey, res, stamp)
         return res
 
-    def cached_list_latte_arts(self, db, client_id: str = "") -> list[dict]:
-        return latte_art.list_latte_arts(db, client_id=client_id, db_path=self.path)
+    def cached_list_latte_arts(self, db, client_id: str = "", space_id: int = 0) -> list[dict]:
+        return latte_art.list_latte_arts(db, client_id=client_id, db_path=self.path, space_id=int(space_id))
 
-    def cached_advisor(self, db) -> dict | None:
-        hit = self.cache.get_obj('advisor')
+    def cached_advisor(self, db, space_id: int = 0) -> dict | None:
+        sid = int(space_id)
+        ckey = f'advisor:{sid}'
+        hit = self.cache.get_obj(ckey)
         if hit is not None:
             return None if hit is False else hit
         stamp = self.stamp()
-        adv = ai_review.read_kv(db, 'bean_advisor')
-        self.cache.set_obj('advisor', False if adv is None else adv, stamp)
+        adv_key = 'bean_advisor' if sid == 0 else f'bean_advisor:{sid}'
+        adv = ai_review.read_kv(db, adv_key)
+        self.cache.set_obj(ckey, False if adv is None else adv, stamp)
         return adv
 
-    def cached_overview(self, db) -> dict:
-        hit = self.cache.get_obj('overview')
+    def cached_overview(self, db, space_id: int = 0) -> dict:
+        sid = int(space_id)
+        ckey = f'overview:{sid}'
+        hit = self.cache.get_obj(ckey)
         if hit is not None:
             volatile = bool(hit['running_brew_id'] or hit['pending_ai'] or hit['pending_dose'])
-            if not volatile or self.cache.get_obj('overview', max_age_s=1.0) is not None:
+            if not volatile or self.cache.get_obj(ckey, max_age_s=1.0) is not None:
                 out = dict(hit)
                 out['now_ms'] = int(time.time() * 1000)
                 return out
         stamp = self.stamp()
-        ov = notebook.overview(db, db_path=self.path, bean_list=self.cached_list_beans(db))
-        self.cache.set_obj('overview', ov, stamp)
+        ov = notebook.overview(db, db_path=self.path, bean_list=self.cached_list_beans(db, space_id=sid), space_id=sid)
+        self.cache.set_obj(ckey, ov, stamp)
         out = dict(ov)
         out['now_ms'] = int(time.time() * 1000)
         return out
 
-    def current_versions(self, db) -> dict:
-        return dict(self.cached_overview(db)['versions'])
+    def current_versions(self, db, space_id: int = 0) -> dict:
+        return dict(self.cached_overview(db, space_id=space_id)['versions'])
 
     def save(self, payload, device_id):
         boot, dropped, rows = validate(payload, device_id)

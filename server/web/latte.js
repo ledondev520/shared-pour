@@ -321,7 +321,7 @@ function buildLatteCritiqueBody(a) {
   const c = a.critique;
   if (!c) {
     if (latteAiEnabled) {
-      const btn = element('button', 'primary ai-trigger', '请 Leon 点评这杯拉花');
+      const btn = element('button', 'primary ai-trigger owner-only', '请 Leon 点评这杯拉花');
       btn.type = 'button';
       btn.addEventListener('click', () => triggerLatteReview(a));
       wrap.append(btn);
@@ -432,7 +432,7 @@ function buildLatteCard(a, isFeatured, inModal = false) {
   acts.append(likeBtn);
 
   if (latteAiEnabled && a.ai_status !== 'pending') {
-    const reBtn = element('button', 'icon-btn latte-act-btn');
+    const reBtn = element('button', 'icon-btn latte-act-btn owner-only');
     reBtn.type = 'button';
     reBtn.setAttribute('aria-label', '重新点评');
     reBtn.title = '请 Leon 重新点评';
@@ -441,7 +441,7 @@ function buildLatteCard(a, isFeatured, inModal = false) {
     acts.append(reBtn);
   }
   if (a.is_mine || a.author === guestInfo.name || a.author === guestName) {
-    const delBtn = element('button', 'icon-btn latte-act-btn danger');
+    const delBtn = element('button', 'icon-btn latte-act-btn danger owner-only');
     delBtn.type = 'button';
     delBtn.setAttribute('aria-label', '删除拉花作品');
     delBtn.title = '删除';

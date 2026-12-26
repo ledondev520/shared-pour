@@ -9,7 +9,7 @@ import urllib.error
 from contextlib import closing
 from pathlib import Path
 
-from server import beans, cache_media, decisions, usage_ledger
+from server import beans, cache_media, decisions, spaces, usage_ledger
 from server.ai_review import DEFAULT_ENDPOINT, DEFAULT_SOL_MODEL, MAX_RUNS_PER_DAY, _today_cn
 
 DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
@@ -66,8 +66,11 @@ def save_art(db_path: str, bean_id: int, raw: bytes, ext: str) -> None:
     cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def resolve_art_path(db, db_path: str, bean_id: int) -> tuple[Path, str]:
-    row = db.execute("SELECT art_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
+def resolve_art_path(db, db_path: str, bean_id: int, *, space_id: int | None = None) -> tuple[Path, str]:
+    if space_id is None:
+        row = db.execute("SELECT art_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
+    else:
+        row = db.execute("SELECT art_ext FROM beans WHERE id=? AND space_id=?", (bean_id, int(space_id))).fetchone()
     if not row or not row["art_ext"]:
         raise LookupError("art not found")
     ext = row["art_ext"]
@@ -224,7 +227,7 @@ class BeanIllustrator:
             now = time.time_ns() // 1_000_000
             day = _today_cn()
             with closing(self.store.connect()) as db:
-                row = db.execute("SELECT id, art_status, updated_ms FROM beans WHERE id=?", (bean_id,)).fetchone()
+                row = db.execute("SELECT id, art_status, updated_ms, space_id FROM beans WHERE id=?", (bean_id,)).fetchone()
                 if not row:
                     raise LookupError("bean not found")
                 if row["art_status"] == "pending" and now - int(row["updated_ms"] or 0) <= ART_STALE_PENDING_MS:
@@ -233,6 +236,7 @@ class BeanIllustrator:
                     used_row = db.execute("SELECT count FROM ai_daily_usage WHERE day=?", (day,)).fetchone()
                     if (used_row["count"] if used_row else 0) >= self.max_per_day:
                         raise PermissionError(f"今日 AI 调用次数已达上限（{self.max_per_day} 次），明天再试")
+                spaces.consume_space_ai_quota(db, int(row["space_id"] or 0))
                 with db:
                     db.execute("UPDATE beans SET art_status='pending', art_error='', updated_ms=? WHERE id=?",
                                (now, bean_id))

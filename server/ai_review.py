@@ -10,7 +10,7 @@ import urllib.parse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from server import cache_media, decisions, usage_ledger
+from server import cache_media, decisions, spaces, usage_ledger
 
 DEFAULT_MODEL = "gpt-6.2-astra"
 DEFAULT_GEMINI_MODEL = "gemini-4-neon"
@@ -197,14 +197,27 @@ def extract_pour_features(points: list[dict], brew: dict) -> dict:
     return {"phases": phases, "trajectory": trajectory, "stats": stats}
 
 
-def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict:
-    brew = dict(db.execute("SELECT * FROM brews WHERE id=?", (brew_id,)).fetchone())
-    points = [dict(r) for r in db.execute(
+def _load_points_for_ai(db, brew: dict) -> list[dict]:
+    mjson = brew.get("manual_points_json") or ""
+    if mjson:
+        try:
+            raw = json.loads(mjson)
+            if isinstance(raw, list) and raw:
+                return [{"t": p[0], "w": p[1], "f": p[2]} for p in raw]
+        except ValueError:
+            pass
+    return [dict(r) for r in db.execute(
         """SELECT s.timer_ms AS t, s.weight_cg AS w, s.flow_cgps AS f
            FROM brew_points p JOIN samples s ON s.rowid=p.sample_id
            WHERE p.brew_id=? ORDER BY s.timer_ms, p.sample_id""",
-        (brew_id,),
+        (brew["id"],),
     )]
+
+
+def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict:
+    brew = dict(db.execute("SELECT * FROM brews WHERE id=?", (brew_id,)).fetchone())
+    sid = int(brew.get("space_id") or 0)
+    points = _load_points_for_ai(db, brew)
     comments = [
         {"author": r["author"] or "咖啡友", "content": r["content"], "time": _fmt_cn(r["created_ms"])}
         for r in db.execute(
@@ -234,9 +247,9 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
             """SELECT b.id, b.started_ms, b.duration_ms, b.final_cg, b.bean, b.dose_g, b.temp_c, b.notes, b.liked,
                       b.taste_feedback, rv.summary AS ai_summary
                FROM brews b LEFT JOIN brew_reviews rv ON rv.brew_id=b.id
-               WHERE b.id != ? AND b.duration_ms >= 15000 AND COALESCE(b.final_cg, 0) > 0
+               WHERE b.space_id=? AND b.id != ? AND b.duration_ms >= 15000 AND COALESCE(b.final_cg, 0) > 0
                ORDER BY b.started_ms DESC LIMIT 4""",
-            (brew_id,),
+            (sid, brew_id),
         ):
             wt = round((r["final_cg"] or 0) / 100.0, 1)
             dose = r["dose_g"]
@@ -259,25 +272,20 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
         bench_row = None
         if brew.get("bean_id"):
             bench_row = db.execute(
-                """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean_id=?
+                """SELECT * FROM brews WHERE space_id=? AND id != ? AND liked=1 AND bean_id=?
                    AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
                    ORDER BY started_ms DESC LIMIT 1""",
-                (brew_id, brew["bean_id"]),
+                (sid, brew_id, brew["bean_id"]),
             ).fetchone()
         elif brew.get("bean"):
             bench_row = db.execute(
-                """SELECT * FROM brews WHERE id != ? AND liked=1 AND bean=?
+                """SELECT * FROM brews WHERE space_id=? AND id != ? AND liked=1 AND bean=?
                    AND duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0
                    ORDER BY started_ms DESC LIMIT 1""",
-                (brew_id, brew["bean"]),
+                (sid, brew_id, brew["bean"]),
             ).fetchone()
         if bench_row:
-            bpts = [dict(r) for r in db.execute(
-                """SELECT s.timer_ms AS t, s.weight_cg AS w, s.flow_cgps AS f
-                   FROM brew_points p JOIN samples s ON s.rowid=p.sample_id
-                   WHERE p.brew_id=? ORDER BY s.timer_ms, p.sample_id""",
-                (bench_row["id"],),
-            )]
+            bpts = _load_points_for_ai(db, dict(bench_row))
             bfeats = extract_pour_features(bpts, dict(bench_row))
             liked_benchmark = {
                 "id": bench_row["id"],
@@ -567,7 +575,7 @@ class Reviewer:
             now = time.time_ns() // 1_000_000
             day = _today_cn()
             with closing(self.store.connect()) as db:
-                brew = db.execute("SELECT id, duration_ms, final_cg, status FROM brews WHERE id=?", (brew_id,)).fetchone()
+                brew = db.execute("SELECT id, duration_ms, final_cg, status, space_id FROM brews WHERE id=?", (brew_id,)).fetchone()
                 if not brew:
                     raise LookupError("brew not found")
                 if brew["duration_ms"] < 15000 or (brew["final_cg"] or 0) <= 0:
@@ -595,6 +603,12 @@ class Reviewer:
                         logging.warning("AI review daily cap reached (%d/%d), skipping brew %d", used_today, self.max_per_day, brew_id)
                         return "daily_limit"
                     raise PermissionError(f"今日 AI 调用次数已达上限（{self.max_per_day} 次），明天再试")
+                try:
+                    spaces.consume_space_ai_quota(db, int(brew["space_id"] or 0))
+                except PermissionError:
+                    if auto:
+                        return "daily_limit"
+                    raise
 
                 with db:
                     db.execute(
@@ -884,13 +898,16 @@ SHARE_SCHEMA = {
 }
 
 
-def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None, *, force=False) -> dict:
+def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None, *,
+                          force=False, space_id: int = 0) -> dict:
     if not api_key:
         raise RuntimeError("AI 管家尚未配置 API Key")
+    sid = int(space_id)
+    kv_key = "bean_advisor" if sid == 0 else f"bean_advisor:{sid}"
     today = _today_cn()
     with closing(store.connect()) as db:
         from server import beans
-        blist = beans.list_beans(db)
+        blist = beans.list_beans(db, space_id=sid)
         if not blist:
             raise ValueError("豆子库还是空的，先拍一张豆卡入库吧")
         summary = [
@@ -904,10 +921,11 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
             for b in sorted(blist, key=lambda b: b["id"])
         ]
         signature = hashlib.sha256(json.dumps([today, summary], ensure_ascii=False).encode()).hexdigest()
-        previous = read_kv(db, "bean_advisor")
+        previous = read_kv(db, kv_key)
         if not force and previous and previous.get("input_signature") == signature:
             return previous
         _consume_daily_quota(db)
+        spaces.consume_space_ai_quota(db, sid)
     prompt = f"今天是 {today}。请根据这份豆库清单，推荐今天最适合优先冲哪袋（综合赏味期、养豆天数和余量）；如果某袋剩 6–14g 零头豆，给一套专属小粉量冲煮方案；没零头豆则给一句库存/养豆实用提醒。禁止 emoji。\n" + json.dumps(summary, ensure_ascii=False)
     t0 = time.perf_counter()
     u_box: dict = {}
@@ -924,7 +942,7 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
         raise
     lat = int((time.perf_counter() - t0) * 1000)
     with closing(store.connect()) as db:
-        saved = write_kv(db, "bean_advisor", res | {"input_signature": signature})
+        saved = write_kv(db, kv_key, res | {"input_signature": signature})
     if hasattr(store, "bump"):
         store.bump()
     usage_ledger.record_usage(
@@ -934,12 +952,13 @@ def generate_bean_advisor(store, api_key: str, model: str = DEFAULT_SOL_MODEL, c
     return saved
 
 
-def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None) -> dict:
+def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_SOL_MODEL, caller=None,
+                        *, space_id: int | None = None) -> dict:
     if not api_key:
         raise RuntimeError("AI 风味卡尚未配置 API Key")
     with closing(store.connect()) as db:
         brew = db.execute("SELECT * FROM brews WHERE id=?", (brew_id,)).fetchone()
-        if not brew:
+        if not brew or (space_id is not None and int(brew["space_id"] or 0) != int(space_id)):
             raise LookupError("brew not found")
         comments = [
             {"author": r["author"] or "咖友", "content": r["content"]}
@@ -949,6 +968,7 @@ def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_
             raise ValueError("先让至少一位咖友写一句喝后感，再生成共饮风味卡")
         rv = read_review(db, brew_id)
         _consume_daily_quota(db)
+        spaces.consume_space_ai_quota(db, int(brew["space_id"] or 0))
         ctx = {
             "bean": brew["bean"] or f"手冲 {brew_id}",
             "dose_g": brew["dose_g"],

@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import time
 
-from server import ai_review, beans, cache_media, decisions, latte_art, usage_ledger
+from server import ai_review, beans, cache_media, decisions, latte_art, spaces, usage_ledger
 
 _UNSET = object()
 
@@ -160,29 +160,14 @@ def initialize(db):
             trimmed INTEGER NOT NULL DEFAULT 0,
             bean_id INTEGER);
         CREATE TABLE IF NOT EXISTS beans (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL DEFAULT '',
-            roaster TEXT NOT NULL DEFAULT '',
-            origin TEXT NOT NULL DEFAULT '',
-            variety TEXT NOT NULL DEFAULT '',
-            process TEXT NOT NULL DEFAULT '',
-            roast_level TEXT NOT NULL DEFAULT '',
-            roast_date TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT '',
-            weight_g REAL,
-            recipe_json TEXT NOT NULL DEFAULT '{}',
-            recipe_note TEXT NOT NULL DEFAULT '',
-            image_ext TEXT NOT NULL DEFAULT '',
-            ai_status TEXT NOT NULL DEFAULT 'idle',
-            ai_error TEXT NOT NULL DEFAULT '',
-            art_ext TEXT NOT NULL DEFAULT '',
-            art_status TEXT NOT NULL DEFAULT 'idle',
-            art_error TEXT NOT NULL DEFAULT '',
-            art_summary TEXT NOT NULL DEFAULT '',
-            show_art INTEGER NOT NULL DEFAULT 1,
-            active INTEGER NOT NULL DEFAULT 0,
-            created_ms INTEGER NOT NULL,
-            updated_ms INTEGER NOT NULL);
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', roaster TEXT NOT NULL DEFAULT '',
+            origin TEXT NOT NULL DEFAULT '', variety TEXT NOT NULL DEFAULT '', process TEXT NOT NULL DEFAULT '',
+            roast_level TEXT NOT NULL DEFAULT '', roast_date TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            weight_g REAL, recipe_json TEXT NOT NULL DEFAULT '{}', recipe_note TEXT NOT NULL DEFAULT '',
+            image_ext TEXT NOT NULL DEFAULT '', ai_status TEXT NOT NULL DEFAULT 'idle', ai_error TEXT NOT NULL DEFAULT '',
+            art_ext TEXT NOT NULL DEFAULT '', art_status TEXT NOT NULL DEFAULT 'idle', art_error TEXT NOT NULL DEFAULT '',
+            art_summary TEXT NOT NULL DEFAULT '', show_art INTEGER NOT NULL DEFAULT 1,
+            active INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS brew_points (
             brew_id INTEGER NOT NULL, sample_id INTEGER NOT NULL UNIQUE,
             PRIMARY KEY (brew_id, sample_id));
@@ -238,6 +223,8 @@ def initialize(db):
     _ensure_column(db, 'brews', 'bean_id', 'INTEGER')
     _ensure_column(db, 'brews', 'temp_c', 'REAL')
     _ensure_column(db, 'brews', 'taste_feedback', "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, 'brews', 'source', "TEXT NOT NULL DEFAULT 'scale'")
+    _ensure_column(db, 'brews', 'manual_points_json', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'beans', 'weight_g', 'REAL')
     _ensure_column(db, 'beans', 'recipe_note', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'beans', 'art_ext', "TEXT NOT NULL DEFAULT ''")
@@ -268,6 +255,7 @@ def initialize(db):
     _ensure_column(db, 'brew_reviews', 'triage_json', "TEXT NOT NULL DEFAULT '{}'")
     usage_ledger.initialize_table(db)
     latte_art.initialize(db)
+    spaces.initialize(db)
     with db:
         index_samples(db)
 
@@ -475,7 +463,7 @@ def index_samples(db):
         if not active and (explicit_start or rising):
             stamp = r['unix_ms'] or r['received_ms']
             partial = not explicit_start and (timer > 1500 or (previous or 0) > 0)
-            active_bean = db.execute('SELECT id, name FROM beans WHERE active=1 ORDER BY updated_ms DESC LIMIT 1').fetchone()
+            active_bean = db.execute('SELECT id, name FROM beans WHERE space_id=0 AND active=1 ORDER BY updated_ms DESC LIMIT 1').fetchone()
             bean_id = active_bean['id'] if active_bean else None
             bean_name = active_bean['name'] if active_bean else ''
             auto_dose = consume_pending_dose(s, r['received_ms'])
@@ -569,6 +557,8 @@ def _comments_sig(comments: list[dict]) -> str:
 
 def public_brew(row, comment_count=0, ai_status=None, ver=None):
     b = dict(row)
+    b.pop('manual_points_json', None)
+    b['source'] = b.get('source') or 'scale'
     for key in ('liked', 'partial', 'has_gap', 'trimmed'):
         b[key] = bool(b.get(key, 0))
     if b['status'] == 'running' and time.time() * 1000 - b['last_received_ms'] > 30000:
@@ -581,14 +571,16 @@ def public_brew(row, comment_count=0, ai_status=None, ver=None):
     return b
 
 
-def list_brews(db):
+def list_brews(db, space_id: int = 0):
+    sid = int(space_id)
     c_stats = {}
     for r in db.execute(
-        "SELECT brew_id, count(*) AS cnt, COALESCE(MAX(id),0) AS mx, COALESCE(MAX(ai_reply_ms),0) AS rmx, "
-        "COALESCE(SUM(LENGTH(author)),0) AS asig, COALESCE(SUM(LENGTH(ai_reply)),0) AS rlen, "
-        "COALESCE(SUM(CASE WHEN guide_ext!='' THEN 1 ELSE 0 END),0) AS gcnt, "
-        "COALESCE(SUM(LENGTH(taste_tag)),0) AS tlen "
-        "FROM brew_comments GROUP BY brew_id"
+        "SELECT c.brew_id, count(*) AS cnt, COALESCE(MAX(c.id),0) AS mx, COALESCE(MAX(c.ai_reply_ms),0) AS rmx, "
+        "COALESCE(SUM(LENGTH(c.author)),0) AS asig, COALESCE(SUM(LENGTH(c.ai_reply)),0) AS rlen, "
+        "COALESCE(SUM(CASE WHEN c.guide_ext!='' THEN 1 ELSE 0 END),0) AS gcnt, "
+        "COALESCE(SUM(LENGTH(c.taste_tag)),0) AS tlen "
+        "FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=? GROUP BY c.brew_id",
+        (sid,),
     ):
         c_stats[r['brew_id']] = (
             int(r['cnt']),
@@ -596,7 +588,7 @@ def list_brews(db):
         )
     now_ms = time.time_ns() // 1_000_000
     reviews = {}
-    for r in db.execute('SELECT brew_id, status, updated_ms FROM brew_reviews'):
+    for r in db.execute('SELECT r.brew_id, r.status, r.updated_ms FROM brew_reviews r JOIN brews b ON b.id=r.brew_id WHERE b.space_id=?', (sid,)):
         st = r['status']
         ums = int(r['updated_ms'] or 0)
         if st == 'pending' and now_ms - ums > ai_review.STALE_PENDING_MS:
@@ -608,7 +600,7 @@ def list_brews(db):
         if tail.isdigit():
             shares[int(tail)] = int(r['updated_ms'] or 0)
     out = []
-    for r in db.execute('SELECT * FROM brews ORDER BY started_ms DESC,id DESC LIMIT 100'):
+    for r in db.execute('SELECT * FROM brews WHERE space_id=? ORDER BY started_ms DESC,id DESC LIMIT 100', (sid,)):
         bid = r['id']
         ccnt, csig = c_stats.get(bid, (0, '0:0:0:0:0:0:0'))
         rst, rms = reviews.get(bid, (None, 0))
@@ -618,17 +610,17 @@ def list_brews(db):
     return out
 
 
-def get_guest_profile(db, client_id: str, ip_name: str) -> dict:
+def get_guest_profile(db, client_id: str, ip_name: str, space_id: int = 0) -> dict:
     nick = ''
     if client_id:
         row = db.execute('SELECT nickname FROM guests WHERE client_id=?', (client_id,)).fetchone()
         if row:
             nick = (row['nickname'] or '').strip()
     legacy_rows = db.execute(
-        """SELECT author, count(*) AS c FROM brew_comments
-           WHERE client_id='' AND author != ''
-           GROUP BY author ORDER BY (author = ?) DESC, c DESC, author ASC LIMIT 12""",
-        (ip_name or '',),
+        """SELECT c.author, count(*) AS c FROM brew_comments c JOIN brews b ON b.id=c.brew_id
+           WHERE b.space_id=? AND c.client_id='' AND c.author != ''
+           GROUP BY c.author ORDER BY (c.author = ?) DESC, c DESC, c.author ASC LIMIT 12""",
+        (int(space_id), ip_name or ''),
     ).fetchall()
     claimable_legacy = [{'author': r['author'], 'count': int(r['c'])} for r in legacy_rows]
     claimable = next((x['count'] for x in claimable_legacy if x['author'] == ip_name), 0)
@@ -755,10 +747,10 @@ def list_comments(db, brew_id, client_id: str = '', db_path: str | None = None):
     return [_format_comment_row(r, now, client_id, media_dir) for r in rows]
 
 
-def add_comment(db, brew_id, payload, db_path=None, client_id: str = ''):
+def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_id: int = 0):
     if not isinstance(payload, dict):
         raise ValueError('invalid comment')
-    if not db.execute('SELECT 1 FROM brews WHERE id=?', (brew_id,)).fetchone():
+    if not db.execute('SELECT 1 FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone():
         raise LookupError('brew not found')
     author = payload.get('author', '')
     content = payload.get('content', '')
@@ -796,10 +788,14 @@ def add_comment(db, brew_id, payload, db_path=None, client_id: str = ''):
     return {'id': comment_id, 'brew_id': brew_id, 'parent_id': parent_id, 'author': author, 'content': content, 'created_ms': now, 'has_image': bool(raw_img)}
 
 
-def delete_comment(db, brew_id, comment_id, db_path=None):
-    row = db.execute('SELECT id, parent_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
+def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, client_id: str = '', is_owner: bool = True):
+    if not db.execute('SELECT 1 FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone():
+        raise LookupError('brew not found')
+    row = db.execute('SELECT id, parent_id, client_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
     if not row:
         raise LookupError('comment not found')
+    if int(space_id) > 0 and not is_owner and (not client_id or row['client_id'] != client_id):
+        raise spaces.SpaceForbiddenError('仅吧主或留言本人可以删除')
     ids = [int(row['id'])]
     if row['parent_id'] is None:
         children = db.execute('SELECT id FROM brew_comments WHERE brew_id=? AND parent_id=?', (brew_id, comment_id)).fetchall()
@@ -819,7 +815,14 @@ def delete_comment(db, brew_id, comment_id, db_path=None):
     return deleted
 
 
-def _load_brew_points(db, brew_id: int, b: dict, compact: bool, points_cache=None):
+def _load_brew_points(db, brew_id: int, b: dict, compact: bool, points_cache=None, manual_json: str = ''):
+    if manual_json:
+        try:
+            raw = json.loads(manual_json)
+            if isinstance(raw, list) and raw:
+                return raw if compact else [{'t': p[0], 'w': p[1], 'f': p[2], 'u': p[0], 'gap': False} for p in raw]
+        except ValueError:
+            pass
     ckey = (int(brew_id), int(b['duration_ms']), b['final_cg'], int(b['trimmed']))
     if compact and points_cache is not None and b['status'] != 'running':
         hit = points_cache.get(ckey)
@@ -865,13 +868,14 @@ def _load_brew_points(db, brew_id: int, b: dict, compact: bool, points_cache=Non
 def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
                 no_bean_card: bool = False, db_path: str | None = None,
                 bean_map: dict | None = None, brew_row=None, points_cache=None,
-                share_card=_UNSET):
-    row = brew_row if brew_row is not None else db.execute('SELECT * FROM brews WHERE id=?', (brew_id,)).fetchone()
-    if not row:
+                share_card=_UNSET, space_id: int = 0):
+    row = brew_row if brew_row is not None else db.execute('SELECT * FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone()
+    if not row or int(row['space_id'] if 'space_id' in row.keys() else 0) != int(space_id):
         raise LookupError('brew not found')
     comments = list_comments(db, brew_id, client_id=client_id, db_path=db_path)
     review = ai_review.read_review(db, brew_id)
     sc = ai_review.read_kv(db, f'share_card:{brew_id}') if share_card is _UNSET else share_card
+    mjson = row['manual_points_json'] if 'manual_points_json' in row.keys() else ''
     b = public_brew(row, len(comments), review['status'] if review else None)
     b['ver'] = _brew_ver(
         b, _comments_sig(comments),
@@ -879,7 +883,7 @@ def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
         int(review['updated_ms']) if review else 0,
         int(sc['updated_ms']) if isinstance(sc, dict) and sc.get('updated_ms') else 0,
     )
-    pts = _load_brew_points(db, brew_id, b, compact, points_cache=points_cache)
+    pts = _load_brew_points(db, brew_id, b, compact, points_cache=points_cache, manual_json=mjson or '')
     if compact:
         b['points_packed'] = pts
     else:
@@ -893,7 +897,7 @@ def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
                 b['bean_card'] = bean_map.get(bid)
             else:
                 try:
-                    b['bean_card'] = beans.get_bean(db, bid, db_path=db_path)
+                    b['bean_card'] = beans.get_bean(db, bid, db_path=db_path, space_id=space_id)
                 except LookupError:
                     b['bean_card'] = None
         else:
@@ -903,7 +907,7 @@ def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
 
 def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_id: str = '',
                        no_bean_card: bool = True, db_path: str | None = None,
-                       points_cache=None, ai_enabled: bool = False) -> dict[str, dict]:
+                       points_cache=None, ai_enabled: bool = False, space_id: int = 0) -> dict[str, dict]:
     clean: list[int] = []
     seen: set[int] = set()
     for raw_id in brew_ids:
@@ -915,17 +919,18 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
     if not clean:
         return {}
     q = ','.join('?' * len(clean))
-    rows = {r['id']: r for r in db.execute(f'SELECT * FROM brews WHERE id IN ({q})', tuple(clean))}
+    rows = {r['id']: r for r in db.execute(f'SELECT * FROM brews WHERE space_id=? AND id IN ({q})', (int(space_id), *clean))}
     if not rows:
         return {}
     now = time.time_ns() // 1_000_000
     media_dir = (Path(db_path).parent / 'comments') if db_path else None
     comments_by: dict[int, list[dict]] = {bid: [] for bid in rows}
+    rq = ','.join('?' * len(rows))
     for cr in db.execute(
         f'SELECT brew_id, id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
         f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag '
-        f'FROM brew_comments WHERE brew_id IN ({q}) ORDER BY id ASC',
-        tuple(clean),
+        f'FROM brew_comments WHERE brew_id IN ({rq}) ORDER BY id ASC',
+        tuple(rows.keys()),
     ):
         comments_by[cr['brew_id']].append(_format_comment_row(cr, now, client_id, media_dir))
     reviews_by: dict[int, dict] = {}
@@ -941,7 +946,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
             shares_by[int(sr['key'].split(':', 1)[1])] = json.loads(sr['value']) | {'updated_ms': int(sr['updated_ms'])}
         except ValueError:
             pass
-    bean_map = None if no_bean_card else {b['id']: b for b in beans.list_beans(db, db_path=db_path)}
+    bean_map = None if no_bean_card else {b['id']: b for b in beans.list_beans(db, db_path=db_path, space_id=space_id)}
     items: dict[str, dict] = {}
     for bid in clean:
         row = rows.get(bid)
@@ -950,6 +955,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
         comments = comments_by[bid]
         review = reviews_by.get(bid)
         sc = shares_by.get(bid)
+        mjson = row['manual_points_json'] if 'manual_points_json' in row.keys() else ''
         b = public_brew(row, len(comments), review['status'] if review else None)
         b['ver'] = _brew_ver(
             b, _comments_sig(comments),
@@ -957,7 +963,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
             int(review['updated_ms']) if review else 0,
             int(sc['updated_ms']) if isinstance(sc, dict) and sc.get('updated_ms') else 0,
         )
-        pts = _load_brew_points(db, bid, b, compact, points_cache=points_cache)
+        pts = _load_brew_points(db, bid, b, compact, points_cache=points_cache, manual_json=mjson or '')
         if compact:
             b['points_packed'] = pts
         else:
@@ -972,9 +978,11 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
     return items
 
 
-def annotate(db, brew_id, patch):
+def annotate(db, brew_id, patch, *, space_id: int = 0, is_owner: bool = True):
     if not isinstance(patch, dict) or not patch or set(patch) - {'liked','notes','bean','dose_g','temp_c','bean_id','taste_feedback'}:
         raise ValueError('invalid annotation fields')
+    if int(space_id) > 0 and not is_owner and (set(patch) - {'liked', 'taste_feedback'}):
+        raise spaces.SpaceForbiddenError('仅吧主可以编辑冲煮参数与备注')
     patch = dict(patch)
     for key, value in list(patch.items()):
         if key == 'liked' and type(value) is not bool:
@@ -994,22 +1002,25 @@ def annotate(db, brew_id, patch):
             if value is not None:
                 if type(value) is not int or value <= 0:
                     raise ValueError('invalid bean_id')
-                brow = db.execute('SELECT name FROM beans WHERE id=?', (value,)).fetchone()
+                brow = db.execute('SELECT name FROM beans WHERE id=? AND space_id=?', (value, int(space_id))).fetchone()
                 if not brow:
                     raise LookupError('bean not found')
                 if not patch.get('bean'):
                     patch['bean'] = brow['name']
     with db:
-        changed = db.execute('UPDATE brews SET ' + ','.join(f'{k}=?' for k in patch) + ' WHERE id=?',
-                             (*patch.values(), brew_id)).rowcount
+        changed = db.execute('UPDATE brews SET ' + ','.join(f'{k}=?' for k in patch) + ' WHERE id=? AND space_id=?',
+                             (*patch.values(), brew_id, int(space_id))).rowcount
         if not changed:
             raise LookupError('brew not found')
 
 
-def overview(db, *, db_path: str | None = None, bean_list=None):
-    last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM device_live ORDER BY received_ms DESC LIMIT 1').fetchone()
-    if not last:
-        last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM samples WHERE kind="weight" ORDER BY rowid DESC LIMIT 1').fetchone()
+def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 0):
+    sid = int(space_id)
+    last = None
+    if sid == 0:
+        last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM device_live ORDER BY received_ms DESC LIMIT 1').fetchone()
+        if not last:
+            last = db.execute('SELECT timer_ms,weight_cg,flow_cgps,battery_pct,received_ms FROM samples WHERE kind="weight" ORDER BY rowid DESC LIMIT 1').fetchone()
     agg = db.execute('''
         SELECT count(*) AS all_total,
                COALESCE(SUM(CASE WHEN duration_ms >= 15000 AND COALESCE(final_cg, 0) > 0 THEN 1 ELSE 0 END), 0) AS real_total,
@@ -1020,18 +1031,19 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
                COALESCE(SUM(LENGTH(bean) + LENGTH(notes) + COALESCE(bean_id, 0) +
                    CASE taste_feedback WHEN 'sour_weak' THEN 1 WHEN 'balanced' THEN 2 WHEN 'bitter_astringent' THEN 3 ELSE 0 END), 0) AS meta_sig,
                COALESCE(ROUND(SUM(COALESCE(dose_g, 0) + COALESCE(temp_c, 0)), 1), 0) AS param_sig
-        FROM brews
-    ''').fetchone()
-    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(id), 0) AS mx, COALESCE(MAX(ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(author)), 0) AS asig, COALESCE(SUM(CASE WHEN ai_reply_status='pending' OR guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments").fetchone()
-    r_agg = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews").fetchone()
-    b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans").fetchone()
-    l_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(liked), 0) AS lk, COALESCE(SUM(CASE WHEN ai_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM latte_arts").fetchone()
-    adv_row = db.execute("SELECT updated_ms FROM kv_cache WHERE key='bean_advisor'").fetchone()
+        FROM brews WHERE space_id=?
+    ''', (sid,)).fetchone()
+    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(c.id), 0) AS mx, COALESCE(MAX(c.ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(c.author)), 0) AS asig, COALESCE(SUM(CASE WHEN c.ai_reply_status='pending' OR c.guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=?", (sid,)).fetchone()
+    r_agg = db.execute("SELECT COALESCE(MAX(r.updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN r.status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews r JOIN brews b ON b.id=r.brew_id WHERE b.space_id=?", (sid,)).fetchone()
+    b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans WHERE space_id=?", (sid,)).fetchone()
+    l_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(liked), 0) AS lk, COALESCE(SUM(CASE WHEN ai_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM latte_arts WHERE space_id=?", (sid,)).fetchone()
+    adv_key = 'bean_advisor' if sid == 0 else f'bean_advisor:{sid}'
+    adv_row = db.execute("SELECT updated_ms FROM kv_cache WHERE key=?", (adv_key,)).fetchone()
     adv_ms = int(adv_row['updated_ms']) if adv_row else 0
-    sc_row = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx FROM kv_cache WHERE key LIKE 'share_card:%'").fetchone()
+    sc_row = db.execute("SELECT COALESCE(MAX(k.updated_ms), 0) AS mx FROM kv_cache k JOIN brews b ON k.key=('share_card:' || b.id) WHERE b.space_id=?", (sid,)).fetchone()
     sc_ms = int(sc_row['mx']) if sc_row else 0
     if bean_list is None:
-        bean_list = beans.list_beans(db, db_path=db_path)
+        bean_list = beans.list_beans(db, db_path=db_path, space_id=sid)
     active_bean = next((b for b in bean_list if b['active']), None)
     stock = [(b['id'], b['brew_count'], b['used_g']) for b in bean_list]
     stock_ver = hashlib.sha256(str(stock).encode()).hexdigest()[:16]
@@ -1040,13 +1052,14 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
     latte_ver = f"{l_agg['c']}:{l_agg['mx']}:{l_agg['lk']}:{l_agg['pend']}"
     now_ms = int(time.time() * 1000)
     pending_dose = None
-    for sr in db.execute('SELECT value FROM brew_state').fetchall():
-        try:
-            pd = get_pending_dose(json.loads(sr['value']), now_ms)
-            if pd and (pending_dose is None or int(pd.get('at_ms') or 0) > int(pending_dose.get('at_ms') or 0)):
-                pending_dose = pd
-        except ValueError:
-            pass
+    if sid == 0:
+        for sr in db.execute('SELECT value FROM brew_state').fetchall():
+            try:
+                pd = get_pending_dose(json.loads(sr['value']), now_ms)
+                if pd and (pending_dose is None or int(pd.get('at_ms') or 0) > int(pending_dose.get('at_ms') or 0)):
+                    pending_dose = pd
+            except ValueError:
+                pass
     return {
         'latest': dict(last) if last else None,
         'stats': {'total': agg['real_total'], 'all_total': agg['all_total'], 'liked': agg['liked'], 'beans': b_agg['c'], 'latte': l_agg['c']},
@@ -1059,15 +1072,15 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
     }
 
 
-def bootstrap(db, brew_id=None, client_id: str = '', *, db_path: str | None = None, points_cache=None):
-    b_list = list_brews(db)
-    bean_list = beans.list_beans(db, db_path=db_path)
-    st = overview(db, db_path=db_path, bean_list=bean_list)
+def bootstrap(db, brew_id=None, client_id: str = '', *, db_path: str | None = None, points_cache=None, space_id: int = 0):
+    b_list = list_brews(db, space_id=space_id)
+    bean_list = beans.list_beans(db, db_path=db_path, space_id=space_id)
+    st = overview(db, db_path=db_path, bean_list=bean_list, space_id=space_id)
     target = next((b for b in b_list if b['id'] == brew_id), None) if brew_id else None
     first = target or next((b for b in b_list if not b['practice']), b_list[0] if b_list else None)
     bean_map = {b['id']: b for b in bean_list}
     detail = brew_detail(
         db, first['id'], compact=True, client_id=client_id,
-        db_path=db_path, bean_map=bean_map, points_cache=points_cache,
+        db_path=db_path, bean_map=bean_map, points_cache=points_cache, space_id=space_id,
     ) if first else None
     return {'status': st, 'brews': b_list, 'beans': bean_list, 'detail': detail}

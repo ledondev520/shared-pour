@@ -109,12 +109,12 @@ self.addEventListener('message', event => {
 
 function isVersionedStatic(url) {
   if (!url.searchParams.has('v')) return false;
-  return /\/(bundle|app|beans|latte|coach_viz|perf_cache|share_poster)\.js$|\/style\.css$|\/favicon\.svg$/.test(url.pathname);
+  return /\/(bundle|app|beans|latte|brew_timer|space_ui|coach_viz|perf_cache|share_poster)\.js$|\/style\.css$|\/favicon\.svg$/.test(url.pathname);
 }
 
 function isVersionedMedia(url) {
   if (!url.searchParams.has('v')) return false;
-  return /\/api\/(beans\/[0-9]+\/(art|image)|comments\/[0-9]+\/(image|guide)|latte\/[0-9]+\/image)$/.test(url.pathname);
+  return /\/(?:s\/[a-z0-9-]+\/)?api\/(beans\/[0-9]+\/(art|image)|comments\/[0-9]+\/(image|guide)|latte\/[0-9]+\/image)$/.test(url.pathname);
 }
 
 self.addEventListener('fetch', event => {
@@ -128,7 +128,7 @@ self.addEventListener('fetch', event => {
   if (relPath.startsWith('v1/') || relPath.startsWith('sw.js')) return;
 
   if (req.mode === 'navigate') {
-    if (url.searchParams.has('shell') || url.searchParams.has('nocache')) return;
+    if (relPath.startsWith('s/') || url.searchParams.has('shell') || url.searchParams.has('nocache')) return;
     event.respondWith((async () => {
       const shellCache = await caches.open(SHELL_CACHE);
       const cached = await shellCache.match(SHELL_KEY);

@@ -33,10 +33,14 @@
         <path d="M16.5 14h6.5v3.75a3.25 3.25 0 0 1-6.5 0V14Z"/>
         <path d="M23 15.2h1a1.3 1.3 0 0 1 0 2.6h-1"/>
       </svg>
-      <span class="brand-text">分杯<small>SHARED POUR</small></span>
+      <span class="brand-text"><span id="brand-name">分杯</span><small id="brand-sub">SHARED POUR</small></span>
     </a>
     <div class="top-actions">
       <div id="connection" class="connection" title="打开电子秤后自动同步并记录冲煮"><span class="dot"></span><span id="connection-text">秤待机</span></div>
+      <button id="space-btn" class="space-pill" type="button" title="认领或管理我的个人咖啡吧台">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span id="space-btn-label">开吧台</span>
+      </button>
       <button id="guest-btn" class="guest-pill" type="button" aria-label="设置昵称" title="设置我的昵称">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span id="guest-label">咖友</span>
@@ -46,6 +50,17 @@
       </a>
     </div>
   </header>
+
+  <div id="space-strip" class="space-strip" hidden>
+    <div class="space-strip-inner">
+      <span id="space-strip-title" class="space-strip-title">专属手冲吧台</span>
+      <div class="space-strip-right">
+        <span id="space-strip-quota" class="space-quota-pill" hidden></span>
+        <button id="space-strip-copy" class="quiet-btn copy-btn" type="button">复制链接</button>
+        <a id="space-strip-home" class="quiet-btn copy-btn" href="../../">主吧台</a>
+      </div>
+    </div>
+  </div>
 
   <div id="live-banner" class="live-banner" hidden>
     <span class="live-dot"></span>
@@ -81,7 +96,11 @@
           <strong id="desk-live-weight">—</strong><span class="unit">g</span>
           <span id="desk-live-timer">—</span>
         </div>
-        <p id="desk-live-idle" class="live-idle-note">开秤计时即自动记杯</p>
+        <p id="desk-live-idle" class="live-idle-note">开秤自动记杯，也可无秤计时</p>
+        <button id="desk-record-btn" class="record-trigger-btn owner-only" type="button">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+          <span>无秤计时 / 记一杯</span>
+        </button>
         <button id="desk-bean-bar" class="active-bean-bar" type="button">
           <span class="active-dot"></span>
           <span id="desk-bean-label">拍豆卡 · 建立豆子库</span>
@@ -111,6 +130,10 @@
             <span class="active-dot"></span>
             <span id="active-bean-label">拍豆卡</span>
           </button>
+          <button id="mobile-record-btn" class="pill-btn record-pill owner-only" type="button" aria-label="无秤计时或记一杯">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+            <span>记一杯</span>
+          </button>
         </div>
 
         <div id="empty" class="empty empty-onboard" hidden>
@@ -122,14 +145,15 @@
             <circle cx="88" cy="48" r="14" fill="#fffef9" stroke="#385b43" stroke-width="2"/>
             <path d="M88 54c-4-2.5-5.5-5.2-4-7.3 1.4-1.8 3.3-1.2 4 .3.7-1.5 2.6-2.1 4-.3 1.5 2.1 0 4.8-4 7.3Z" fill="#e6eadf" stroke="#385b43" stroke-width="1.4"/>
           </svg>
-          <h3>开秤冲第一杯，或去拍张拉花</h3>
+          <h3 id="empty-title">开秤冲第一杯，或无秤记一杯</h3>
           <ol class="onboard-steps">
-            <li><strong>拍豆卡入库</strong><span>识别风味并给起点配方</span></li>
-            <li><strong>开秤即自动记杯</strong><span>曲线与粉量实时落盘</span></li>
-            <li><strong>品鉴与拉花点评</strong><span>直指问题、给下杯动作</span></li>
+            <li><strong>无秤网页计时</strong><span>分段记水量，照样出冲煮曲线</span></li>
+            <li><strong>拍豆卡入库</strong><span>自动识风味、给起点配方与余量</span></li>
+            <li><strong>品鉴与拉花点评</strong><span>直指问题、给下杯动作与分享图卡</span></li>
           </ol>
           <div class="empty-btns">
-            <button id="empty-scan-btn" class="primary" type="button">拍第一张豆卡</button>
+            <button id="empty-record-btn" class="primary owner-only" type="button">无秤计时 / 记第一杯</button>
+            <button id="empty-scan-btn" class="quiet-btn owner-only" type="button">拍第一张豆卡</button>
             <button id="empty-latte-btn" class="quiet-btn" type="button">去拉花照片墙</button>
           </div>
         </div>
@@ -276,7 +300,10 @@
                 <label>水温 / °C<input id="temp" type="number" min="50" max="100" step="0.5" placeholder="92"></label>
               </div>
               <label>冲煮备注<textarea id="notes" maxlength="2000" rows="2" placeholder="滤杯、注水手法或其他记录"></textarea></label>
-              <button id="save" type="submit" class="primary">保存参数</button>
+              <div class="notes-form-actions">
+                <button id="save" type="submit" class="primary">保存参数</button>
+                <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除此手录记录</button>
+              </div>
             </form>
           </details>
         </article>
@@ -485,6 +512,157 @@
         <button id="weight-save-btn" class="primary" type="submit">保存克重</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div id="timer-sheet-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet timer-sheet" role="dialog" aria-modal="true" aria-label="无秤计时与录杯">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3>记一杯手冲</h3>
+      <button id="timer-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="timer-sheet-body">
+      <div class="tm-mode-tabs" role="tablist">
+        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时冲煮</button>
+        <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">10 秒补录</button>
+      </div>
+
+      <div class="tm-shared-params">
+        <label class="tm-field-bean">豆子<select id="tm-bean-select"></select></label>
+        <label>粉量 / g<input id="tm-dose" type="number" inputmode="decimal" min="1" max="200" step="0.1" value="15"></label>
+        <label>水温 / °C<input id="tm-temp" type="number" inputmode="decimal" min="50" max="100" step="0.5" value="92"></label>
+      </div>
+
+      <div id="tm-live-panel" class="tm-live-panel">
+        <div class="tm-ring-wrap">
+          <svg class="tm-ring-svg" viewBox="0 0 200 200" aria-hidden="true">
+            <circle cx="100" cy="100" r="82" class="tm-ring-track"/>
+            <circle cx="100" cy="100" r="82" class="tm-ring-ticks"/>
+            <circle id="tm-ring-progress" cx="100" cy="100" r="82" class="tm-ring-arc" transform="rotate(-90 100 100)"/>
+          </svg>
+          <div class="tm-ring-center">
+            <strong id="tm-clock">0:00</strong>
+            <span id="tm-water-now" class="tm-water-now">0 g</span>
+            <span id="tm-phase-label" class="tm-phase-label">准备就绪</span>
+          </div>
+        </div>
+
+        <div id="tm-guide-box" class="tm-guide-box" hidden></div>
+
+        <div id="tm-stage-ctrl" class="tm-stage-ctrl">
+          <span class="tm-stage-lbl">本段累计水量 (g)</span>
+          <div class="tm-stepper">
+            <button class="quiet-btn tm-step-btn" type="button" data-delta="-10">-10</button>
+            <input id="tm-stage-g" type="number" inputmode="decimal" min="5" max="2000" step="1" value="48" aria-label="本段累计水量">
+            <button class="quiet-btn tm-step-btn" type="button" data-delta="10">+10</button>
+            <button class="quiet-btn tm-step-btn" type="button" data-delta="20">+20</button>
+          </div>
+        </div>
+
+        <div id="tm-stage-list" class="tm-stage-list"></div>
+
+        <label class="tm-note-label">短备注（选填）<input id="tm-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨、三段式"></label>
+
+        <div class="tm-action-row">
+          <button id="tm-start-btn" class="primary tm-main-btn" type="button">开始计时</button>
+          <button id="tm-stage-btn" class="primary tm-main-btn" type="button" hidden>记这一段</button>
+          <button id="tm-finish-btn" class="tm-finish-btn" type="button" hidden>冲完收杯</button>
+          <button id="tm-reset-btn" class="quiet-btn tm-reset-btn" type="button" hidden>重置</button>
+        </div>
+      </div>
+
+      <form id="tm-quick-panel" class="tm-quick-panel" hidden>
+        <div class="tm-quick-grid">
+          <label>总注水量 / g<input id="qk-water" type="number" inputmode="decimal" min="30" max="2000" step="1" value="240" required></label>
+          <label>时长（分）<input id="qk-min" type="number" inputmode="numeric" min="0" max="15" step="1" value="2" required></label>
+          <label>时长（秒）<input id="qk-sec" type="number" inputmode="numeric" min="0" max="59" step="1" value="20" required></label>
+        </div>
+        <div class="tm-preset-wrap">
+          <span class="guest-claim-title">注水节奏</span>
+          <div id="qk-preset-row" class="tm-preset-row"></div>
+        </div>
+        <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
+        <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="space-claim-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-label="认领我的专属吧台">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3>开一间我的吧台</h3>
+      <button id="space-claim-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form id="space-claim-form" class="guest-form">
+      <p class="guest-hint">每人可免费认领 1 间专属咖啡吧台：无需电子秤也能网页计时、管豆库、晒拉花墙，每日享 16 次免费 AI 点评，发链接给朋友即可免登录共饮品鉴。</p>
+      <label>吧台名称<input id="sp-title" type="text" maxlength="30" required placeholder="例如：阿明的手冲角"></label>
+      <label>专属网址代号（3–24位小写字母、数字或连字符）
+        <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" placeholder="例如：aming-bar">
+      </label>
+      <p class="sp-url-preview">专属入口：<code id="sp-slug-preview"></code></p>
+      <label>吧主管理口令（4–40位，换手机时找回管理权）
+        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="设置一个好记的口令">
+      </label>
+      <label>吧台简介（选填）<input id="sp-subtitle" type="text" maxlength="80" placeholder="例如：日常 V60 手冲与拉花练习本"></label>
+      <p id="sp-claim-error" class="form-error" role="alert"></p>
+      <div class="guest-actions">
+        <button id="sp-claim-submit" class="primary" type="submit">免费认领并进入我的吧台</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="space-manage-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-labelledby="sp-manage-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3 id="sp-manage-title">吧台管理</h3>
+      <button id="space-manage-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div id="sp-owner-panel" class="guest-form" hidden>
+      <div class="sp-share-box">
+        <span class="guest-claim-title">发给朋友一起看曲线、写品鉴（朋友免登录）</span>
+        <div class="sp-share-row">
+          <input id="sp-share-url" type="text" readonly aria-label="吧台分享链接">
+          <button id="sp-share-copy-btn" class="primary copy-btn" type="button">复制链接</button>
+        </div>
+      </div>
+      <div class="sp-quota-box">
+        <span id="sp-quota-text" class="guest-claim-title"></span>
+        <progress id="sp-quota-bar" class="quota-progress" max="16" value="0"></progress>
+        <p class="guest-hint">额度次日自动恢复；额度用完后无秤计时、录杯、豆库与分享图卡仍免费使用。</p>
+      </div>
+      <form id="sp-edit-form" class="sp-edit-form">
+        <label>吧台名称<input id="sp-edit-title" type="text" maxlength="30" required></label>
+        <label>吧台简介<input id="sp-edit-subtitle" type="text" maxlength="80" placeholder="写一句吧台介绍"></label>
+        <p id="sp-manage-error" class="form-error" role="alert"></p>
+        <button id="sp-edit-submit" class="primary" type="submit">保存吧台信息</button>
+      </form>
+      <a id="sp-manage-home-link" class="quiet-btn sp-home-btn" href="../../">切换到公共主吧台</a>
+    </div>
+
+    <div id="sp-unlock-panel" class="guest-form" hidden>
+      <p class="guest-hint">当前为朋友共饮模式（可免费看曲线、标口味、写品鉴与保存分享图卡）。如果你是吧主，输入认领口令即可解锁编辑权限。</p>
+      <form id="sp-unlock-form" class="sp-edit-form">
+        <label>吧主口令<input id="sp-unlock-pass" type="password" minlength="4" maxlength="40" required autocomplete="current-password" placeholder="输入认领时设置的管理口令"></label>
+        <p id="sp-unlock-error" class="form-error" role="alert"></p>
+        <button id="sp-unlock-submit" class="primary" type="submit">解锁吧主权限</button>
+      </form>
+      <div class="sp-unlock-footer">
+        <button id="sp-unlock-claim-btn" class="quiet-btn" type="button">我也要开一间吧台</button>
+        <a class="quiet-btn" href="../../">去主吧台看看</a>
+      </div>
+    </div>
   </div>
 </div>
 

@@ -11,7 +11,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from server import beans, cache_media, decisions, usage_ledger
+from server import beans, cache_media, decisions, spaces, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_GEMINI_ENDPOINT,
@@ -98,10 +98,17 @@ def save_comment_media(db_path: str, comment_id: int, raw: bytes, ext: str, suff
     cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def resolve_comment_media_path(db, db_path: str, comment_id: int, kind: str = "image") -> tuple[Path, str]:
+def resolve_comment_media_path(db, db_path: str, comment_id: int, kind: str = "image", *,
+                               space_id: int | None = None) -> tuple[Path, str]:
     col = "guide_ext" if kind == "guide" else "image_ext"
     suffix = "-guide" if kind == "guide" else ""
-    row = db.execute(f"SELECT {col} FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
+    if space_id is None:
+        row = db.execute(f"SELECT {col} FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
+    else:
+        row = db.execute(
+            f"SELECT c.{col} FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE c.id=? AND b.space_id=?",
+            (comment_id, int(space_id)),
+        ).fetchone()
     if not row or not row[col]:
         raise LookupError("media not found")
     ext = row[col]
@@ -348,11 +355,14 @@ class CommentCoach:
                 return "pending"
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
-                row = db.execute("SELECT id FROM brew_comments WHERE id=? AND brew_id=?",
-                                 (comment_id, brew_id)).fetchone()
+                row = db.execute(
+                    "SELECT c.id, b.space_id FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE c.id=? AND c.brew_id=?",
+                    (comment_id, brew_id),
+                ).fetchone()
                 if not row:
                     raise LookupError("comment not found")
                 _consume_daily_quota(db, self.max_per_day)
+                spaces.consume_space_ai_quota(db, int(row["space_id"] or 0))
                 with db:
                     db.execute("UPDATE brew_comments SET ai_reply_status='pending', ai_reply_ms=? WHERE id=?",
                                (now, comment_id))
@@ -401,12 +411,12 @@ class CommentCoach:
                 if crow["image_ext"]:
                     img_bytes, img_mime = read_comment_media(db, self.store.path, comment_id, "image")
                 matched_bean_id = None
-                brow = db.execute("SELECT bean_id, bean FROM brews WHERE id=?", (brew_id,)).fetchone()
+                brow = db.execute("SELECT bean_id, bean, space_id FROM brews WHERE id=?", (brew_id,)).fetchone()
                 if brow and brow["bean_id"]:
                     matched_bean_id = int(brow["bean_id"])
                 elif brow and brow["bean"]:
-                    hit = db.execute("SELECT id FROM beans WHERE LOWER(TRIM(name))=LOWER(TRIM(?)) ORDER BY active DESC, id DESC LIMIT 1",
-                                     (brow["bean"],)).fetchone()
+                    hit = db.execute("SELECT id FROM beans WHERE space_id=? AND LOWER(TRIM(name))=LOWER(TRIM(?)) ORDER BY active DESC, id DESC LIMIT 1",
+                                     (int(brow["space_id"] or 0), brow["bean"])).fetchone()
                     if hit:
                         matched_bean_id = int(hit["id"])
                 if matched_bean_id and not ctx["current_brew"].get("bean_card"):

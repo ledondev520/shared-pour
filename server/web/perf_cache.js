@@ -4,9 +4,11 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const AUTHOR_KEY = 'coffee_notebook_author';
 const GUEST_ID_KEY = 'coffee_notebook_client_id';
 const MY_COMMENTS_KEY = 'coffee_notebook_my_comments';
-const BOOT_CACHE_KEY = 'coffee_notebook_boot_v2';
+const _SPACE_SCOPE = (location.pathname || '/').replace(/\/+$/, '') || '/';
+const _IS_SUB_SPACE = location.pathname.includes('/s/');
+const BOOT_CACHE_KEY = 'coffee_notebook_boot_v2:' + _SPACE_SCOPE;
 const LEGACY_BOOT_KEY = 'coffee_notebook_boot_v1';
-const DETAIL_LS_KEY = 'coffee_notebook_details_v1';
+const DETAIL_LS_KEY = 'coffee_notebook_details_v1:' + _SPACE_SCOPE;
 const IDB_NAME = 'coffee_notebook_cache_v1';
 const IDB_STORE = 'details';
 const RAM_DETAIL_MAX = 30;
@@ -316,7 +318,7 @@ function scheduleBootSnapshotSave(getter) {
 
 function readBootSnapshot(targetBrewId) {
   try {
-    const raw = localStorage.getItem(BOOT_CACHE_KEY) || localStorage.getItem(LEGACY_BOOT_KEY);
+    const raw = localStorage.getItem(BOOT_CACHE_KEY) || (!_IS_SUB_SPACE ? localStorage.getItem(LEGACY_BOOT_KEY) : null);
     if (!raw) return null;
     const snap = JSON.parse(raw);
     if (!snap || !snap.status || (Date.now() - (snap.saved_ms || 0)) > SNAP_TTL_MS) return null;
@@ -437,7 +439,7 @@ function purgeAuthCaches() {
 }
 
 function registerAppServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
+  if (!('serviceWorker' in navigator) || _IS_SUB_SPACE) return;
   if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
   const doReg = () => {
     navigator.serviceWorker.register('./sw.js', {scope: './'}).catch(() => {});

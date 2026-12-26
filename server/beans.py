@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from server import cache_media, decisions, usage_ledger
+from server import cache_media, decisions, spaces, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_SOL_MODEL,
@@ -23,6 +23,10 @@ from server.ai_review import (
 
 MAX_IMAGE_BYTES = 1_000_000
 DATA_URL_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)\Z", re.I)
+RE_BEAN_ID = re.compile(r"/api/beans/([1-9][0-9]*)\Z")
+RE_BEAN_ACTIVATE = re.compile(r"/api/beans/([1-9][0-9]*)/activate\Z")
+RE_BEAN_ANALYZE = re.compile(r"/api/beans/([1-9][0-9]*)/analyze\Z")
+RE_BEAN_ILLUSTRATE = re.compile(r"/api/beans/([1-9][0-9]*)/illustrate\Z")
 
 BEAN_SYSTEM_PROMPT = """你是一位经验丰富的精品手冲咖啡师。用户会拍一张咖啡豆卡片、豆袋正面或背面信息图给你。
 请先准确识别图片上的真实信息，再结合这支豆子的产区、处理法与烘焙度，给出一套新手也能直接照着冲的 V60 手冲起始配方。
@@ -175,8 +179,11 @@ def save_image(db_path: str, bean_id: int, raw: bytes, ext: str) -> None:
     cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
 
 
-def resolve_image_path(db, db_path: str, bean_id: int) -> tuple[Path, str]:
-    row = db.execute("SELECT image_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
+def resolve_image_path(db, db_path: str, bean_id: int, *, space_id: int | None = None) -> tuple[Path, str]:
+    if space_id is None:
+        row = db.execute("SELECT image_ext FROM beans WHERE id=?", (bean_id,)).fetchone()
+    else:
+        row = db.execute("SELECT image_ext FROM beans WHERE id=? AND space_id=?", (bean_id, int(space_id))).fetchone()
     if not row or not row["image_ext"]:
         raise LookupError("image not found")
     ext = row["image_ext"]
@@ -264,36 +271,45 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | No
     }
 
 
-def _bean_usage_map(db, bean_id=None) -> dict[int, tuple[int, float]]:
-    where = "bean_id IS NOT NULL" if bean_id is None else "bean_id=?"
+def _bean_usage_map(db, bean_id=None, *, space_id: int | None = None) -> dict[int, tuple[int, float]]:
+    if bean_id is not None:
+        cond, params = "bean_id=?", (bean_id,)
+    elif space_id is not None:
+        cond, params = "bean_id IS NOT NULL AND space_id=?", (int(space_id),)
+    else:
+        cond, params = "bean_id IS NOT NULL", ()
     return {
         r["bean_id"]: (r["cnt"], float(r["used_g"] or 0.0))
         for r in db.execute(
             "SELECT bean_id, count(*) AS cnt, COALESCE(SUM(COALESCE(dose_g, 0)), 0) AS used_g "
-            f"FROM brews WHERE {where} AND duration_ms >= 15000 AND final_cg > 0 GROUP BY bean_id",
-            () if bean_id is None else (bean_id,),
+            f"FROM brews WHERE {cond} AND duration_ms >= 15000 AND final_cg > 0 GROUP BY bean_id",
+            params,
         )
     }
 
 
-def list_beans(db, db_path: str | None = None) -> list[dict]:
-    usage = _bean_usage_map(db)
+def list_beans(db, db_path: str | None = None, *, space_id: int = 0) -> list[dict]:
+    sid = int(space_id)
+    usage = _bean_usage_map(db, space_id=sid)
     return [
         public_bean(r, *usage.get(r["id"], (0, 0.0)), db_path=db_path)
-        for r in db.execute("SELECT * FROM beans ORDER BY active DESC, updated_ms DESC, id DESC LIMIT 100")
+        for r in db.execute("SELECT * FROM beans WHERE space_id=? ORDER BY active DESC, updated_ms DESC, id DESC LIMIT 100", (sid,))
     ]
 
 
-def get_bean(db, bean_id: int, db_path: str | None = None) -> dict:
-    row = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
+def get_bean(db, bean_id: int, db_path: str | None = None, *, space_id: int | None = None) -> dict:
+    if space_id is None:
+        row = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
+    else:
+        row = db.execute("SELECT * FROM beans WHERE id=? AND space_id=?", (bean_id, int(space_id))).fetchone()
     if not row:
         raise LookupError("bean not found")
     usage = _bean_usage_map(db, bean_id)
     return public_bean(row, *usage.get(bean_id, (0, 0.0)), db_path=db_path)
 
 
-def get_active_bean(db, db_path: str | None = None) -> dict | None:
-    row = db.execute("SELECT id FROM beans WHERE active=1 ORDER BY updated_ms DESC LIMIT 1").fetchone()
+def get_active_bean(db, db_path: str | None = None, *, space_id: int = 0) -> dict | None:
+    row = db.execute("SELECT id FROM beans WHERE space_id=? AND active=1 ORDER BY updated_ms DESC LIMIT 1", (int(space_id),)).fetchone()
     return get_bean(db, row["id"], db_path=db_path) if row else None
 
 
@@ -335,10 +351,11 @@ def _clean_str(val, max_len: int) -> str:
     return s
 
 
-def create_bean(db, db_path: str, payload: dict) -> tuple[dict, bool]:
+def create_bean(db, db_path: str, payload: dict, *, space_id: int = 0) -> tuple[dict, bool]:
     """Create a bean entry (with optional compressed card image). Returns (bean_dict, has_image)."""
     if not isinstance(payload, dict):
         raise ValueError("参数格式不正确")
+    sid = int(space_id)
     img_data = payload.get("image_data")
     raw_img, ext = (decode_image_data(img_data) if img_data else (None, ""))
     if raw_img:
@@ -362,24 +379,25 @@ def create_bean(db, db_path: str, payload: dict) -> tuple[dict, bool]:
     now = time.time_ns() // 1_000_000
     with db:
         if set_active:
-            db.execute("UPDATE beans SET active=0 WHERE active=1")
+            db.execute("UPDATE beans SET active=0 WHERE space_id=? AND active=1", (sid,))
         bean_id = db.execute(
             """INSERT INTO beans(
                 name, roaster, origin, variety, process, roast_level, roast_date, notes, weight_g,
-                image_ext, ai_status, active, created_ms, updated_ms
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                image_ext, ai_status, active, created_ms, updated_ms, space_id
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (name, roaster, origin, variety, process, roast_level, roast_date, notes, weight_g,
-             ext, "idle", int(set_active), now, now),
+             ext, "idle", int(set_active), now, now, sid),
         ).lastrowid
     if raw_img:
         save_image(db_path, bean_id, raw_img, ext)
-    return get_bean(db, bean_id, db_path=db_path), bool(raw_img)
+    return get_bean(db, bean_id, db_path=db_path, space_id=sid), bool(raw_img)
 
 
-def update_bean(db, db_path: str, bean_id: int, payload: dict) -> tuple[dict, bool]:
+def update_bean(db, db_path: str, bean_id: int, payload: dict, *, space_id: int = 0) -> tuple[dict, bool]:
     if not isinstance(payload, dict) or not payload:
         raise ValueError("参数格式不正确")
-    existing = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
+    sid = int(space_id)
+    existing = db.execute("SELECT * FROM beans WHERE id=? AND space_id=?", (bean_id, sid)).fetchone()
     if not existing:
         raise LookupError("bean not found")
     allowed = {"name", "roaster", "origin", "variety", "process", "roast_level", "roast_date", "notes", "weight_g", "active", "image_data", "show_art"}
@@ -416,28 +434,29 @@ def update_bean(db, db_path: str, bean_id: int, payload: dict) -> tuple[dict, bo
     updates["updated_ms"] = now
     with db:
         if payload.get("active") is True:
-            db.execute("UPDATE beans SET active=0 WHERE active=1")
+            db.execute("UPDATE beans SET active=0 WHERE space_id=? AND active=1", (sid,))
             updates["active"] = 1
         elif payload.get("active") is False:
             updates["active"] = 0
         cols = ",".join(f"{k}=?" for k in updates)
-        db.execute(f"UPDATE beans SET {cols} WHERE id=?", (*updates.values(), bean_id))
+        db.execute(f"UPDATE beans SET {cols} WHERE id=? AND space_id=?", (*updates.values(), bean_id, sid))
         if "name" in updates and updates["name"]:
-            db.execute("UPDATE brews SET bean=? WHERE bean_id=? AND (bean='' OR bean=?)",
-                       (updates["name"], bean_id, existing["name"]))
+            db.execute("UPDATE brews SET bean=? WHERE bean_id=? AND space_id=? AND (bean='' OR bean=?)",
+                       (updates["name"], bean_id, sid, existing["name"]))
     if raw_img:
         save_image(db_path, bean_id, raw_img, ext)
-    return get_bean(db, bean_id, db_path=db_path), new_img
+    return get_bean(db, bean_id, db_path=db_path, space_id=sid), new_img
 
 
-def activate_bean(db, bean_id: int, db_path: str | None = None) -> dict:
-    if not db.execute("SELECT 1 FROM beans WHERE id=?", (bean_id,)).fetchone():
+def activate_bean(db, bean_id: int, db_path: str | None = None, *, space_id: int = 0) -> dict:
+    sid = int(space_id)
+    if not db.execute("SELECT 1 FROM beans WHERE id=? AND space_id=?", (bean_id, sid)).fetchone():
         raise LookupError("bean not found")
     now = time.time_ns() // 1_000_000
     with db:
-        db.execute("UPDATE beans SET active=0 WHERE active=1")
-        db.execute("UPDATE beans SET active=1, updated_ms=? WHERE id=?", (now, bean_id))
-    return get_bean(db, bean_id, db_path=db_path)
+        db.execute("UPDATE beans SET active=0 WHERE space_id=? AND active=1", (sid,))
+        db.execute("UPDATE beans SET active=1, updated_ms=? WHERE id=? AND space_id=?", (now, bean_id, sid))
+    return get_bean(db, bean_id, db_path=db_path, space_id=sid)
 
 
 def call_openai_bean_analysis(
@@ -549,7 +568,7 @@ class BeanAnalyzer:
             now = time.time_ns() // 1_000_000
             day = _today_cn()
             with closing(self.store.connect()) as db:
-                row = db.execute("SELECT id, ai_status, updated_ms FROM beans WHERE id=?", (bean_id,)).fetchone()
+                row = db.execute("SELECT id, ai_status, updated_ms, space_id FROM beans WHERE id=?", (bean_id,)).fetchone()
                 if not row:
                     raise LookupError("bean not found")
                 if row["ai_status"] == "pending" and now - int(row["updated_ms"] or 0) <= STALE_PENDING_MS:
@@ -558,6 +577,7 @@ class BeanAnalyzer:
                     used_row = db.execute("SELECT count FROM ai_daily_usage WHERE day=?", (day,)).fetchone()
                     if (used_row["count"] if used_row else 0) >= self.max_per_day:
                         raise PermissionError(f"今日 AI 调用次数已达上限（{self.max_per_day} 次），明天再试")
+                spaces.consume_space_ai_quota(db, int(row["space_id"] or 0))
                 with db:
                     db.execute("UPDATE beans SET ai_status='pending', ai_error='', updated_ms=? WHERE id=?",
                                (now, bean_id))
@@ -673,6 +693,8 @@ class BeanAnalyzer:
             logging.info("Bean analysis ready for bean %d (%s)", bean_id, vals["name"])
             if self.on_ready:
                 try:
+                    self.on_ready(int(cur["space_id"] or 0))
+                except TypeError:
                     self.on_ready()
                 except Exception:
                     logging.warning("Bean post-analysis hook failed for bean %d", bean_id)
@@ -695,3 +717,89 @@ class BeanAnalyzer:
         finally:
             with self._lock:
                 self._inflight.discard(bean_id)
+
+
+def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
+                bean_analyzer, bean_illustrator, schedule_advisor) -> dict | None:
+    """Dispatch POST /api/beans* mutations with space isolation & owner checks."""
+    sid = int(space_id)
+    if route == "/api/beans":
+        spaces.require_owner(sid, is_owner, "仅吧主可以添加豆子")
+        with closing(store.connect()) as db:
+            bean, has_img = create_bean(db, store.path, body, space_id=sid)
+        store.bump()
+        scheduled_ocr = False
+        if (has_img or (isinstance(body, dict) and body.get("analyze", True))) and bean_analyzer and bean_analyzer.enabled:
+            try:
+                bean_analyzer.schedule(bean["id"])
+                scheduled_ocr = True
+            except PermissionError:
+                pass
+        if not scheduled_ocr:
+            schedule_advisor(space_id=sid)
+        with closing(store.connect()) as db:
+            res = get_bean(db, bean["id"], db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
+        return res
+
+    m = RE_BEAN_ID.fullmatch(route)
+    if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以编辑豆子")
+        bean_id = int(m.group(1))
+        with closing(store.connect()) as db:
+            _, new_img = update_bean(db, store.path, bean_id, body, space_id=sid)
+        store.bump()
+        scheduled_ocr = False
+        if new_img and bean_analyzer and bean_analyzer.enabled:
+            try:
+                bean_analyzer.schedule(bean_id)
+                scheduled_ocr = True
+            except PermissionError:
+                pass
+        if not scheduled_ocr and isinstance(body, dict) and (set(body) & {"weight_g", "roast_date", "name", "roast_level", "notes", "active"}):
+            schedule_advisor(space_id=sid)
+        with closing(store.connect()) as db:
+            res = get_bean(db, bean_id, db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
+        return res
+
+    m = RE_BEAN_ACTIVATE.fullmatch(route)
+    if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以切换当前豆子")
+        bean_id = int(m.group(1))
+        with closing(store.connect()) as db:
+            res = activate_bean(db, bean_id, db_path=store.path, space_id=sid)
+            store.bump()
+            res["_versions"] = store.current_versions(db, space_id=sid)
+        schedule_advisor(space_id=sid)
+        return res
+
+    m = RE_BEAN_ANALYZE.fullmatch(route)
+    if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以识别豆卡")
+        bean_id = int(m.group(1))
+        if not bean_analyzer or not bean_analyzer.enabled:
+            raise RuntimeError("AI 识卡尚未启用")
+        with closing(store.connect()) as db:
+            get_bean(db, bean_id, space_id=sid)
+        bean_analyzer.schedule(bean_id)
+        with closing(store.connect()) as db:
+            res = get_bean(db, bean_id, db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
+        return res
+
+    m = RE_BEAN_ILLUSTRATE.fullmatch(route)
+    if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以生成豆卡插画")
+        bean_id = int(m.group(1))
+        if not bean_illustrator or not bean_illustrator.enabled:
+            raise RuntimeError("AI 手绘插画尚未启用")
+        with closing(store.connect()) as db:
+            get_bean(db, bean_id, space_id=sid)
+        bean_illustrator.schedule(bean_id)
+        with closing(store.connect()) as db:
+            res = get_bean(db, bean_id, db_path=store.path, space_id=sid)
+            res["_versions"] = store.current_versions(db, space_id=sid)
+        return res
+
+    return None

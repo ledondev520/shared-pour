@@ -11,6 +11,7 @@ function rememberMyComment(id) {
 function canDeleteComment(c) {
   if (!c || c._optimistic) return false;
   if (c.is_mine || myCommentIds.has(c.id)) return true;
+  if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return false;
   const saved = (localStorage.getItem(AUTHOR_KEY) || '').trim();
   const mine = new Set([guestInfo.name, saved, guestName].filter(Boolean));
   return Boolean(c.author && mine.has(c.author));
@@ -333,6 +334,7 @@ function renderStatus(data) {
     if ($('guest-label')) $('guest-label').textContent = guestName;
   }
   renderActiveBeanPills(data.active_bean);
+  if (typeof applySpaceStatus === 'function') applySpaceStatus(data);
   pollDelayMs = (online || data.running_brew_id || data.pending_ai || detailIsPending(current)) ? 1200 : 25000;
 }
 
@@ -752,10 +754,13 @@ function updateDetailHeader(data) {
     }
   }
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
-  const metaBits = [date(data.started_ms), (data.practice ? '练习 · ' : '') + statusText(data)];
+  const srcLabel = data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : '');
+  const metaBits = [date(data.started_ms), srcLabel || ((data.practice ? '练习 · ' : '') + statusText(data))];
   if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
   if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
   $('brew-status').textContent = metaBits.join(' · ');
+  const delBtn = $('brew-delete-btn');
+  if (delBtn) delBtn.hidden = !(data.source && data.source !== 'scale');
   const chip = $('brew-bean-chip'), bc = resolveBeanForBrew(data);
   if (bc) {
     const parts = [bc.roast_level, bc.process, bc.notes].filter(Boolean);
@@ -912,6 +917,40 @@ $('notes-form').addEventListener('submit', async e => {
     button.disabled = false;
     endMutation();
     if (syncAfter) syncState({wait: 0});
+  }
+});
+
+$('brew-delete-btn')?.addEventListener('click', async () => {
+  if (!current || current._partial || !current.source || current.source === 'scale') return;
+  if (!confirm('确定删除这条手录冲煮记录吗？删除后无法恢复。')) return;
+  const id = current.id;
+  const btn = $('brew-delete-btn');
+  btn.disabled = true;
+  beginMutation();
+  try {
+    const res = await api(`/api/brews/${id}/delete`, {});
+    if (res._versions) applyReturnedVersions(res._versions);
+    detailCache.delete(id);
+    deletePersistedDetail(id);
+    brews = brews.filter(b => b.id !== id);
+    const realCount = brews.filter(b => !b.practice).length;
+    if ($('total-count')) $('total-count').textContent = String(realCount);
+    if (lastStatus && lastStatus.stats) lastStatus.stats.total = realCount;
+    current = null;
+    dirty = false;
+    lastVersions.beans = '';
+    renderList();
+    const nextVis = visibleBrews();
+    if (nextVis.length) await selectBrew(nextVis[0].id);
+    else $('detail').hidden = true;
+    persistCurrentSnapshot();
+    toast('已删除记录');
+  } catch (err) {
+    toast(err.message || '删除失败');
+  } finally {
+    btn.disabled = false;
+    endMutation();
+    syncState({wait: 0});
   }
 });
 
