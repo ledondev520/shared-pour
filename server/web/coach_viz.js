@@ -3,7 +3,10 @@ let showGhostCurve = true;
 let pacerTimer = 0;
 let _chartScene = null;
 let _openPacerFn = null;
+let _highlightVizSegFn = null;
 let _heroPrimaryAction = null;
+let _activePhaseKey = '';
+let _activePhaseBand = null;
 const _timelineCache = new WeakMap();
 
 function getSmoothedFlow(rawPoints) {
@@ -97,7 +100,8 @@ function drawChart(fast = false) {
   const width = Math.max(280, svg.clientWidth || _chartScene?.width || 320);
   const height = width < 420 ? 156 : 216;
   const lastPt = points.length ? points[points.length - 1] : null;
-  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tl.length}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}`;
+  const bandKey = _activePhaseBand ? `${_activePhaseBand.startMs}-${_activePhaseBand.endMs}` : '';
+  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tl.length}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}:${bandKey}`;
   if (_chartScene && _chartScene.key === sceneKey) {
     updateChartCursor(limit);
     return;
@@ -128,6 +132,12 @@ function drawChart(fast = false) {
 
   let markup = `<defs><clipPath id="chart-clip"><rect id="chart-clip-rect" x="0" y="0" width="${width}" height="${height}"/></clipPath>`
     + `<linearGradient id="chart-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#385b43" stop-opacity="0.18"/><stop offset="100%" stop-color="#385b43" stop-opacity="0.01"/></linearGradient></defs>`;
+  if (_activePhaseBand) {
+    const bx1 = Math.max(left, Math.min(width - right, x(_activePhaseBand.startMs)));
+    const bx2 = Math.max(bx1 + 6, Math.min(width - right, x(_activePhaseBand.endMs)));
+    markup += `<rect x="${bx1.toFixed(1)}" y="${top}" width="${(bx2 - bx1).toFixed(1)}" height="${(height - top - bottom).toFixed(1)}" rx="5" fill="#385b43" opacity="0.09"/>`;
+    markup += `<text x="${((bx1 + bx2) / 2).toFixed(1)}" y="${top + 11}" text-anchor="middle" fill="#385b43" font-size="10" font-weight="600">${_activePhaseBand.label || ''}</text>`;
+  }
   for (let i = 0; i <= 4; i++) {
     const v = min + vSpan * i / 4;
     const yy = y(v);
@@ -145,16 +155,22 @@ function drawChart(fast = false) {
     markup += `<path d="${gpath}" fill="none" stroke="#c27d38" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" opacity="0.88"/>`;
     const marks = ghost.filter(g => g.mark);
     const dense = marks.length > 5;
+    let lastLblX = -999, lastLblY = -999;
     marks.forEach((g, idx) => {
       const gx = x(g.t * 1000), gy = y(g.v);
       markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#f8f6ef" stroke-width="1.3"/>`;
-      if (!dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1) {
-        const isLast = idx === marks.length - 1;
-        const nearRight = isLast || gx > width - 62;
-        const tx = nearRight ? Math.max(left + 26, gx - 8) : Math.min(width - 34, gx + 5);
-        const ty = isLast ? Math.max(top + 11, gy - 10) : Math.max(top + 11, gy - 8);
-        const anchor = nearRight ? 'end' : 'start';
-        markup += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="#9a5c1f" stroke="#f8f6ef" stroke-width="3.2" paint-order="stroke" font-size="10" font-weight="600">${g.mark}</text>`;
+      const keep = !dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1;
+      if (keep) {
+        const isFirst = idx === 0;
+        const placeLeft = !isFirst && (metric === 'w' || idx === marks.length - 1 || gx > width - 68);
+        const tx = placeLeft ? Math.max(left + 32, gx - 7) : Math.min(width - 34, gx + 6);
+        const ty = Math.max(top + 12, gy - 10);
+        const anchor = placeLeft ? 'end' : 'start';
+        if (Math.abs(tx - lastLblX) >= 34 || Math.abs(ty - lastLblY) >= 16) {
+          markup += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="#9a5c1f" stroke="#f8f6ef" stroke-width="4" paint-order="stroke" font-size="10" font-weight="600">${g.mark}</text>`;
+          lastLblX = tx;
+          lastLblY = ty;
+        }
       }
     });
   }
@@ -183,10 +199,45 @@ function drawChart(fast = false) {
   svg.innerHTML = markup;
   svg.setAttribute('aria-label', `${metric === 'w' ? '重量' : '流速'}曲线，共 ${points.length} 点`);
   _chartScene = {
-    key: sceneKey, brewId: current.id, metric, width, height, pts: points, xs, ys, ghost,
+    key: sceneKey, brewId: current.id, metric, width, height, left, right, xmax, pts: points, xs, ys, ghost,
     clipRect: $('chart-clip-rect'), curLine: $('chart-cur-line'), curDot: $('chart-cur-dot'),
   };
   updateChartCursor(limit);
+}
+
+function scrubChartByClientX(clientX) {
+  const sc = _chartScene, svg = $('chart');
+  if (!sc || !svg || !current) return;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+  const svgX = ((clientX - rect.left) / rect.width) * sc.width;
+  const xSpan = Math.max(1, sc.width - sc.left - sc.right);
+  const frac = Math.max(0, Math.min(1, (svgX - sc.left) / xSpan));
+  const maxS = Number($('timeline')?.max || (current.duration_ms / 1000)) || 1;
+  const targetS = Math.max(0, Math.min(maxS, (frac * sc.xmax) / 1000));
+  pause();
+  if ($('timeline')) $('timeline').value = String(targetS.toFixed(1));
+  drawChart(true);
+}
+
+function initChartPointerScrub() {
+  const svg = $('chart');
+  if (!svg || svg.dataset.scrubBound === '1') return;
+  svg.dataset.scrubBound = '1';
+  let dragging = false;
+  svg.addEventListener('pointerdown', e => {
+    if (!_chartScene || !_chartScene.pts?.length) return;
+    dragging = true;
+    try { svg.setPointerCapture(e.pointerId); } catch {}
+    scrubChartByClientX(e.clientX);
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    scrubChartByClientX(e.clientX);
+  });
+  const endDrag = () => { dragging = false; };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
 }
 
 function stopPacer() {
@@ -225,8 +276,9 @@ function parseStepsToTimeline(steps) {
   for (let i = 0; i < steps.length; i++) {
     const s = String(steps[i] || '');
     const times = [...s.matchAll(/(\d{1,2}:\d{2})/g)].map(m => parseClockSec(m[1])).filter(v => v != null);
-    const gramsM = [...s.matchAll(/(?:累计|至|到|约)\s*(\d+(?:\.\d+)?)\s*(?:克|g)/gi)].map(m => Number(m[1]));
-    const fallbackG = gramsM.length ? gramsM[gramsM.length - 1] : ((s.match(/(\d+(?:\.\d+)?)\s*(?:克|g)(?!\/)/i) || [])[1] ? Number(s.match(/(\d+(?:\.\d+)?)\s*(?:克|g)(?!\/)/i)[1]) : 0);
+    const gramsM = [...s.matchAll(/(?:累计|至|到|约)\s*(?:约\s*)?(\d+(?:\.\d+)?)\s*(?:克|g)(?![/\s]*(?:s|秒))/gi)].map(m => Number(m[1]));
+    const fallbackM = s.match(/(\d+(?:\.\d+)?)\s*(?:克|g)(?![/\s]*(?:s|秒))/i);
+    const fallbackG = gramsM.length ? gramsM[gramsM.length - 1] : (fallbackM ? Number(fallbackM[1]) : 0);
     const targetG = Math.max(prevG, fallbackG || 0);
     if (!targetG) continue;
     const flowM = s.match(/(?:每秒|约)\s*(\d+(?:\.\d+)?)\s*(?:克|g)|(\d+(?:\.\d+)?)\s*g\/s/i);
@@ -638,6 +690,15 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
     }, 100);
   }
   function onPickSeg(idx) {
+    const seg = tl[idx];
+    if (seg && $('timeline') && current) {
+      pause();
+      const maxS = Number($('timeline').max) || (current.duration_ms / 1000);
+      const targetS = Math.min(maxS, Math.max(0, Number(seg.pour_end_s || seg.start_s || 0)));
+      _activePhaseBand = {startMs: (seg.start_s || 0) * 1000, endMs: (seg.hold_end_s || seg.pour_end_s || 0) * 1000, label: seg.label || ''};
+      $('timeline').value = String(targetS.toFixed(1));
+      drawChart(false);
+    }
     if (!stage.hidden) {
       sec = tl[idx].start_s;
       updatePacerUi();
@@ -645,6 +706,9 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
     }
     highlightSeg(idx, true);
   }
+  _highlightVizSegFn = idx => {
+    if (idx >= 0 && idx < tl.length) highlightSeg(idx, true);
+  };
 
   paceBtn.addEventListener('click', () => {
     if (!stage.hidden) {
@@ -719,17 +783,89 @@ function _tasteGlyphSvg(key) {
   return s;
 }
 
+function focusBrewPhase(phaseKey) {
+  if (!current || !current.duration_ms) return;
+  if (_activePhaseKey === phaseKey) {
+    _activePhaseKey = '';
+    _activePhaseBand = null;
+    if ($('timeline')) $('timeline').value = $('timeline').max;
+    renderHeroSvgViz(current);
+    drawChart(false);
+    return;
+  }
+  _activePhaseKey = phaseKey;
+  const totalMs = Math.max(1000, Number(current.duration_ms) || 120000);
+  const tl = getCoachingTimeline(current.ai_review);
+  let startMs = 0, endMs = totalMs, cursorS = totalMs / 1000, segIdx = -1, label = '';
+  if (phaseKey === 'bloom') {
+    label = '闷蒸段';
+    if (tl.length) {
+      startMs = (tl[0].start_s || 0) * 1000;
+      endMs = Math.max(startMs + 10000, (tl[0].hold_end_s || 40) * 1000);
+      cursorS = tl[0].pour_end_s || (endMs / 1000);
+      segIdx = 0;
+    } else {
+      startMs = 0;
+      endMs = Math.min(45000, Math.round(totalMs * 0.28));
+      cursorS = Math.round(endMs / 1000);
+    }
+  } else if (phaseKey === 'flow') {
+    label = '主注水段';
+    if (tl.length >= 2) {
+      const mid = Math.floor(tl.length / 2);
+      startMs = (tl[1].start_s || 0) * 1000;
+      endMs = (tl[Math.max(1, tl.length - 2)].hold_end_s || tl[mid].hold_end_s || 90) * 1000;
+      cursorS = tl[mid].pour_end_s || ((startMs + endMs) / 2000);
+      segIdx = mid;
+    } else {
+      startMs = Math.round(totalMs * 0.25);
+      endMs = Math.round(totalMs * 0.72);
+      cursorS = Math.round((startMs + endMs) / 2000);
+    }
+  } else {
+    label = '收尾滴滤';
+    if (tl.length) {
+      const last = tl[tl.length - 1];
+      startMs = (last.start_s || 0) * 1000;
+      endMs = Math.max(totalMs, (last.hold_end_s || 0) * 1000);
+      cursorS = Math.min(totalMs / 1000, last.pour_end_s || (totalMs * 0.85 / 1000));
+      segIdx = tl.length - 1;
+    } else {
+      startMs = Math.round(totalMs * 0.72);
+      endMs = totalMs;
+      cursorS = Math.round(totalMs * 0.88 / 1000);
+    }
+  }
+  _activePhaseBand = {startMs, endMs, label};
+  pause();
+  const maxS = Number($('timeline')?.max) || (totalMs / 1000);
+  if ($('timeline')) $('timeline').value = String(Math.min(maxS, Math.max(0, cursorS)).toFixed(1));
+  renderHeroSvgViz(current);
+  drawChart(false);
+  if (segIdx >= 0 && typeof _highlightVizSegFn === 'function') _highlightVizSegFn(segIdx);
+}
+
 function renderHeroSvgViz(data) {
   const host = $('hero-svg-viz');
   if (!host) return;
   host.replaceChildren();
   const tri = data?.ai_review?.triage;
   if (tri && tri.bloom_score != null && typeof buildScoreRingSvg === 'function') {
-    host.append(
-      buildScoreRingSvg('闷蒸', tri.bloom_score, 5),
-      buildScoreRingSvg('稳流', tri.flow_stability, 5),
-      buildScoreRingSvg('收尾', tri.finish_cleanliness, 5),
-    );
+    const items = [
+      ['bloom', '闷蒸', tri.bloom_score],
+      ['flow', '稳流', tri.flow_stability],
+      ['finish', '收尾', tri.finish_cleanliness],
+    ];
+    for (const [key, lbl, val] of items) {
+      const btn = element('button', 'ring-btn' + (_activePhaseKey === key ? ' active' : ''));
+      btn.type = 'button';
+      btn.dataset.phase = key;
+      btn.setAttribute('aria-pressed', String(_activePhaseKey === key));
+      btn.title = `点击在曲线上定位${lbl}阶段`;
+      btn.append(buildScoreRingSvg(lbl, val, 5));
+      btn.addEventListener('click', () => focusBrewPhase(key));
+      host.append(btn);
+    }
     return;
   }
   const ratioVal = (data?.dose_g && data?.final_cg > 0) ? (data.final_cg / 100 / data.dose_g) : 0;
@@ -899,6 +1035,11 @@ function renderHeroCoaching(data) {
 
 function renderReview(data) {
   _openPacerFn = null;
+  _highlightVizSegFn = null;
+  if (!data || _chartScene?.brewId !== data.id) {
+    _activePhaseKey = '';
+    _activePhaseBand = null;
+  }
   const sec = $('ai-section');
   const body = $('ai-body');
   const rerun = $('ai-rerun');
@@ -1085,3 +1226,4 @@ async function triggerReview(id) {
 
 if ($('ai-rerun')) $('ai-rerun').addEventListener('click', () => { if (current) triggerReview(current.id); });
 if ($('hero-primary-btn')) $('hero-primary-btn').addEventListener('click', () => { if (typeof _heroPrimaryAction === 'function') _heroPrimaryAction(); });
+initChartPointerScrub();

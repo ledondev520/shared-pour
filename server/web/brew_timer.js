@@ -44,18 +44,40 @@ function _targetDurationSec() {
   return 150;
 }
 
-function _suggestNextStageWater() {
+function _getTimerRecipeMarks() {
+  const b = _selectedTimerBean();
+  const steps = Array.isArray(b?.recipe?.steps) ? b.recipe.steps : [];
   const total = _targetTotalWater();
-  const lastG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
-  const idx = timerStages.length;
-  const marks = [
+  if (steps.length && typeof parseStepsToTimeline === 'function') {
+    const segs = parseStepsToTimeline(steps);
+    const rawMarks = [];
+    for (const s of segs) {
+      const g = Math.round(Number(s?.target_g || 0));
+      if (g >= 10 && (!rawMarks.length || g > rawMarks[rawMarks.length - 1])) rawMarks.push(g);
+    }
+    if (rawMarks.length) {
+      const recDose = Number(b?.recipe?.dose_g || 0);
+      const curDose = Number($('tm-dose')?.value || 0);
+      const scale = (recDose >= 5 && curDose >= 5 && Math.abs(curDose - recDose) >= 0.5) ? (curDose / recDose) : 1;
+      return rawMarks.map(g => Math.max(10, Math.round(g * scale)));
+    }
+  }
+  return [
     Math.round(total * 0.2),
     Math.round(total * 0.55),
     Math.round(total * 0.8),
     total,
   ];
+}
+
+function _suggestNextStageWater() {
+  const total = _targetTotalWater();
+  const lastG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
+  const idx = timerStages.length;
+  const marks = _getTimerRecipeMarks();
   const base = idx < marks.length ? marks[idx] : Math.min(total + 60, lastG + 40);
-  return Math.max(lastG + 15, base);
+  if (idx === 0 && base >= 10) return base;
+  return Math.max(lastG + 10, base);
 }
 
 function _renderTimerBeanSelect() {
@@ -167,11 +189,13 @@ function _renderStageChips() {
   const list = $('tm-stage-list');
   if (!list) return;
   list.replaceChildren();
-  const total = _targetTotalWater();
+  const marks = _getTimerRecipeMarks();
+  const total = Math.max(_targetTotalWater(), marks.length ? marks[marks.length - 1] : 0);
   const nextSuggest = _suggestNextStageWater();
   if ($('tm-stage-suggest')) $('tm-stage-suggest').textContent = `建议 ${nextSuggest}g`;
   if (!timerStages.length) {
-    list.append(element('span', 'tm-stage-hint-pill', `1段闷蒸 · 建议 ${nextSuggest}g`), element('span', 'tm-stage-hint-pill', `目标总水 ${total}g`));
+    const firstLbl = marks.length >= 2 ? `1段闷蒸 · 建议 ${nextSuggest}g` : `第1段 · 建议 ${nextSuggest}g`;
+    list.append(element('span', 'tm-stage-hint-pill', firstLbl), element('span', 'tm-stage-hint-pill', `目标总水 ${total}g`));
     return;
   }
   const frag = document.createDocumentFragment();

@@ -830,6 +830,7 @@ function updateDetailHeader(data) {
   $('duration').textContent = duration(data.duration_ms);
   $('final-weight').textContent = grams(data.final_cg) + ' g';
   $('ratio').textContent = data.dose_g && data.final_cg > 0 ? '1 : ' + (data.final_cg / 100 / data.dose_g).toFixed(1) : '—';
+  if (typeof updateParamsFoldSummary === 'function') updateParamsFoldSummary(data);
 }
 
 function setDetail(data, reset) {

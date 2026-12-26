@@ -216,6 +216,12 @@
           </div>
 
           <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
+            <button id="params-fold-btn" class="params-fold-bar" type="button" aria-expanded="false" aria-controls="notes-form">
+              <span class="active-dot"></span>
+              <span id="params-fold-summary" class="params-fold-summary">点击展开调参 · 水温 · 粉量</span>
+              <span id="params-fold-act" class="params-fold-act">调参</span>
+              <svg class="ic params-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
             <form id="notes-form" class="params-form">
               <div class="params-top-row">
                 <label class="param-bean">
