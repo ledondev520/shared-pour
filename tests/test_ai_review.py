@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from server.ai_review import Reviewer, extract_pour_features, read_review
+from server.ai_review import Reviewer, build_prompt_payload, extract_pour_features, read_review
 from server.collector import Store, make_server
 from test_collector import frame
 
@@ -387,6 +387,7 @@ class AIReviewTests(unittest.TestCase):
             return {
                 "reply": "左侧滤纸挂壁偏高，下一杯缩小绕圈半径贴近中心稳流。" if is_bed else "这杯状态很干净。",
                 "is_coffee_bed": is_bed,
+                "grind_assessment": "偏细 · 表层细粉偏多" if is_bed else "",
                 "guide_caption": "避开左侧高挂壁 · 内圈螺旋注水示意" if is_bed else "",
                 "guide_edit_prompt": "Overlay green inner spiral arrows on this coffee bed photo." if is_bed else "",
                 "should_update_bean_recipe": False,
@@ -431,6 +432,11 @@ class AIReviewTests(unittest.TestCase):
                 time.sleep(0.05)
             c1 = detail["comments"][0]
             self.assertEqual((c1["has_image"], c1["has_guide"], c1["guide_status"]), (True, True, "ready"))
+            self.assertEqual(c1["grind_eval"], "偏细 · 表层细粉偏多")
+            self.assertEqual(detail["grind_eval"], "偏细 · 表层细粉偏多")
+            self.assertEqual(detail["grind_source"], "bed_photo")
+            with closing(store.connect()) as db:
+                self.assertEqual(build_prompt_payload(db, 1)["current_brew"]["grind_eval"], "偏细 · 表层细粉偏多")
             self.assertEqual(req(f"/api/comments/{cid1}/image", raw_resp=True), (200, tiny_png))
             self.assertEqual(req(f"/api/comments/{cid1}/guide", raw_resp=True), (200, fake_webp))
 

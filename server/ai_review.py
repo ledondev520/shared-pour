@@ -244,7 +244,7 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
     features = extract_pour_features(points, brew)
     if include_history:
         for r in db.execute(
-            """SELECT b.id, b.started_ms, b.duration_ms, b.final_cg, b.bean, b.dose_g, b.temp_c, b.notes, b.liked,
+            """SELECT b.id, b.started_ms, b.duration_ms, b.final_cg, b.bean, b.dose_g, b.temp_c, b.grind_eval, b.notes, b.liked,
                       b.taste_feedback, rv.summary AS ai_summary
                FROM brews b LEFT JOIN brew_reviews rv ON rv.brew_id=b.id
                WHERE b.space_id=? AND b.id != ? AND b.duration_ms >= 15000 AND COALESCE(b.final_cg, 0) > 0
@@ -259,6 +259,7 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
                 "bean": r["bean"] or "未填",
                 "dose_g": dose,
                 "temp_c": r["temp_c"],
+                "grind_eval": r["grind_eval"] or "",
                 "duration_s": round(r["duration_ms"] / 1000.0, 1),
                 "water_g": wt,
                 "ratio": round(wt / dose, 1) if dose and wt > 0 else None,
@@ -292,6 +293,7 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
                 "time": _fmt_cn(bench_row["started_ms"]),
                 "dose_g": bench_row["dose_g"],
                 "temp_c": bench_row["temp_c"],
+                "grind_eval": bench_row["grind_eval"] or "",
                 "notes": bench_row["notes"][:200],
                 "curve_stats": bfeats["stats"],
                 "pour_phases": bfeats["phases"],
@@ -307,6 +309,7 @@ def build_prompt_payload(db, brew_id: int, include_history: bool = True) -> dict
             "bean_card": bean_card,
             "dose_g": dose,
             "temp_c": brew.get("temp_c"),
+            "grind_eval": brew.get("grind_eval") or "",
             "ratio": round(wt / dose, 1) if dose and wt > 0 else None,
             "liked": bool(brew["liked"]),
             "taste_feedback": taste_map.get(brew.get("taste_feedback") or "", ""),

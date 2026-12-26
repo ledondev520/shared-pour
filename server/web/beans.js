@@ -327,7 +327,8 @@ function warmBeanThumbs() {
 }
 
 function computeBeansSig() {
-  return beanList.map(b =>
+  const fSig = typeof getBeanFilterSig === 'function' ? getBeanFilterSig() : '';
+  return fSig + '|' + beanList.map(b =>
     `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}`
   ).join(';');
 }
@@ -355,12 +356,18 @@ function renderBeans(force = false) {
   renderAdvisor(cachedAdvisor);
   const sig = computeBeansSig();
   const container = $('bean-list');
+  const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
-  if (!force && sig === lastBeansSig && container.childElementCount === beanList.length) return;
+  if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
+  if ($('bean-filter-empty')) $('bean-filter-empty').hidden = beanList.length === 0 || filtered.length > 0;
+  if ($('bean-match-count')) {
+    $('bean-match-count').textContent = beanList.length ? `显示 ${filtered.length} / ${beanList.length} 支` : '';
+  }
+  if (!force && sig === lastBeansSig && container.childElementCount === filtered.length) return;
   lastBeansSig = sig;
 
   const frag = document.createDocumentFragment();
-  for (const b of beanList) {
+  for (const b of filtered) {
     const finished = b.remaining_g === 0 && b.weight_g > 0;
     const card = finished ? finishedBeanCard(b) : element('article', 'bean-card' + (b.active ? ' active' : ''));
     const head = element('div', 'bean-head');

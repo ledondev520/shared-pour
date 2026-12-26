@@ -222,6 +222,8 @@ def initialize(db):
     _ensure_column(db, 'brews', 'trimmed', 'INTEGER NOT NULL DEFAULT 0')
     _ensure_column(db, 'brews', 'bean_id', 'INTEGER')
     _ensure_column(db, 'brews', 'temp_c', 'REAL')
+    _ensure_column(db, 'brews', 'grind_eval', "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, 'brews', 'grind_source', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'brews', 'taste_feedback', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'brews', 'source', "TEXT NOT NULL DEFAULT 'scale'")
     _ensure_column(db, 'brews', 'manual_points_json', "TEXT NOT NULL DEFAULT ''")
@@ -243,6 +245,7 @@ def initialize(db):
     _ensure_column(db, 'brew_comments', 'guide_caption', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'brew_comments', 'guide_error', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'brew_comments', 'taste_tag', "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, 'brew_comments', 'grind_eval', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'brew_comments', 'parent_id', 'INTEGER')
     _ensure_column(db, 'brew_comments', 'client_id', "TEXT NOT NULL DEFAULT ''")
     db.execute("UPDATE brew_comments SET client_id='' WHERE client_id IS NULL")
@@ -535,7 +538,7 @@ def _brew_ver(b: dict, comment_sig: str, review_status, review_ms: int, share_ms
     raw = (
         f"{b['duration_ms']}|{b['final_cg']}|{b['status']}|{int(b['liked'])}|"
         f"{int(b['trimmed'])}|{int(b['partial'])}|{int(b['has_gap'])}|"
-        f"{b.get('bean_id')}|{b.get('bean','')}|{b.get('dose_g')}|{b.get('temp_c')}|"
+        f"{b.get('bean_id')}|{b.get('bean','')}|{b.get('dose_g')}|{b.get('temp_c')}|{b.get('grind_eval','')}|"
         f"{b.get('taste_feedback','')}|{b.get('notes','')}|{comment_sig}|"
         f"{review_status or ''}|{int(review_ms or 0)}|{int(share_ms or 0)}"
     )
@@ -725,6 +728,7 @@ def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> 
         'ai_reply_status': st, 'ai_reply_ms': reply_ms,
         'is_mine': bool(client_id and rcid and rcid == client_id),
         'taste_tag': ttag, 'taste_label': decisions.TASTE_LABELS.get(ttag, ''),
+        'grind_eval': (r['grind_eval'] or '') if 'grind_eval' in r.keys() else '',
         'has_image': bool(img_ext),
         'image_url': f"./api/comments/{r['id']}/image?v={img_v}" if img_ext else None,
         'image_thumb_url': f"./api/comments/{r['id']}/image?w=240&v={img_v}" if img_ext else None,
@@ -740,7 +744,7 @@ def list_comments(db, brew_id, client_id: str = '', db_path: str | None = None):
     media_dir = (Path(db_path).parent / 'comments') if db_path else None
     rows = db.execute(
         'SELECT id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
-        'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag '
+        'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval '
         'FROM brew_comments WHERE brew_id=? ORDER BY id ASC',
         (brew_id,),
     )
@@ -928,7 +932,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
     rq = ','.join('?' * len(rows))
     for cr in db.execute(
         f'SELECT brew_id, id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
-        f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag '
+        f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval '
         f'FROM brew_comments WHERE brew_id IN ({rq}) ORDER BY id ASC',
         tuple(rows.keys()),
     ):
@@ -979,7 +983,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
 
 
 def annotate(db, brew_id, patch, *, space_id: int = 0, is_owner: bool = True):
-    if not isinstance(patch, dict) or not patch or set(patch) - {'liked','notes','bean','dose_g','temp_c','bean_id','taste_feedback'}:
+    if not isinstance(patch, dict) or not patch or set(patch) - {'liked','notes','bean','dose_g','temp_c','bean_id','taste_feedback','grind_eval'}:
         raise ValueError('invalid annotation fields')
     if int(space_id) > 0 and not is_owner and (set(patch) - {'liked', 'taste_feedback'}):
         raise spaces.SpaceForbiddenError('仅吧主可以编辑冲煮参数与备注')
@@ -987,8 +991,11 @@ def annotate(db, brew_id, patch, *, space_id: int = 0, is_owner: bool = True):
     for key, value in list(patch.items()):
         if key == 'liked' and type(value) is not bool:
             raise ValueError('liked must be boolean')
-        if key in ('notes', 'bean') and (not isinstance(value, str) or len(value) > (2000 if key == 'notes' else 100)):
+        if key in ('notes', 'bean', 'grind_eval') and (not isinstance(value, str) or len(value) > (2000 if key == 'notes' else (40 if key == 'grind_eval' else 100))):
             raise ValueError('text too long')
+        if key == 'grind_eval':
+            patch['grind_eval'] = value.strip()
+            patch['grind_source'] = 'manual' if patch['grind_eval'] else ''
         if key == 'taste_feedback':
             if value is None:
                 patch['taste_feedback'] = ''
@@ -1028,8 +1035,9 @@ def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 
                MAX(last_received_ms) AS max_brew_ms,
                MAX(id) AS max_brew_id,
                MAX(CASE WHEN status='running' THEN id ELSE 0 END) AS running_id,
-               COALESCE(SUM(LENGTH(bean) + LENGTH(notes) + COALESCE(bean_id, 0) +
+               COALESCE(SUM(LENGTH(bean) + LENGTH(notes) + LENGTH(grind_eval) + COALESCE(bean_id, 0) +
                    CASE taste_feedback WHEN 'sour_weak' THEN 1 WHEN 'balanced' THEN 2 WHEN 'bitter_astringent' THEN 3 ELSE 0 END), 0) AS meta_sig,
+               COALESCE(SUM(CASE WHEN source='scale' THEN 1 ELSE 0 END), 0) AS scale_cnt,
                COALESCE(ROUND(SUM(COALESCE(dose_g, 0) + COALESCE(temp_c, 0)), 1), 0) AS param_sig
         FROM brews WHERE space_id=?
     ''', (sid,)).fetchone()
@@ -1062,6 +1070,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 
                 pass
     return {
         'latest': dict(last) if last else None,
+        'has_hardware_scale': bool(sid == 0 and (last is not None or (agg['scale_cnt'] or 0) > 0)),
         'stats': {'total': agg['real_total'], 'all_total': agg['all_total'], 'liked': agg['liked'], 'beans': b_agg['c'], 'latte': l_agg['c']},
         'active_bean': active_bean,
         'pending_dose': pending_dose,

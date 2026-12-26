@@ -111,6 +111,8 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             self.assertEqual(final_list[0]["ai_status"], "ready")
             self.assertEqual(final_list[0]["critique"]["overall_score"], 77)
             self.assertEqual(final_list[0]["critique"]["next_drill"]["pattern_guide"], "tulip")
+            self.assertIn(final_list[0]["critique"]["next_drill"]["focus_stage"], ("integrate", "pour", "cut"))
+            self.assertTrue(45 <= final_list[0]["critique"]["next_drill"]["start_fill_pct"] <= 75)
 
             # Image endpoint + thumbnail ETag 304
             img_path = final_list[0]["image_thumb_url"].lstrip(".")
@@ -170,7 +172,9 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             for needle in (
                 'id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"',
                 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"',
-                'id="notes-fold"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
+                'id="brew-params-card"', 'id="brew-role-bar"', 'id="temp-wheel-track"',
+                'id="bean-search-input"', 'id="grind-eval"', 'id="tm-ble-panel"',
+                'id="ble-connect-btn"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
                 'id="tm-sticky-footer"',
             ):
                 self.assertIn(needle, html)
@@ -178,7 +182,9 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             st_js, _, bjs = self._req(srv, "GET", "/bundle.js")
             self.assertEqual(st_js, 200)
             for sym in (
-                b"renderLatteWall", b"buildLattePourGuideSvg", b"buildLatteComparePanel",
+                b"renderLatteWall", b"buildLatteMotionCoach", b"decodeBookooFrame",
+                b"connectBleScale", b"initTempWheel", b"sortBeansPinyin",
+                b"applyStationMode", b"applyBrewRole", b"buildLatteComparePanel",
                 b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz",
                 b"renderHeroCoaching", b"updateOnboardStrip", b"_updateTimerParamSummary",
             ):

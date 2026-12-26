@@ -119,19 +119,29 @@
         </button>
       </nav>
 
-      <div id="desk-live" class="desk-live" hidden>
+      <div id="desk-live" class="desk-live">
         <div class="live-head">
-          <span class="live-head-title"><span class="live-status-dot"></span><span class="eyebrow">秤上实时</span></span>
-          <span id="desk-live-hint" class="live-meta">待机</span>
+          <span class="live-head-title"><span class="live-status-dot"></span><span class="eyebrow">冲煮台</span></span>
+          <span class="live-head-right">
+            <span id="desk-live-hint" class="live-meta">待机</span>
+            <button id="station-mode-btn" class="station-mode-btn owner-only" type="button" title="切换硬件秤/手动计时按钮显示">手动</button>
+          </span>
         </div>
         <div id="desk-live-nums" class="live-nums" hidden>
           <strong id="desk-live-weight">—</strong><span class="unit">g</span>
           <span id="desk-live-timer">—</span>
         </div>
-        <p id="desk-live-idle" class="live-idle-note" hidden>开秤自动记杯，也可无秤计时</p>
-      </div>
-
-      <div id="desk-brew-tools" class="desk-brew-tools">
+        <p id="desk-live-idle" class="live-idle-note">开秤自动记杯，也可无秤计时</p>
+        <div class="desk-live-btns owner-only">
+          <button id="desk-record-btn" class="record-trigger-btn" type="button">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+            <span>记一杯</span>
+          </button>
+          <button id="desk-ble-btn" class="quiet-btn desk-ble-btn" type="button" title="网页直连 BOOKOO 蓝牙电子秤">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+            <span>连蓝牙秤</span>
+          </button>
+        </div>
         <button id="desk-bean-bar" class="active-bean-bar" type="button">
           <span class="active-dot"></span>
           <span class="active-bean-stack">
@@ -139,10 +149,6 @@
             <span id="desk-bean-label">拍豆卡 · 建立豆子库</span>
           </span>
           <svg class="ic active-bean-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-        </button>
-        <button id="desk-record-btn" class="record-trigger-btn owner-only" type="button">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
-          <span>无秤计时 / 记一杯</span>
         </button>
       </div>
 
@@ -204,12 +210,71 @@
         </div>
 
         <article id="detail" class="detail" hidden>
+          <div id="brew-role-bar" class="brew-role-bar" role="tablist" aria-label="视角切换">
+            <button id="role-tab-barista" class="brew-role-tab selected" type="button" data-role="barista" aria-pressed="true">咖啡师 · 调参复盘</button>
+            <button id="role-tab-taster" class="brew-role-tab" type="button" data-role="taster" aria-pressed="false">品鉴者 · 口味品鉴</button>
+          </div>
+
+          <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
+            <form id="notes-form" class="params-form">
+              <div class="params-top-row">
+                <label class="param-bean">
+                  <span class="param-lbl">豆子（A–Z · 自动隐藏喝完）</span>
+                  <select id="bean-select"><option value="">不关联豆库</option></select>
+                </label>
+                <label class="param-sm">
+                  <span class="param-lbl">粉量 / g</span>
+                  <input id="dose" type="number" inputmode="decimal" min="0.1" max="200" step="0.1" placeholder="15">
+                </label>
+                <label class="param-grind">
+                  <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
+                  <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动识别，也可手填">
+                </label>
+              </div>
+
+              <div class="temp-wheel-box">
+                <div class="temp-wheel-head">
+                  <span class="param-lbl">水温滑动调节（82–99°C 常用区）</span>
+                  <span class="temp-wheel-val-wrap">
+                    <strong id="temp-wheel-val">92°C</strong>
+                    <span id="save-state" class="save-state-pill" role="status"></span>
+                  </span>
+                </div>
+                <div class="temp-wheel-shell">
+                  <button id="temp-dec-btn" class="icon-btn tw-nudge" type="button" aria-label="降低1度">−</button>
+                  <div class="temp-wheel-viewport">
+                    <div class="temp-wheel-reticle" aria-hidden="true"></div>
+                    <div id="temp-wheel-track" class="temp-wheel-track" role="listbox" aria-label="水温选择"></div>
+                  </div>
+                  <button id="temp-inc-btn" class="icon-btn tw-nudge" type="button" aria-label="升高1度">+</button>
+                </div>
+                <input id="temp" type="hidden" value="92">
+              </div>
+
+              <div class="params-foot-row">
+                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="冲煮备注：滤杯、注水手法或其他记录" aria-label="冲煮备注">
+                <button id="save" type="submit" class="quiet-btn param-save-btn">保存</button>
+                <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
+              </div>
+            </form>
+          </section>
+
           <section class="stage-card hero-card" aria-label="当前冲煮焦点">
             <div class="hero-grid">
               <div class="hero-left">
                 <div class="hero-top">
-                  <span id="brew-kicker" class="hero-kicker">最新一杯</span>
-                  <p id="brew-status" class="status"></p>
+                  <div class="hero-top-left">
+                    <span id="brew-kicker" class="hero-kicker">最新一杯</span>
+                    <p id="brew-status" class="status"></p>
+                  </div>
+                  <div class="hero-top-actions">
+                    <button id="like" class="icon-btn hero-ic-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="标记这杯好喝">
+                      <svg class="ic ic-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z"/></svg>
+                    </button>
+                    <button id="brew-share-btn" class="icon-btn hero-ic-btn share-trigger" type="button" aria-label="分享风味图卡" title="生成并分享风味图卡" hidden>
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                    </button>
+                  </div>
                 </div>
 
                 <div class="hero-head">
@@ -235,20 +300,10 @@
                     <span id="hero-primary-icon" class="hero-btn-ic" aria-hidden="true"></span>
                     <span id="hero-primary-label">领航冲下一杯</span>
                   </button>
-                  <div class="hero-sub-actions">
-                    <button id="hero-tasting-btn" class="quiet-btn hero-sec-btn" type="button">
-                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
-                      <span id="hero-tasting-label">写品鉴</span>
-                    </button>
-                    <button id="brew-share-btn" class="quiet-btn hero-sec-btn share-trigger" type="button" aria-label="生成分享风味图卡" title="生成并分享风味图卡" hidden>
-                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                      <span>分享图卡</span>
-                    </button>
-                    <button id="like" class="quiet-btn hero-sec-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="标记这杯好喝">
-                      <svg class="ic ic-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z"/></svg>
-                      <span id="like-label">好喝</span>
-                    </button>
-                  </div>
+                  <button id="hero-tasting-btn" class="quiet-btn hero-sec-btn" type="button">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
+                    <span id="hero-tasting-label">写品鉴</span>
+                  </button>
                 </div>
 
                 <div id="hero-taste" class="hero-taste" hidden></div>
@@ -319,31 +374,6 @@
               </form>
             </section>
           </div>
-
-          <details id="notes-fold" class="stage-card notes-fold">
-            <summary class="notes-fold-head">
-              <div class="notes-fold-left">
-                <h3>豆子与冲煮参数</h3>
-                <span id="notes-fold-summary" class="notes-fold-summary">点开修改豆子、粉量、水温与备注</span>
-              </div>
-              <div class="notes-fold-right">
-                <span id="save-state" role="status"></span>
-                <svg class="ic notes-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </div>
-            </summary>
-            <form id="notes-form" class="notes">
-              <div class="fields fields-3">
-                <label>关联豆库<select id="bean-select"><option value="">不关联豆库</option></select></label>
-                <label>粉量 / g<input id="dose" type="number" min="0.1" max="200" step="0.1" placeholder="15"></label>
-                <label>水温 / °C<input id="temp" type="number" min="50" max="100" step="0.5" placeholder="92"></label>
-              </div>
-              <label>冲煮备注<textarea id="notes" maxlength="2000" rows="2" placeholder="滤杯、注水手法或其他记录"></textarea></label>
-              <div class="notes-form-actions">
-                <button id="save" type="submit" class="primary">保存参数</button>
-                <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除此手录记录</button>
-              </div>
-            </form>
-          </details>
         </article>
       </section>
 
@@ -402,6 +432,28 @@
           </div>
         </div>
 
+        <div id="bean-search-bar" class="bean-search-bar">
+          <div class="bean-search-input-wrap">
+            <svg class="ic bean-search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="bean-search-input" type="text" inputmode="search" autocomplete="off" maxlength="60" placeholder="搜豆名、烘焙商、产区、处理法或风味词..." aria-label="搜索豆子库">
+            <button id="bean-search-clear" class="bean-search-clear" type="button" aria-label="清除搜索" hidden>×</button>
+          </div>
+          <div class="bean-filter-row">
+            <div id="bean-filter-chips" class="bean-filter-chips">
+              <button class="bean-filter-chip selected" type="button" data-filter="available" aria-pressed="true">有余量</button>
+              <button class="bean-filter-chip" type="button" data-filter="all" aria-pressed="false">全部</button>
+              <button class="bean-filter-chip" type="button" data-filter="light" aria-pressed="false">浅烘</button>
+              <button class="bean-filter-chip" type="button" data-filter="washed" aria-pressed="false">水洗</button>
+              <button class="bean-filter-chip" type="button" data-filter="natural" aria-pressed="false">日晒</button>
+              <button class="bean-filter-chip" type="button" data-filter="finished" aria-pressed="false">已喝完</button>
+            </div>
+            <div class="bean-filter-right">
+              <span id="bean-match-count" class="muted-sm"></span>
+              <button id="bean-sort-btn" class="quiet-btn copy-btn selected" type="button">A–Z 拼音</button>
+            </div>
+          </div>
+        </div>
+
         <div id="advisor-card" class="advisor-card" hidden>
           <div class="section-bar">
             <span class="ai-next-label">赏味期与零头豆管家</span>
@@ -413,6 +465,10 @@
         </div>
 
         <div id="bean-list" class="bean-grid"></div>
+        <div id="bean-filter-empty" class="empty" hidden>
+          <h3>没有匹配的豆子</h3>
+          <p class="muted-sm">换个关键词，或点上方「全部」查看包括已喝完在内的所有豆子。</p>
+        </div>
         <div id="bean-empty" class="empty" hidden>
           <svg class="empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           <h3>拍一张豆卡或豆袋</h3>
@@ -558,18 +614,17 @@
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head tm-sheet-head">
       <h3>记一杯手冲</h3>
-      <div class="tm-head-right">
-        <div class="tm-mode-tabs" role="tablist">
-          <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时</button>
-          <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">10秒补录</button>
-        </div>
-        <button id="timer-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
+      <button id="timer-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
     </div>
 
     <div class="tm-param-bar">
+      <div class="tm-mode-tabs tm-mode-tabs-3" role="tablist">
+        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时</button>
+        <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">10秒补录</button>
+        <button id="tm-tab-ble" class="tm-mode-tab" type="button" aria-pressed="false">连蓝牙秤</button>
+      </div>
       <button id="tm-param-summary-btn" class="tm-param-pill" type="button" aria-expanded="false" aria-controls="tm-param-drawer">
         <span class="active-dot"></span>
         <span id="tm-param-summary-text" class="tm-param-text">15g粉 · 92°C</span>
@@ -633,6 +688,39 @@
         <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
         <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
       </form>
+
+      <div id="tm-ble-panel" class="tm-ble-panel" hidden>
+        <div id="ble-unsupported" class="notice" hidden>
+          当前浏览器暂不支持网页直连蓝牙。请用电脑或安卓 Chrome / Edge 直接配对 BOOKOO 蓝牙电子秤；iPhone 用户可用 Bluefy 浏览器打开本页，或先切回「实时计时」使用。
+        </div>
+        <div id="ble-connect-wrap" class="ble-connect-wrap">
+          <div class="ble-head-row">
+            <span id="ble-status-badge" class="ble-status-badge">未连接蓝牙秤</span>
+            <div class="ble-head-acts">
+              <button id="ble-tare-btn" class="quiet-btn copy-btn" type="button" hidden>去皮</button>
+              <button id="ble-disconnect-btn" class="quiet-btn copy-btn" type="button" hidden>断开</button>
+            </div>
+          </div>
+          <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对 BOOKOO 蓝牙秤</button>
+          <p class="guest-hint">零额外硬件：直接读取 BOOKOO 蓝牙秤 10Hz 实时重量与流速，开秤计时即自动录制，提杯自动截尾并存入当前吧台。</p>
+        </div>
+
+        <div id="ble-telemetry" class="ble-telemetry" hidden>
+          <div class="ble-nums">
+            <div><span>实时重量</span><strong><b id="ble-weight-val">0.0</b><small> g</small></strong></div>
+            <div><span>实时流速</span><strong><b id="ble-flow-val">0.0</b><small> g/s</small></strong></div>
+            <div><span>冲煮计时</span><strong id="ble-timer-val">0:00</strong></div>
+          </div>
+          <span id="ble-dose-pill" class="space-quota-pill" hidden></span>
+          <svg id="ble-live-svg" class="ble-live-svg" viewBox="0 0 320 92" role="img" aria-label="蓝牙电子秤实时冲煮曲线"></svg>
+          <label class="tm-note-label">短备注（选填）<input id="ble-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨"></label>
+          <div class="tm-action-row">
+            <button id="ble-rec-btn" class="quiet-btn tm-main-btn" type="button" hidden>手动开始录制</button>
+            <button id="ble-stop-btn" class="tm-finish-btn" type="button" hidden>停止录制</button>
+            <button id="ble-save-btn" class="primary tm-main-btn" type="button" hidden>保存这杯</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="tm-sticky-footer" class="tm-sticky-footer">
@@ -698,6 +786,13 @@
         <span id="sp-quota-text" class="guest-claim-title"></span>
         <progress id="sp-quota-bar" class="quota-progress" max="16" value="0"></progress>
         <p class="guest-hint">额度次日自动恢复；额度用完后无秤计时、录杯、豆库与分享图卡仍免费使用。</p>
+      </div>
+      <div class="sp-share-box">
+        <span class="guest-claim-title">连接我的蓝牙电子秤（零额外硬件）</span>
+        <div class="sp-share-row">
+          <span class="guest-hint">支持在电脑 / 安卓 Chrome 直接配对 BOOKOO 蓝牙秤，曲线直存本吧台。</span>
+          <button id="sp-ble-open-btn" class="quiet-btn copy-btn" type="button">连蓝牙秤</button>
+        </div>
       </div>
       <form id="sp-edit-form" class="sp-edit-form">
         <label>吧台名称<input id="sp-edit-title" type="text" maxlength="30" required></label>

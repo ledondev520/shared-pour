@@ -54,6 +54,7 @@ function applySpaceStatus(status) {
   const readOnly = Boolean(isPersonal && !sp.is_owner);
   document.body.classList.toggle('space-personal', isPersonal);
   document.body.classList.toggle('space-readonly', readOnly);
+  if (typeof applyBrewRole === 'function') applyBrewRole(readOnly ? 'taster' : brewRole, false);
 
   const brandName = $('brand-name');
   const brandSub = $('brand-sub');
@@ -62,7 +63,8 @@ function applySpaceStatus(status) {
   if (sp) document.title = isPersonal ? `${sp.title} · 分杯` : '分杯 · SHARED POUR';
 
   const conn = $('connection');
-  if (conn && isPersonal) conn.hidden = true;
+  const bleOn = typeof bleState !== 'undefined' && bleState.connected;
+  if (conn && isPersonal && !bleOn) conn.hidden = true;
   if ($('desk-live-idle')) {
     if (readOnly) $('desk-live-idle').textContent = '访客共饮模式 · 可看曲线、写品鉴与保存图卡';
     else $('desk-live-idle').textContent = isPersonal ? '无需蓝牙秤，点下方按钮直接计时或录杯' : '开秤自动记杯，也可无秤计时';

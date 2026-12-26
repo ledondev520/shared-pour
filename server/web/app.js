@@ -306,6 +306,10 @@ if ($('hero-tasting-btn')) {
 }
 
 function renderBeanSelect(selectedId, fallbackName = '') {
+  if (typeof populateBeanSelectEl === 'function') {
+    populateBeanSelectEl($('bean-select'), selectedId, fallbackName);
+    return;
+  }
   const sel = $('bean-select');
   sel.replaceChildren();
   const none = document.createElement('option');
@@ -317,22 +321,31 @@ function renderBeanSelect(selectedId, fallbackName = '') {
   for (const b of beanList) {
     const opt = document.createElement('option');
     opt.value = String(b.id);
-    const meta = [b.roast_level, b.process].filter(Boolean).join(' · ');
-    opt.textContent = (b.active ? '[在喝] ' : '') + b.name + (meta ? ` · ${meta}` : '');
+    opt.textContent = (b.active ? '[在喝] ' : '') + b.name;
     sel.append(opt);
   }
   sel.value = selectedId ? String(selectedId) : '';
 }
 
-$('bean-select').addEventListener('change', () => {
+let _quickSaveTimer = 0;
+function onQuickParamChanged(field) {
+  if (!current || current._partial) return;
   dirty = true;
-  $('save-state').textContent = '未保存';
-  const id = Number($('bean-select').value);
-  const found = beanList.find(b => b.id === id);
-  if (found && !$('dose').value && found.recipe?.dose_g) {
-    $('dose').placeholder = String(found.recipe.dose_g);
+  if ($('save-state')) $('save-state').textContent = '保存中...';
+  if (field === 'bean') {
+    const id = Number($('bean-select')?.value || 0);
+    const found = beanList.find(b => b.id === id);
+    if (found && !$('dose').value && found.recipe?.dose_g) {
+      $('dose').placeholder = String(found.recipe.dose_g);
+    }
   }
-});
+  clearTimeout(_quickSaveTimer);
+  _quickSaveTimer = setTimeout(() => {
+    if (dirty && current && !current._partial) saveCurrentBrewParams(true);
+  }, field === 'bean' ? 120 : 520);
+}
+
+$('bean-select').addEventListener('change', () => onQuickParamChanged('bean'));
 
 function renderActiveBeanPills(ab) {
   const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
@@ -353,9 +366,10 @@ function renderStatus(data) {
   const online = age < 20;
   const isLive = Boolean(online || data.running_brew_id || data.pending_dose);
   const isPersonal = Boolean(data.space && !data.space.is_main);
-  $('connection').classList.toggle('online', online);
-  $('connection').hidden = isPersonal || !online;
-  $('connection-text').textContent = online ? `在线 · ${last.battery_pct ?? '—'}%` : '秤待机';
+  const bleOn = typeof bleState !== 'undefined' && bleState.connected;
+  $('connection').classList.toggle('online', online || bleOn);
+  $('connection').hidden = (isPersonal && !bleOn) || !(online || bleOn);
+  $('connection-text').textContent = online ? `在线 · ${last.battery_pct ?? '—'}%` : (bleOn ? '蓝牙秤已连' : '秤待机');
 
   const wt = last ? grams(last.weight_cg) : '—';
   const tm = last ? duration(last.timer_ms) : '—';
@@ -365,10 +379,10 @@ function renderStatus(data) {
   $('desk-live-weight').textContent = wt; $('desk-live-timer').textContent = tm; $('desk-live-hint').textContent = hint;
   if ($('desk-live')) {
     $('desk-live').classList.toggle('is-live', isLive);
-    $('desk-live').hidden = !isLive;
+    $('desk-live').hidden = false;
   }
   if ($('desk-live-nums')) $('desk-live-nums').hidden = !isLive;
-  if ($('desk-live-idle')) $('desk-live-idle').hidden = true;
+  if ($('desk-live-idle')) $('desk-live-idle').hidden = isLive;
   $('live-banner').hidden = !(online || data.running_brew_id);
 
   $('total-count').textContent = data.stats?.total || 0;
@@ -382,6 +396,7 @@ function renderStatus(data) {
   }
   renderActiveBeanPills(data.active_bean);
   if (typeof applySpaceStatus === 'function') applySpaceStatus(data);
+  if (typeof applyStationMode === 'function') applyStationMode(data);
   updateOnboardStrip();
   pollDelayMs = (online || data.running_brew_id || data.pending_ai || detailIsPending(current)) ? 1200 : 25000;
 }
@@ -562,6 +577,7 @@ function appendCommentBody(box, c, replyCount = 0) {
   const authorWrap = document.createElement('span');
   authorWrap.append(element('span', 'comment-author', c.author || '咖友'));
   if (c.taste_label) authorWrap.append(element('span', 'comment-taste', c.taste_label));
+  if (c.grind_eval) authorWrap.append(element('span', 'comment-grind-pill', `粉床判研 · ${c.grind_eval}`));
   const rightMeta = element('span', 'comment-meta-right');
   rightMeta.append(element('span', '', c._optimistic ? '发送中...' : date(c.created_ms)));
   if (canDeleteComment(c)) {
@@ -802,10 +818,11 @@ function updateDetailHeader(data) {
     }
   }
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
-  const srcLabel = data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : '');
+  const srcLabel = data.source === 'web_ble' ? '蓝牙直连' : (data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : ''));
   const metaBits = [date(data.started_ms), srcLabel || ((data.practice ? '练习 · ' : '') + statusText(data))];
   if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
   if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
+  if (data.grind_eval) metaBits.push(`研磨 ${data.grind_eval}`);
   $('brew-status').textContent = metaBits.join(' · ');
   const delBtn = $('brew-delete-btn');
   if (delBtn) delBtn.hidden = !(data.source && data.source !== 'scale');
@@ -816,29 +833,13 @@ function updateDetailHeader(data) {
   } else chip.hidden = true;
   const hideShare = Boolean(data.practice || data.status === 'running');
   $('brew-share-btn').hidden = hideShare;
-  const subAct = document.querySelector('.hero-sub-actions');
-  if (subAct) subAct.classList.toggle('two-col', hideShare);
   $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
-  if ($('like-label')) $('like-label').textContent = data.liked ? '已标好喝' : '好喝';
+  $('like').title = data.liked ? '取消好喝标记' : '标记这杯好喝';
   const cnt = data.comment_count != null ? data.comment_count : (data.comments || []).length;
   if ($('hero-tasting-label')) $('hero-tasting-label').textContent = cnt ? `品鉴 ${cnt}` : '写品鉴';
   $('duration').textContent = duration(data.duration_ms);
   $('final-weight').textContent = grams(data.final_cg) + ' g';
   $('ratio').textContent = data.dose_g && data.final_cg > 0 ? '1 : ' + (data.final_cg / 100 / data.dose_g).toFixed(1) : '—';
-  const nSum = $('notes-fold-summary');
-  if (nSum) {
-    const bits = [];
-    if (data.dose_g) bits.push(`${data.dose_g}g粉`);
-    if (data.temp_c) bits.push(`${data.temp_c}°C`);
-    if (data.notes) bits.push(data.notes.trim().slice(0, 18));
-    if (!data.dose_g && !data.practice) {
-      nSum.textContent = '补填粉量可算水粉比';
-      nSum.className = 'notes-fold-summary needs-dose';
-    } else {
-      nSum.textContent = bits.length ? bits.join(' · ') : '点开补充豆子、粉量与备注';
-      nSum.className = 'notes-fold-summary';
-    }
-  }
 }
 
 function setDetail(data, reset) {
@@ -855,7 +856,13 @@ function setDetail(data, reset) {
   $('quality').textContent = warnings.join(' ');
   if (!dirty) {
     renderBeanSelect(data.bean_id, data.bean);
-    $('dose').value = data.dose_g ?? ''; $('temp').value = data.temp_c ?? ''; $('notes').value = data.notes || '';
+    $('dose').value = data.dose_g ?? '';
+    $('temp').value = data.temp_c ?? 92;
+    if (typeof setTempWheelValue === 'function') setTempWheelValue(data.temp_c, {smooth: false, notify: false});
+    if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
+    if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
+    $('notes').value = data.notes || '';
+    if ($('save-state')) $('save-state').textContent = '';
   }
   renderReview(data);
   renderComments(data.comments, Boolean(reset));
@@ -930,43 +937,67 @@ $('comment-form').addEventListener('submit', async e => {
   });
 });
 
-$('notes-form').addEventListener('input', () => { dirty = true; $('save-state').textContent = '未保存'; });
-$('notes-form').addEventListener('submit', async e => {
-  e.preventDefault();
+async function saveCurrentBrewParams(isAuto = false) {
   if (!current || current._partial) return;
+  clearTimeout(_quickSaveTimer);
   const button = $('save'), id = current.id;
   const beanIdVal = $('bean-select').value ? Number($('bean-select').value) : null;
   const picked = beanIdVal ? beanList.find(b => b.id === beanIdVal) : null;
   const beanName = picked ? picked.name : (current.bean_id ? '' : (current.bean || ''));
   const nextDose = $('dose').value === '' ? null : Number($('dose').value);
   const nextTemp = $('temp').value === '' ? null : Number($('temp').value);
+  const nextGrind = ($('grind-eval')?.value || '').trim();
   const nextNotes = $('notes').value;
-  const prev = {bean_id: current.bean_id, bean: current.bean, notes: current.notes, dose_g: current.dose_g, temp_c: current.temp_c, bean_card: current.bean_card};
+  const prev = {
+    bean_id: current.bean_id, bean: current.bean, notes: current.notes,
+    dose_g: current.dose_g, temp_c: current.temp_c, grind_eval: current.grind_eval,
+    grind_source: current.grind_source, bean_card: current.bean_card,
+  };
   const stockChanged = prev.bean_id !== beanIdVal || prev.dose_g !== nextDose;
-  Object.assign(current, {bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose, temp_c: nextTemp, bean_card: picked || null});
-  dirty = false; $('save-state').textContent = '保存中...';
+  const patch = {bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose, temp_c: nextTemp};
+  if (nextGrind !== (prev.grind_eval || '')) patch.grind_eval = nextGrind;
+  Object.assign(current, {
+    bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose,
+    temp_c: nextTemp, grind_eval: nextGrind, bean_card: picked || null,
+  });
+  dirty = false;
+  if ($('save-state')) $('save-state').textContent = '保存中...';
   updateDetailHeader(current);
-  brews = brews.map(b => b.id === id ? {...b, bean: beanName, bean_id: beanIdVal, dose_g: nextDose, temp_c: nextTemp, notes: nextNotes} : b);
-  renderList(); button.disabled = true; beginMutation();
+  brews = brews.map(b => b.id === id ? {...b, bean: beanName, bean_id: beanIdVal, dose_g: nextDose, temp_c: nextTemp, grind_eval: nextGrind, notes: nextNotes} : b);
+  renderList();
+  if (button) button.disabled = true;
+  beginMutation();
   let syncAfter = false;
   try {
-    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, {bean_id: beanIdVal, bean: beanName, notes: nextNotes, dose_g: nextDose, temp_c: nextTemp}));
+    const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, patch));
     if (data._versions) applyReturnedVersions(data._versions);
     cacheDetail(data, true);
-    if (current && current.id === id) { current = data; dirty = false; updateDetailHeader(data); $('save-state').textContent = '已保存'; }
-    brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, notes: data.notes, ver: data.ver || b.ver} : b);
-    renderList(); persistCurrentSnapshot(); toast('参数已保存');
+    if (current && current.id === id) {
+      current = data; dirty = false; updateDetailHeader(data);
+      if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
+      if ($('save-state')) $('save-state').textContent = '已保存';
+    }
+    brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, grind_eval: data.grind_eval, notes: data.notes, ver: data.ver || b.ver} : b);
+    renderList(); persistCurrentSnapshot();
+    if (!isAuto) toast('参数已保存');
     if (stockChanged) { lastVersions.beans = ''; syncAfter = true; }
   } catch (error) {
-    if (current && current.id === id) { Object.assign(current, prev); dirty = true; updateDetailHeader(current); $('save-state').textContent = '保存失败'; }
-    brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, notes: prev.notes} : b);
+    if (current && current.id === id) { Object.assign(current, prev); dirty = true; updateDetailHeader(current); if ($('save-state')) $('save-state').textContent = '保存失败'; }
+    brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);
     renderList(); toast(error.message);
   } finally {
-    button.disabled = false;
+    if (button) button.disabled = false;
     endMutation();
     if (syncAfter) syncState({wait: 0});
   }
+}
+
+$('notes-form').addEventListener('input', e => {
+  if (e.target && e.target.id === 'dose') { onQuickParamChanged('dose'); return; }
+  dirty = true;
+  if ($('save-state')) $('save-state').textContent = '未保存';
 });
+$('notes-form').addEventListener('submit', e => { e.preventDefault(); saveCurrentBrewParams(false); });
 
 $('brew-delete-btn')?.addEventListener('click', async () => {
   if (!current || current._partial || !current.source || current.source === 'scale') return;

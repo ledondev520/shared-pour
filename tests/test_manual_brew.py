@@ -112,6 +112,24 @@ class ManualBrewTests(unittest.TestCase):
                 self.assertEqual(quick_brew["source"], "manual")
                 self.assertGreater(len(quick_brew["points_packed"]), 20)
 
+                # 4b. Record a Web Bluetooth direct-connect brew with high-res raw points
+                ble_pts = [[i * 250, min(23500, i * 45), 360 if i < 500 else 0] for i in range(600)]
+                st, ble_brew = self._req(port, "POST", "/api/brews/manual", {
+                    "source": "web_ble",
+                    "duration_s": 149.8,
+                    "final_g": 235.0,
+                    "dose_g": 15,
+                    "temp_c": 92,
+                    "bean_id": bean_id,
+                    "points": ble_pts,
+                    "notes": "网页蓝牙直连测试",
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(ble_brew["source"], "web_ble")
+                self.assertLessEqual(len(ble_brew["points_packed"]), 362)
+                self.assertGreater(len(ble_brew["points_packed"]), 100)
+                self.assertEqual(ble_brew["points_packed"][-1][1], 23500)
+
                 # 5. Verify zero pollution in hardware samples table & AI feature extraction works
                 with closing(collector.Store(db_path).connect()) as db:
                     sample_cnt = db.execute("SELECT COUNT(*) FROM samples").fetchone()[0]
@@ -122,11 +140,11 @@ class ManualBrewTests(unittest.TestCase):
                     full_detail = notebook.brew_detail(db, timer_brew["id"], compact=False)
                     self.assertEqual(full_detail["points"][-1]["w"], 24000)
 
-                # 6. Verify bean inventory deducted both manual brews (100 - 15 - 15 = 70g)
+                # 6. Verify bean inventory deducted all three brews (100 - 15 - 15 - 15 = 55g)
                 st, bean_after = self._req(port, "GET", f"/api/beans/{bean_id}")
                 self.assertEqual(st, 200)
-                self.assertEqual(bean_after["remaining_g"], 70.0)
-                self.assertEqual(bean_after["brew_count"], 2)
+                self.assertEqual(bean_after["remaining_g"], 55.0)
+                self.assertEqual(bean_after["brew_count"], 3)
 
                 # 7. Validation errors return 400
                 st, _ = self._req(port, "POST", "/api/brews/manual", {"source": "manual", "duration_s": 5, "final_g": 200})
@@ -139,14 +157,14 @@ class ManualBrewTests(unittest.TestCase):
                 self.assertEqual(st, 403)
                 self.assertIn("电子秤", err["error"])
 
-                # 9. Manual brew CAN be deleted and restores bean remaining_g
+                # 9. Manual brew CAN be deleted and restores bean remaining_g (55 + 15 = 70g)
                 st, del_res = self._req(port, "POST", f"/api/brews/{quick_brew['id']}/delete", {})
                 self.assertEqual(st, 200)
                 self.assertTrue(del_res["ok"])
                 st, _ = self._req(port, "GET", f"/api/brews/{quick_brew['id']}")
                 self.assertEqual(st, 404)
                 st, bean_final = self._req(port, "GET", f"/api/beans/{bean_id}")
-                self.assertEqual(bean_final["remaining_g"], 85.0)
+                self.assertEqual(bean_final["remaining_g"], 70.0)
             finally:
                 srv.shutdown()
                 srv.server_close()

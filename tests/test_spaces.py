@@ -243,21 +243,23 @@ class MultiSpaceTests(unittest.TestCase):
                 }, headers=owner)
                 self.assertEqual(st, 200)
 
-                # Verify quota is now 16/16 (0 remaining)
+                # Verify quota is now 16/16 (0 remaining) and personal bar has no hardware scale
                 st, status_after, _ = self._req(port, "GET", "/s/quota-bar/api/status", headers=owner)
                 self.assertEqual(status_after["space"]["ai_quota"]["used"], 16)
                 self.assertEqual(status_after["space"]["ai_quota"]["remaining"], 0)
-
-                # Explicit manual AI review trigger now returns 429 with clear message
-                st, qerr, _ = self._req(port, "POST", f"/s/quota-bar/api/brews/{brew1['id']}/review", {}, headers=owner)
-                self.assertEqual(st, 429)
-                self.assertIn("16", qerr["error"])
+                self.assertFalse(status_after["has_hardware_scale"])
 
                 # Free actions (manual brew, comment, bean, latte upload) MUST still succeed (200)!
                 st, brew2, _ = self._req(port, "POST", "/s/quota-bar/api/brews/manual", {
-                    "source": "web_timer", "duration_s": 140, "final_g": 240,
+                    "source": "web_timer", "duration_s": 140, "final_g": 240, "analyze": False,
                 }, headers=owner)
                 self.assertEqual(st, 200)
+
+                # Explicit manual AI review trigger on brew2 (not inflight) now returns 429 with clear message
+                st, qerr, _ = self._req(port, "POST", f"/s/quota-bar/api/brews/{brew2['id']}/review", {}, headers=owner)
+                self.assertEqual(st, 429)
+                self.assertIn("16", qerr["error"])
+
                 st, _, _ = self._req(port, "POST", f"/s/quota-bar/api/brews/{brew2['id']}/comments", {"content": "免费品鉴不受影响"}, headers=owner)
                 self.assertEqual(st, 200)
                 st, _, _ = self._req(port, "POST", "/s/quota-bar/api/latte", {"image_data": TINY_PNG, "pattern": "爱心"}, headers=owner)
