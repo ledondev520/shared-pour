@@ -19,10 +19,13 @@ const STATION_MODE_KEY = 'coffee_station_mode_v1:' + (typeof _SPACE_SCOPE !== 'u
 const BREW_ROLE_KEY = 'coffee_brew_role_v1';
 
 let brewRole = (() => {
+  const sp = new URLSearchParams(location.search);
+  if (location.hash === '#tasting' || sp.get('view') === 'tasting') return 'taster';
   try {
-    if (location.hash === '#tasting' || new URLSearchParams(location.search).get('view') === 'tasting') return 'taster';
-    return localStorage.getItem(BREW_ROLE_KEY) === 'taster' ? 'taster' : 'barista';
-  } catch { return 'barista'; }
+    const saved = localStorage.getItem(BREW_ROLE_KEY);
+    if (saved === 'taster' || saved === 'barista') return saved;
+  } catch {}
+  return sp.has('brew') ? 'taster' : 'barista';
 })();
 let stationModePref = (() => {
   try { return localStorage.getItem(STATION_MODE_KEY) || 'auto'; }
@@ -128,6 +131,35 @@ function toggleStationMode() {
   toast(currentlyHidden ? '已显示手动记杯入口' : '已隐藏手动记杯入口');
 }
 
+function updateParamsFoldSummary(data) {
+  const sum = $('params-fold-summary');
+  if (!sum) return;
+  const bSel = $('bean-select');
+  const bId = bSel?.value ? Number(bSel.value) : (data?.bean_id || 0);
+  const found = bId ? (beanList || []).find(b => b.id === bId) : null;
+  const bName = found?.name || data?.bean || '未选豆子';
+  const dose = ($('dose')?.value || '').trim() || (data?.dose_g != null ? String(data.dose_g) : '');
+  const temp = ($('temp')?.value || '').trim() || (data?.temp_c != null ? String(data.temp_c) : '');
+  const grind = ($('grind-eval')?.value || '').trim() || (data?.grind_eval || '');
+  const bits = [bName];
+  if (dose) bits.push(`${dose}g粉`);
+  if (temp) bits.push(`${temp}°C`);
+  if (grind) bits.push(grind);
+  sum.textContent = bits.join(' · ');
+}
+
+function setMobileParamsOpen(open) {
+  const card = $('brew-params-card');
+  const btn = $('params-fold-btn');
+  const act = $('params-fold-act');
+  if (!card || !btn) return;
+  const next = Boolean(open);
+  card.classList.toggle('mobile-open', next);
+  btn.setAttribute('aria-expanded', String(next));
+  if (act) act.textContent = next ? '收起' : '调参';
+  if (next) _paintTempDial(_tempWheelVal);
+}
+
 /* --- Barista / Taster Role Tab inside Brew Detail --- */
 function applyBrewRole(nextRole, persist = true) {
   const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
@@ -178,10 +210,8 @@ function _paintTempDial(val) {
   const arc = $('temp-dial-arc');
   if (arc) arc.setAttribute('d', `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${_DIAL_R} ${_DIAL_R} 0 ${large} 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`);
   const dot = $('temp-dial-dot');
-  if (dot) {
-    dot.setAttribute('cx', ex.toFixed(1));
-    dot.setAttribute('cy', ey.toFixed(1));
-  }
+  if (dot) { dot.setAttribute('cx', ex.toFixed(1)); dot.setAttribute('cy', ey.toFixed(1)); }
+  if (typeof updateParamsFoldSummary === 'function') updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
 }
 
 function setTempWheelValue(rawVal, opts = {}) {
@@ -338,6 +368,22 @@ function initBaristaUx() {
   initTempWheel();
   initBeanSearchUI();
   $('station-mode-btn')?.addEventListener('click', toggleStationMode);
+  $('params-fold-btn')?.addEventListener('click', () => {
+    const card = $('brew-params-card');
+    if (card) setMobileParamsOpen(!card.classList.contains('mobile-open'));
+  });
+  const metricsEl = document.querySelector('.telemetry-band .metrics');
+  if (metricsEl) {
+    metricsEl.classList.add('editable');
+    metricsEl.title = '点击快速调整粉量与水温';
+    metricsEl.addEventListener('click', () => {
+      if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
+      if (brewRole !== 'barista') applyBrewRole('barista', false);
+      setMobileParamsOpen(true);
+      $('brew-params-card')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      $('dose')?.focus({preventScroll: true});
+    });
+  }
   $('role-tab-barista')?.addEventListener('click', () => applyBrewRole('barista', true));
   $('role-tab-taster')?.addEventListener('click', () => applyBrewRole('taster', true));
   applyBrewRole(brewRole, false);

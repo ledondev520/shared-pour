@@ -3,6 +3,42 @@ let uploadTargetBeanId = null;
 let lightboxState = null;
 let lastBeansSig = '';
 let _webpEncodeSupported = null;
+const beanRecipeDoseMap = new Map();
+
+function _parseRecipeMetrics(r) {
+  const dose = Math.max(5, Math.min(80, Number(r?.dose_g) || 15));
+  const water = Number(r?.water_g) >= 50 ? Number(r.water_g) : Math.round(dose * 16);
+  const tm = String(r?.temp_c || '').match(/(\d+(?:\.\d+)?)/);
+  const temp = tm ? Number(tm[1]) : 92;
+  return {dose, water, temp};
+}
+
+function _scaleStepGrams(step, scale) {
+  if (!step || Math.abs(scale - 1) < 0.02) return step;
+  return String(step).replace(/(?<![\d.])(\d+(?:\.\d+)?)\s*(g|克)(?![/\s]*(?:s|秒))/gi, (m, num, unit) => {
+    const v = Number(num);
+    if (!Number.isFinite(v) || v < 8) return m;
+    return `${Math.max(5, Math.round(v * scale))}${unit}`;
+  });
+}
+
+async function quickSaveBeanWeight(b, nextWeightG) {
+  if (!b || !b.id) return;
+  const val = Math.max(1, Math.min(5000, Math.round(Number(nextWeightG) * 10) / 10));
+  if (!Number.isFinite(val)) return;
+  beginMutation();
+  try {
+    const saved = await api(`/api/beans/${b.id}`, {weight_g: val});
+    if (saved && saved.id) upsertBeanLocal(saved);
+    renderBeans(true);
+    persistCurrentSnapshot();
+    toast(`已更新库存：剩 ${saved?.remaining_g ?? Math.max(0, Math.round(val - (b.used_g || 0)))}g`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    endMutation();
+  }
+}
 
 function markBeansDirty() {
   lastBeansSig = '';
@@ -510,7 +546,8 @@ function renderBeans(force = false) {
     const stock = element('div', 'bean-stock');
     const row = element('div', 'bean-stock-row');
     const leftStock = element('span', 'bean-stock-main');
-    const editBtn = element('button', 'bean-wt-edit');
+    const stockText = element('span', '', '');
+    const editBtn = element('button', 'bean-wt-edit owner-only');
     editBtn.type = 'button';
     editBtn.setAttribute('aria-label', '修改整袋净重');
     editBtn.title = '修改整袋净重';
@@ -520,16 +557,92 @@ function renderBeans(force = false) {
       const pct = Math.max(0, Math.min(100, (b.remaining_g / b.weight_g) * 100));
       const low = b.remaining_g <= 35;
       const cupTag = b.remaining_cups == null ? '' : (b.remaining_cups > 0 ? ` · 约 ${b.remaining_cups} 杯` : (b.remaining_g > 0 ? ' · 零头豆' : ' · 已喝完'));
-      leftStock.append(element('span', low ? 'bean-stock-low' : '', `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag), editBtn);
-      row.append(leftStock, element('span', '', `已用 ${b.used_g}g`));
-      const bar = element('div', 'stock-bar');
+      stockText.className = low ? 'bean-stock-low' : '';
+      stockText.textContent = `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag;
+      leftStock.append(stockText, editBtn);
+      const stockRight = element('span', 'bean-stock-right');
+      const usedLbl = element('span', '', `已用 ${b.used_g}g`);
+      stockRight.append(usedLbl);
+      if (!finished) {
+        for (const [delta, lbl] of [[-15, '−15g'], [15, '+15g']]) {
+          const nb = element('button', 'bean-wt-nudge owner-only', lbl);
+          nb.type = 'button';
+          nb.setAttribute('aria-label', `快捷调整余量 ${lbl}`);
+          nb.addEventListener('click', () => {
+            const nextRem = Math.max(0, Math.round((Number(b.remaining_g || 0) + delta) * 10) / 10);
+            quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + nextRem));
+          });
+          stockRight.append(nb);
+        }
+      }
+      row.append(leftStock, stockRight);
+      const bar = element('div', 'stock-bar' + (!finished ? ' interactive' : ''));
       const fill = element('div', 'stock-fill' + (low ? ' low' : ''));
       fill.style.width = `${pct.toFixed(0)}%`;
       bar.append(fill);
+      if (!finished) {
+        bar.setAttribute('role', 'slider');
+        bar.setAttribute('tabindex', '0');
+        bar.setAttribute('aria-label', `${b.name} 剩余克重滑条`);
+        bar.setAttribute('aria-valuemin', '0');
+        bar.setAttribute('aria-valuemax', String(b.weight_g));
+        bar.setAttribute('aria-valuenow', String(b.remaining_g));
+        bar.title = '拖动或点击快捷修正余量';
+        let scrubVal = null;
+        const previewAt = clientX => {
+          const rect = bar.getBoundingClientRect();
+          if (!rect.width) return null;
+          const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+          const rem = Math.round((frac * b.weight_g) / 5) * 5;
+          fill.style.width = `${Math.round((rem / b.weight_g) * 100)}%`;
+          fill.classList.toggle('low', rem <= 35);
+          stockText.textContent = `剩 ${rem}g / ${b.weight_g}g · 松手保存`;
+          bar.setAttribute('aria-valuenow', String(rem));
+          return rem;
+        };
+        bar.addEventListener('pointerdown', ev => {
+          if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
+          if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+          bar.setPointerCapture?.(ev.pointerId);
+          bar.classList.add('scrubbing');
+          scrubVal = previewAt(ev.clientX);
+        });
+        bar.addEventListener('pointermove', ev => {
+          if (!bar.classList.contains('scrubbing')) return;
+          scrubVal = previewAt(ev.clientX);
+        });
+        const finishScrub = () => {
+          if (!bar.classList.contains('scrubbing')) return;
+          bar.classList.remove('scrubbing');
+          if (scrubVal != null && Math.abs(scrubVal - Number(b.remaining_g || 0)) >= 1) {
+            quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + scrubVal));
+          } else {
+            renderBeans(true);
+          }
+          scrubVal = null;
+        };
+        bar.addEventListener('pointerup', finishScrub);
+        bar.addEventListener('pointercancel', finishScrub);
+        bar.addEventListener('keydown', ev => {
+          if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
+          if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+          ev.preventDefault();
+          const step = ev.key === 'ArrowRight' ? 5 : -5;
+          const nextRem = Math.max(0, Math.min(b.weight_g, Math.round((Number(b.remaining_g || 0) + step))));
+          quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + nextRem));
+        });
+      }
       stock.append(row, bar);
     } else {
       leftStock.append(element('span', 'muted-sm', '未记整袋克重'), editBtn);
-      row.append(leftStock);
+      const quickPills = element('span', 'bean-stock-right owner-only');
+      for (const presetG of [100, 200, 227]) {
+        const pb = element('button', 'bean-wt-nudge', `${presetG}g`);
+        pb.type = 'button';
+        pb.addEventListener('click', () => quickSaveBeanWeight(b, presetG));
+        quickPills.append(pb);
+      }
+      row.append(leftStock, quickPills);
       stock.append(row);
     }
     info.append(stock);
@@ -557,27 +670,109 @@ function renderBeans(force = false) {
     }
     if (b.ai_status !== 'pending' && b.recipe) {
       const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');
+      const base = _parseRecipeMetrics(r);
+      const customDose = beanRecipeDoseMap.get(b.id);
+      const activeDose = (customDose && Number.isFinite(customDose) && customDose >= 5) ? customDose : base.dose;
+      const scale = base.dose > 0 ? activeDose / base.dose : 1;
+      const isScaled = Math.abs(activeDose - base.dose) >= 0.25;
+      const scaledWater = isScaled ? Math.max(50, Math.round(base.water * scale)) : base.water;
+
       const rHead = element('div', 'bean-recipe-head');
       rHead.append(element('span', 'ai-next-label', b.recipe_note ? '当前推荐配方' : '起始冲煮配方'));
-      const recalBtn = element('button', 'icon-btn recipe-rerun-btn');
+      const rActs = element('div', 'bean-recipe-acts');
+      if (!finished && typeof openBrewTimerSheet === 'function') {
+        const brewBtn = element('button', 'bean-brew-btn owner-only', isScaled ? `按 ${activeDose}g 计时` : '按此配方计时');
+        brewBtn.type = 'button';
+        brewBtn.addEventListener('click', () => {
+          openBrewTimerSheet('live', {
+            beanId: b.id,
+            doseG: activeDose,
+            tempC: base.temp,
+            waterG: scaledWater,
+          });
+        });
+        rActs.append(brewBtn);
+      }
+      const recalBtn = element('button', 'icon-btn recipe-rerun-btn owner-only');
       recalBtn.type = 'button';
       recalBtn.setAttribute('aria-label', '重新生成推荐配方');
       recalBtn.title = '重新生成推荐配方';
       recalBtn.append(tinyIcon('refresh'));
       recalBtn.addEventListener('click', () => triggerBeanAnalyze(b, '正在重新生成推荐配方...'));
-      rHead.append(recalBtn);
+      rActs.append(recalBtn);
+      rHead.append(rActs);
       box.append(rHead);
+
       if (b.recipe_note) box.append(element('p', 'bean-evolve-note', b.recipe_note));
-      for (const [k, v] of [['粉量', r.dose_g && `${r.dose_g}g`], ['水量', r.water_g && `${r.water_g}g`], ['比例', r.ratio], ['水温', r.temp_c], ['时长', r.target_time], ['粗细', r.grind]]) {
+
+      const metrics = [
+        ['粉量', `${activeDose}g`, isScaled],
+        ['水量', `${scaledWater}g`, isScaled],
+        ['比例', r.ratio || `1:${(scaledWater / activeDose).toFixed(1)}`, false],
+        ['水温', r.temp_c, false],
+        ['时长', r.target_time, false],
+        ['粗细', r.grind, false],
+      ];
+      for (const [k, v, hi] of metrics) {
         if (!v) continue;
         const sp = document.createElement('span');
+        if (hi) sp.className = 'scaled-val';
         sp.append(element('b', '', v), document.createTextNode(' ' + k));
         grid.append(sp);
       }
       box.append(grid);
+
+      if (!finished) {
+        const scaler = element('div', 'bean-scaler-row');
+        scaler.append(element('span', 'bean-scaler-lbl', '等比换算'));
+        const stepper = element('div', 'bean-scaler-ctrl');
+        const dec = element('button', 'bean-scaler-btn', '−');
+        dec.type = 'button';
+        dec.setAttribute('aria-label', '减少1克粉量');
+        dec.addEventListener('click', () => {
+          beanRecipeDoseMap.set(b.id, Math.max(6, Math.round((activeDose - 1) * 10) / 10));
+          markBeansDirty();
+          renderBeans(true);
+        });
+        const doseTag = element('span', 'bean-scaler-val', `${activeDose}g`);
+        const inc = element('button', 'bean-scaler-btn', '+');
+        inc.type = 'button';
+        inc.setAttribute('aria-label', '增加1克粉量');
+        inc.addEventListener('click', () => {
+          beanRecipeDoseMap.set(b.id, Math.min(60, Math.round((activeDose + 1) * 10) / 10));
+          markBeansDirty();
+          renderBeans(true);
+        });
+        stepper.append(dec, doseTag, inc);
+        scaler.append(stepper);
+
+        if (b.remaining_g > 5 && b.remaining_g <= 40 && Math.abs(b.remaining_g - activeDose) >= 0.4) {
+          const leftDose = Math.round(b.remaining_g * 10) / 10;
+          const fitBtn = element('button', 'bean-fit-btn', `按余量 ${leftDose}g`);
+          fitBtn.type = 'button';
+          fitBtn.addEventListener('click', () => {
+            beanRecipeDoseMap.set(b.id, leftDose);
+            markBeansDirty();
+            renderBeans(true);
+          });
+          scaler.append(fitBtn);
+        }
+        if (isScaled) {
+          const rstBtn = element('button', 'bean-scaler-rst', `恢复 ${base.dose}g`);
+          rstBtn.type = 'button';
+          rstBtn.addEventListener('click', () => {
+            beanRecipeDoseMap.delete(b.id);
+            markBeansDirty();
+            renderBeans(true);
+          });
+          scaler.append(rstBtn);
+        }
+        box.append(scaler);
+      }
+
       if (r.steps?.length) {
         const ol = document.createElement('ol');
-        for (const s of r.steps) ol.append(element('li', '', s));
+        for (const s of r.steps) ol.append(element('li', '', isScaled ? _scaleStepGrams(s, scale) : s));
         box.append(ol);
       }
       if (r.tip) box.append(element('p', 'bean-tip', r.tip));

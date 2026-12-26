@@ -216,6 +216,12 @@
           </div>
 
           <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
+            <button id="params-fold-btn" class="params-fold-bar" type="button" aria-expanded="false" aria-controls="notes-form">
+              <span class="active-dot"></span>
+              <span id="params-fold-summary" class="params-fold-summary">点击展开调参 · 水温 · 粉量</span>
+              <span id="params-fold-act" class="params-fold-act">调参</span>
+              <svg class="ic params-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
             <form id="notes-form" class="params-form">
               <div class="params-row-1">
                 <label class="param-bean">
@@ -653,52 +659,68 @@
     </div>
 
     <div class="timer-sheet-body">
-      <div id="tm-live-panel" class="tm-live-panel">
-        <div class="tm-ring-card">
-          <div class="tm-ring-wrap">
-            <svg class="tm-ring-svg" viewBox="0 0 200 200" aria-hidden="true">
-              <circle cx="100" cy="100" r="82" class="tm-ring-track"/>
-              <circle cx="100" cy="100" r="82" class="tm-ring-ticks"/>
-              <circle id="tm-ring-progress" cx="100" cy="100" r="82" class="tm-ring-arc" transform="rotate(-90 100 100)"/>
-            </svg>
-            <div class="tm-ring-center">
-              <strong id="tm-clock">0:00</strong>
-              <span id="tm-water-now" class="tm-water-now">0 g</span>
-              <span id="tm-phase-label" class="tm-phase-label">准备就绪</span>
+      <div id="tm-split-shell" class="tm-split-shell">
+        <div class="tm-main-col">
+          <div id="tm-live-panel" class="tm-live-panel">
+            <div class="tm-ring-card">
+              <div class="tm-ring-wrap">
+                <svg class="tm-ring-svg" viewBox="0 0 200 200" aria-hidden="true">
+                  <circle cx="100" cy="100" r="82" class="tm-ring-track"/>
+                  <circle cx="100" cy="100" r="82" class="tm-ring-ticks"/>
+                  <circle id="tm-ring-progress" cx="100" cy="100" r="82" class="tm-ring-arc" transform="rotate(-90 100 100)"/>
+                </svg>
+                <div class="tm-ring-center">
+                  <strong id="tm-clock">0:00</strong>
+                  <span id="tm-water-now" class="tm-water-now">0 g</span>
+                  <span id="tm-phase-label" class="tm-phase-label">准备就绪</span>
+                </div>
+              </div>
+              <div id="tm-guide-box" class="tm-guide-box" hidden></div>
+            </div>
+
+            <div id="tm-stage-list" class="tm-stage-list"></div>
+
+            <div id="tm-stage-ctrl" class="tm-stage-ctrl">
+              <div class="tm-stage-ctrl-head">
+                <span class="tm-stage-lbl">本段累计水量 (g)</span>
+                <span class="tm-stage-ctrl-right">
+                  <span id="tm-stage-suggest" class="tm-stage-suggest"></span>
+                  <button id="tm-curve-toggle" class="tm-curve-toggle" type="button" aria-expanded="false">曲线</button>
+                </span>
+              </div>
+              <div class="tm-stepper">
+                <button class="quiet-btn tm-step-btn" type="button" data-delta="-10">-10</button>
+                <input id="tm-stage-g" type="number" inputmode="decimal" min="5" max="2000" step="1" value="48" aria-label="本段累计水量">
+                <button class="quiet-btn tm-step-btn" type="button" data-delta="10">+10</button>
+                <button class="quiet-btn tm-step-btn" type="button" data-delta="20">+20</button>
+              </div>
             </div>
           </div>
-          <div id="tm-guide-box" class="tm-guide-box" hidden></div>
+
+          <form id="tm-quick-panel" class="tm-quick-panel" hidden>
+            <div class="tm-quick-grid">
+              <label>总注水量 / g<input id="qk-water" type="number" inputmode="decimal" min="30" max="2000" step="1" value="240" required></label>
+              <label>时长（分）<input id="qk-min" type="number" inputmode="numeric" min="0" max="15" step="1" value="2" required></label>
+              <label>时长（秒）<input id="qk-sec" type="number" inputmode="numeric" min="0" max="59" step="1" value="20" required></label>
+            </div>
+            <div class="tm-preset-wrap">
+              <span class="guest-claim-title">注水节奏</span>
+              <div id="qk-preset-row" class="tm-preset-row"></div>
+            </div>
+            <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
+            <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
+          </form>
         </div>
 
-        <div id="tm-stage-list" class="tm-stage-list"></div>
-
-        <div id="tm-stage-ctrl" class="tm-stage-ctrl">
-          <div class="tm-stage-ctrl-head">
-            <span class="tm-stage-lbl">本段累计水量 (g)</span>
-            <span id="tm-stage-suggest" class="tm-stage-suggest"></span>
+        <section id="tm-curve-pane" class="tm-curve-pane" aria-label="交互式冲煮曲线预览">
+          <div class="tm-curve-head">
+            <span id="tm-curve-title" class="tm-stage-lbl">实时注水预览</span>
+            <span id="tm-curve-meta" class="tm-curve-meta"></span>
           </div>
-          <div class="tm-stepper">
-            <button class="quiet-btn tm-step-btn" type="button" data-delta="-10">-10</button>
-            <input id="tm-stage-g" type="number" inputmode="decimal" min="5" max="2000" step="1" value="48" aria-label="本段累计水量">
-            <button class="quiet-btn tm-step-btn" type="button" data-delta="10">+10</button>
-            <button class="quiet-btn tm-step-btn" type="button" data-delta="20">+20</button>
-          </div>
-        </div>
+          <svg id="tm-curve-svg" class="tm-curve-svg" viewBox="0 0 340 184" role="img" aria-label="交互式冲煮注水曲线"></svg>
+          <div id="tm-curve-editor" class="tm-curve-editor"></div>
+        </section>
       </div>
-
-      <form id="tm-quick-panel" class="tm-quick-panel" hidden>
-        <div class="tm-quick-grid">
-          <label>总注水量 / g<input id="qk-water" type="number" inputmode="decimal" min="30" max="2000" step="1" value="240" required></label>
-          <label>时长（分）<input id="qk-min" type="number" inputmode="numeric" min="0" max="15" step="1" value="2" required></label>
-          <label>时长（秒）<input id="qk-sec" type="number" inputmode="numeric" min="0" max="59" step="1" value="20" required></label>
-        </div>
-        <div class="tm-preset-wrap">
-          <span class="guest-claim-title">注水节奏</span>
-          <div id="qk-preset-row" class="tm-preset-row"></div>
-        </div>
-        <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
-        <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
-      </form>
 
       <div id="tm-ble-panel" class="tm-ble-panel" hidden>
         <div id="ble-unsupported" class="notice" hidden>

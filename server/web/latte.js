@@ -7,6 +7,9 @@ let latteAiEnabled = false;
 let latteCompareOpen = false;
 let latteCompareLeftId = null;
 let latteCompareRightId = null;
+let latteCompareMode = 'side';
+let latteCurtainPct = 50;
+let latteActiveDim = null;
 let openLatteDetailId = null;
 
 const LATTE_PATTERNS = ['爱心', '郁金香', '树叶', '天鹅', '组合图', '自由练习'];
@@ -46,41 +49,150 @@ function buildScoreRingSvg(label, val, maxVal = 5) {
 
 function buildLatteSparkline(reviewed) {
   const pts = [...reviewed].reverse().slice(-10);
-  const w = 360, h = 64, padX = 24, padTop = 18, padBot = 10;
-  const scores = pts.map(a => Number(a.critique?.overall_score || 60));
-  const lo = Math.max(30, Math.min(...scores) - 8);
-  const hi = Math.min(100, Math.max(...scores) + 8);
-  const span = Math.max(12, hi - lo);
+  const w = 520, h = 74, padX = 28, padTop = 22, padBot = 10;
+  const dimMeta = latteActiveDim ? LATTE_SCORE_LABELS.find(([k]) => k === latteActiveDim) : null;
+  const scores = pts.map(a => dimMeta
+    ? Number(a.critique?.scores?.[dimMeta[0]] || 0)
+    : Number(a.critique?.overall_score || 60));
+  const lo = dimMeta ? 0.5 : Math.max(30, Math.min(...scores) - 8);
+  const hi = dimMeta ? 5.5 : Math.min(100, Math.max(...scores) + 8);
+  const span = Math.max(dimMeta ? 4 : 12, hi - lo);
   const x = i => pts.length === 1 ? w / 2 : padX + ((w - padX * 2) * i) / (pts.length - 1);
   const y = s => h - padBot - ((h - padTop - padBot) * (s - lo)) / span;
-  let d = '', area = '';
+  const strokeCol = dimMeta ? '#c27d38' : '#385b43';
+  const gradId = dimMeta ? 'latte-sp-dim' : 'latte-sp-g';
+
+  let d = '';
   pts.forEach((p, i) => {
     const px = x(i).toFixed(1), py = y(scores[i]).toFixed(1);
     d += (i === 0 ? 'M' : 'L') + px + ' ' + py + ' ';
   });
-  area = d + `L${x(pts.length - 1).toFixed(1)} ${(h - 4).toFixed(1)} L${x(0).toFixed(1)} ${(h - 4).toFixed(1)} Z`;
+  const area = d + `L${x(pts.length - 1).toFixed(1)} ${(h - 4).toFixed(1)} L${x(0).toFixed(1)} ${(h - 4).toFixed(1)} Z`;
+
+  const wrap = element('div', 'latte-spark-wrap');
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  svg.setAttribute('class', 'latte-spark-svg');
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `最近 ${pts.length} 次拉花得分趋势`);
-  let circles = '';
-  pts.forEach((p, i) => {
-    const isLast = i === pts.length - 1;
-    const cx = x(i).toFixed(1), cy = y(scores[i]).toFixed(1);
-    const ly = Math.max(11, y(scores[i]) - 7).toFixed(1);
-    circles += `<circle cx="${cx}" cy="${cy}" r="${isLast ? 4 : 2.8}" fill="${isLast ? '#385b43' : '#fffef9'}" stroke="#385b43" stroke-width="1.9"/>`;
-    if (isLast || i === 0 || pts.length <= 6) {
-      circles += `<text x="${cx}" y="${ly}" text-anchor="middle" fill="${isLast ? '#385b43' : '#72756a'}" font-family="Georgia,serif" font-size="10.5" font-weight="${isLast ? '700' : '500'}">${scores[i]}</text>`;
+  svg.setAttribute('class', 'latte-spark-svg interactive');
+  svg.setAttribute('tabindex', '0');
+  svg.setAttribute('role', 'slider');
+  svg.setAttribute('aria-label', dimMeta ? `最近 ${pts.length} 次拉花${dimMeta[1]}得分趋势，左右键或滑动查看` : `最近 ${pts.length} 次拉花总分趋势，左右键或滑动查看`);
+  svg.setAttribute('aria-valuemin', '1');
+  svg.setAttribute('aria-valuemax', String(pts.length));
+  svg.setAttribute('aria-valuenow', String(pts.length));
+
+  const readout = element('div', 'latte-spark-readout');
+  let activeIdx = pts.length - 1;
+
+  const paint = (idx) => {
+    activeIdx = Math.max(0, Math.min(pts.length - 1, idx));
+    svg.setAttribute('aria-valuenow', String(activeIdx + 1));
+    let circles = '';
+    const ax = x(activeIdx).toFixed(1);
+    circles += `<line x1="${ax}" y1="${padTop - 2}" x2="${ax}" y2="${h - padBot}" stroke="${strokeCol}" stroke-width="1.2" stroke-dasharray="2.5 2.5" opacity="0.55"/>`;
+    pts.forEach((p, i) => {
+      const isAct = i === activeIdx;
+      const isLast = i === pts.length - 1;
+      const cx = x(i).toFixed(1), cy = y(scores[i]).toFixed(1);
+      const ly = Math.max(13, y(scores[i]) - (isAct ? 10.5 : 8)).toFixed(1);
+      if (isAct) circles += `<circle cx="${cx}" cy="${cy}" r="7.5" fill="${strokeCol}" opacity="0.16"/>`;
+      circles += `<circle cx="${cx}" cy="${cy}" r="${isAct ? 4.4 : 2.8}" fill="${isAct || isLast ? strokeCol : '#fffef9'}" stroke="${strokeCol}" stroke-width="1.9"/>`;
+      if (isAct || isLast || i === 0 || pts.length <= 6) {
+        circles += `<text x="${cx}" y="${ly}" text-anchor="middle" fill="${isAct ? strokeCol : '#72756a'}" font-family="Georgia,serif" font-size="${isAct ? '11.5' : '10.5'}" font-weight="${isAct ? '700' : '500'}">${scores[i]}</text>`;
+      }
+    });
+    svg.innerHTML =
+      `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.22"/><stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.01"/></linearGradient></defs>`
+      + `<line x1="${padX}" y1="${h - padBot}" x2="${w - padX}" y2="${h - padBot}" stroke="#e3e5db" stroke-dasharray="3 4"/>`
+      + `<path d="${area}" fill="url(#${gradId})"/>`
+      + `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+      + circles;
+
+    const p = pts[activeIdx];
+    const pat = p.title || p.critique?.detected_pattern || p.pattern || '拉花';
+    const sc = p.critique?.scores || {};
+    const scoreTxt = dimMeta
+      ? `${dimMeta[1]} ${scores[activeIdx]}/5（总 ${p.critique?.overall_score ?? '—'} 分）`
+      : `总分 ${scores[activeIdx]} · 奶泡${sc.foam ?? '-'} 对比${sc.contrast ?? '-'} 对称${sc.symmetry ?? '-'} 收尾${sc.pull_through ?? '-'}`;
+    readout.replaceChildren(
+      element('span', 'latte-spark-meta', `${date(p.created_ms).slice(0, 5)} · ${pat} · ${scoreTxt}`),
+      element('span', 'latte-spark-cta', '点此看详情 ›'),
+    );
+  };
+
+  const idxFromClientX = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || pts.length <= 1) return 0;
+    const vx = ((clientX - rect.left) / rect.width) * w;
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dist = Math.abs(x(i) - vx);
+      if (dist < bestD) { bestD = dist; best = i; }
+    }
+    return best;
+  };
+
+  svg.addEventListener('pointermove', ev => paint(idxFromClientX(ev.clientX)));
+  svg.addEventListener('pointerdown', ev => paint(idxFromClientX(ev.clientX)));
+  svg.addEventListener('click', () => {
+    if (pts[activeIdx]) openLatteDetailSheet(pts[activeIdx]);
+  });
+  readout.addEventListener('click', () => {
+    if (pts[activeIdx]) openLatteDetailSheet(pts[activeIdx]);
+  });
+  svg.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); paint(activeIdx - 1); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); paint(activeIdx + 1); }
+    else if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      if (pts[activeIdx]) openLatteDetailSheet(pts[activeIdx]);
     }
   });
-  svg.innerHTML =
-    `<defs><linearGradient id="latte-sp-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#385b43" stop-opacity="0.22"/><stop offset="100%" stop-color="#385b43" stop-opacity="0.01"/></linearGradient></defs>`
-    + `<line x1="${padX}" y1="${h - padBot}" x2="${w - padX}" y2="${h - padBot}" stroke="#e3e5db" stroke-dasharray="3 4"/>`
-    + `<path d="${area}" fill="url(#latte-sp-g)"/>`
-    + `<path d="${d}" fill="none" stroke="#385b43" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
-    + circles;
-  return svg;
+
+  paint(pts.length - 1);
+  wrap.append(svg, readout);
+  return wrap;
+}
+
+function openLatteCompareWith(item) {
+  if (!item || latteList.length < 2) return;
+  const newest = latteList[0];
+  if (item.id === newest.id) {
+    latteCompareRightId = newest.id;
+    latteCompareLeftId = latteList[1].id;
+  } else {
+    latteCompareLeftId = item.id;
+    latteCompareRightId = newest.id;
+  }
+  latteCompareOpen = true;
+  closeLatteDetailSheet();
+  markLatteDirty();
+  renderLatteWall(true);
+  $('latte-compare')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+
+function _buildLatteSelect(side, picked, otherId) {
+  const sel = document.createElement('select');
+  sel.setAttribute('aria-label', side);
+  for (const a of latteList) {
+    const opt = document.createElement('option');
+    opt.value = String(a.id);
+    const sc = a.critique?.overall_score != null ? ` · ${a.critique.overall_score}分` : '';
+    opt.textContent = `${date(a.created_ms).slice(0, 5)} · ${a.critique?.detected_pattern || a.pattern || '拉花'}${sc}`;
+    sel.append(opt);
+  }
+  sel.value = String(picked.id);
+  sel.addEventListener('change', () => {
+    const nid = Number(sel.value);
+    if (side === '较早一杯') {
+      latteCompareLeftId = nid;
+      if (latteCompareLeftId === otherId) latteCompareRightId = picked.id;
+    } else {
+      latteCompareRightId = nid;
+      if (latteCompareRightId === otherId) latteCompareLeftId = picked.id;
+    }
+    buildLatteComparePanel();
+  });
+  return sel;
 }
 
 function buildLatteComparePanel() {
@@ -102,7 +214,7 @@ function buildLatteComparePanel() {
   host.hidden = false;
   host.replaceChildren();
 
-  const bar = element('div', 'section-bar');
+  const bar = element('div', 'section-bar latte-cmp-bar');
   const titleWrap = element('div', 'ai-title');
   titleWrap.append(element('h3', '', '前后两杯对比'));
   if (left.critique?.overall_score != null && right.critique?.overall_score != null) {
@@ -111,47 +223,112 @@ function buildLatteComparePanel() {
       `${left.critique.overall_score} → ${right.critique.overall_score} 分 (${diff > 0 ? '+' : ''}${diff})`);
     titleWrap.append(tag);
   }
-  bar.append(titleWrap);
-  host.append(bar);
-
-  const cols = element('div', 'latte-compare-cols');
-  for (const [side, picked, otherId] of [['较早一杯', left, right.id], ['对照杯', right, left.id]]) {
-    const col = element('div', 'latte-compare-col');
-    const sel = document.createElement('select');
-    sel.setAttribute('aria-label', side);
-    for (const a of latteList) {
-      const opt = document.createElement('option');
-      opt.value = String(a.id);
-      const sc = a.critique?.overall_score != null ? ` · ${a.critique.overall_score}分` : '';
-      opt.textContent = `${date(a.created_ms).slice(0, 5)} · ${a.critique?.detected_pattern || a.pattern || '拉花'}${sc}`;
-      sel.append(opt);
-    }
-    sel.value = String(picked.id);
-    sel.addEventListener('change', () => {
-      const nid = Number(sel.value);
-      if (side === '较早一杯') {
-        latteCompareLeftId = nid;
-        if (latteCompareLeftId === otherId) latteCompareRightId = picked.id;
-      } else {
-        latteCompareRightId = nid;
-        if (latteCompareRightId === otherId) latteCompareLeftId = picked.id;
-      }
+  const modeWrap = element('div', 'latte-cmp-modes');
+  for (const [mKey, mLbl] of [['side', '并排对照'], ['curtain', '叠图拉帘']]) {
+    const mb = element('button', 'latte-cmp-mode-btn' + (latteCompareMode === mKey ? ' selected' : ''), mLbl);
+    mb.type = 'button';
+    mb.setAttribute('aria-pressed', String(latteCompareMode === mKey));
+    mb.addEventListener('click', () => {
+      if (latteCompareMode === mKey) return;
+      latteCompareMode = mKey;
       buildLatteComparePanel();
     });
-    const frame = element('div', 'latte-compare-media');
-    const img = element('img', 'latte-photo');
-    img.src = picked.image_thumb_url || picked.image_url;
-    img.alt = picked.pattern || '拉花对比图';
-    img.addEventListener('click', () => openLatteDetailSheet(picked));
-    frame.append(img);
-    if (picked.critique?.overall_score != null) {
-      frame.append(element('span', 'latte-score-badge', `${picked.critique.overall_score} 分`));
-    }
-    col.append(sel, frame);
-    if (picked.critique?.verdict) col.append(element('p', 'latte-compare-verdict', picked.critique.verdict));
-    cols.append(col);
+    modeWrap.append(mb);
   }
-  host.append(cols);
+  bar.append(titleWrap, modeWrap);
+  host.append(bar);
+
+  if (latteCompareMode === 'curtain') {
+    const pickRow = element('div', 'latte-curtain-picks');
+    pickRow.append(_buildLatteSelect('较早一杯', left, right.id), _buildLatteSelect('对照杯', right, left.id));
+    host.append(pickRow);
+
+    const stage = element('div', 'latte-curtain-stage');
+    const rightImg = element('img', 'latte-curtain-img');
+    rightImg.src = right.image_url || right.image_thumb_url;
+    rightImg.alt = `对照杯 ${right.pattern || '拉花'}`;
+    rightImg.draggable = false;
+
+    const leftLayer = element('div', 'latte-curtain-left');
+    const leftImg = element('img', 'latte-curtain-img');
+    leftImg.src = left.image_url || left.image_thumb_url;
+    leftImg.alt = `较早一杯 ${left.pattern || '拉花'}`;
+    leftImg.draggable = false;
+    leftLayer.append(leftImg);
+
+    const leftTag = element('span', 'latte-score-badge latte-curtain-tag-l',
+      `左 · ${left.critique?.overall_score != null ? `${left.critique.overall_score}分` : date(left.created_ms).slice(0, 5)}`);
+    const rightTag = element('span', 'latte-score-badge latte-curtain-tag-r',
+      `右 · ${right.critique?.overall_score != null ? `${right.critique.overall_score}分` : date(right.created_ms).slice(0, 5)}`);
+
+    const divider = element('div', 'latte-curtain-divider');
+    const knob = element('button', 'latte-curtain-knob', '◂▸');
+    knob.type = 'button';
+    knob.setAttribute('role', 'slider');
+    knob.setAttribute('aria-label', '拖动拉帘对比前后两杯拉花');
+    knob.setAttribute('aria-valuemin', '5');
+    knob.setAttribute('aria-valuemax', '95');
+    divider.append(knob);
+
+    const applyPct = pct => {
+      latteCurtainPct = Math.max(5, Math.min(95, Math.round(pct)));
+      leftLayer.style.clipPath = `inset(0 ${100 - latteCurtainPct}% 0 0)`;
+      divider.style.left = `${latteCurtainPct}%`;
+      knob.setAttribute('aria-valuenow', String(latteCurtainPct));
+    };
+    applyPct(latteCurtainPct);
+
+    const updateFromClientX = cx => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width) return;
+      applyPct(((cx - rect.left) / rect.width) * 100);
+    };
+
+    let dragging = false;
+    stage.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      dragging = true;
+      stage.setPointerCapture?.(ev.pointerId);
+      updateFromClientX(ev.clientX);
+    });
+    stage.addEventListener('pointermove', ev => {
+      if (!dragging) return;
+      updateFromClientX(ev.clientX);
+    });
+    const endDrag = ev => {
+      if (!dragging) return;
+      dragging = false;
+      stage.releasePointerCapture?.(ev.pointerId);
+    };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+    knob.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); applyPct(latteCurtainPct - 5); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); applyPct(latteCurtainPct + 5); }
+    });
+
+    stage.append(rightImg, leftLayer, leftTag, rightTag, divider);
+    host.append(stage);
+  } else {
+    const cols = element('div', 'latte-compare-cols');
+    for (const [side, picked, otherId] of [['较早一杯', left, right.id], ['对照杯', right, left.id]]) {
+      const col = element('div', 'latte-compare-col');
+      const sel = _buildLatteSelect(side, picked, otherId);
+      const frame = element('div', 'latte-compare-media');
+      const img = element('img', 'latte-photo');
+      img.src = picked.image_thumb_url || picked.image_url;
+      img.alt = picked.pattern || '拉花对比图';
+      img.addEventListener('click', () => openLatteDetailSheet(picked));
+      frame.append(img);
+      if (picked.critique?.overall_score != null) {
+        frame.append(element('span', 'latte-score-badge', `${picked.critique.overall_score} 分`));
+      }
+      col.append(sel, frame);
+      if (picked.critique?.verdict) col.append(element('p', 'latte-compare-verdict', picked.critique.verdict));
+      cols.append(col);
+    }
+    host.append(cols);
+  }
 
   if (left.critique?.scores && right.critique?.scores) {
     const diffs = element('div', 'latte-compare-bars');
@@ -194,6 +371,7 @@ function renderLatteStats() {
   host.hidden = false;
   host.replaceChildren();
 
+  const dimMeta = latteActiveDim ? LATTE_SCORE_LABELS.find(([k]) => k === latteActiveDim) : null;
   const latestScore = reviewed[0].critique.overall_score;
   const prevScore = reviewed[1].critique.overall_score;
   const delta = latestScore - prevScore;
@@ -201,7 +379,7 @@ function renderLatteStats() {
   const head = element('div', 'latte-trend-head');
   const headLeft = element('div', 'ai-title');
   headLeft.append(
-    element('span', 'eyebrow', `近 ${Math.min(reviewed.length, 10)} 杯进步曲线`),
+    element('span', 'eyebrow', dimMeta ? `近 ${Math.min(reviewed.length, 10)} 杯 · ${dimMeta[1]}分项` : `近 ${Math.min(reviewed.length, 10)} 杯进步曲线`),
     element('span', 'latte-delta' + (delta < 0 ? ' down' : ''), delta === 0 ? `最新 ${latestScore} 分` : `最新 ${latestScore} 分 (${delta > 0 ? '+' : ''}${delta})`),
   );
   const cmpBtn = element('button', 'quiet-btn copy-btn' + (latteCompareOpen ? ' active-cmp' : ''), latteCompareOpen ? '收起对比' : '对比前后两杯');
@@ -218,14 +396,25 @@ function renderLatteStats() {
   for (const [key, lbl] of LATTE_SCORE_LABELS) {
     const vals = reviewed.slice(0, 6).map(a => Number(a.critique?.scores?.[key] || 0)).filter(Boolean);
     const avg = vals.length ? Number((vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1)) : 0;
-    avgBox.append(buildScoreRingSvg(lbl, avg, 5));
+    const active = latteActiveDim === key;
+    const btn = element('button', 'ring-btn latte-dim-btn' + (active ? ' active' : ''));
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(active));
+    btn.title = active ? `点击恢复总分曲线` : `聚焦「${lbl}」走势与照片墙标注`;
+    btn.append(buildScoreRingSvg(lbl, avg, 5));
+    btn.addEventListener('click', () => {
+      latteActiveDim = latteActiveDim === key ? null : key;
+      markLatteDirty();
+      renderLatteWall(true);
+    });
+    avgBox.append(btn);
   }
   host.append(trendBox, avgBox);
   buildLatteComparePanel();
 }
 
 function computeLatteSig() {
-  return `${latteAiEnabled ? 1 : 0}|${latteCompareOpen ? 1 : 0}|` + latteList.map(a =>
+  return `${latteAiEnabled ? 1 : 0}|${latteCompareOpen ? 1 : 0}|${latteCompareMode}|${latteActiveDim || ''}|` + latteList.map(a =>
     `${a.id}:${a.updated_ms}:${a.ai_status}:${a.liked ? 1 : 0}:${a.pattern || ''}:${a.note || ''}:${a.image_thumb_url || ''}:${a.critique?.overall_score || 0}`
   ).join(';');
 }
@@ -360,6 +549,13 @@ function buildLatteCard(a, isFeatured, inModal = false) {
   titleWrap.append(topLine, element('span', 'status', `${a.author || '咖友'} · ${date(a.created_ms)}`));
 
   const acts = element('div', 'latte-card-actions');
+  if (latteList.length >= 2) {
+    const cmpCardBtn = element('button', 'quiet-btn copy-btn latte-cmp-quick', '对比');
+    cmpCardBtn.type = 'button';
+    cmpCardBtn.title = '与最新一杯对比';
+    cmpCardBtn.addEventListener('click', () => openLatteCompareWith(a));
+    acts.append(cmpCardBtn);
+  }
   const likeBtn = element('button', 'icon-btn latte-act-btn like');
   likeBtn.type = 'button';
   likeBtn.setAttribute('aria-pressed', String(Boolean(a.liked)));
@@ -398,7 +594,9 @@ function buildLatteCard(a, isFeatured, inModal = false) {
 }
 
 function buildLatteTile(a) {
-  const tile = element('button', 'latte-tile');
+  const dimMeta = latteActiveDim ? LATTE_SCORE_LABELS.find(([k]) => k === latteActiveDim) : null;
+  const dimScore = dimMeta ? Number(a.critique?.scores?.[dimMeta[0]] || 0) : null;
+  const tile = element('button', 'latte-tile' + (dimMeta && !dimScore ? ' dim-muted' : ''));
   tile.type = 'button';
   const pat = a.critique?.detected_pattern || a.pattern || '拉花练习';
   tile.setAttribute('aria-label', `查看 ${pat} 详情`);
@@ -409,7 +607,9 @@ function buildLatteTile(a) {
   img.loading = 'lazy';
   img.decoding = 'async';
   media.append(img);
-  if (a.critique?.overall_score != null) {
+  if (dimMeta && dimScore) {
+    media.append(element('span', 'latte-score-badge' + (dimScore <= 2 ? ' warn' : ''), `${dimMeta[1]} ${dimScore}/5`));
+  } else if (a.critique?.overall_score != null) {
     const sc = Number(a.critique.overall_score);
     media.append(element('span', 'latte-score-badge' + (sc < 68 ? ' warn' : ''), `${sc} 分`));
   } else if (a.ai_status === 'pending') {
@@ -444,7 +644,24 @@ function renderLatteWall(force = false) {
     if (latteList.length) feat.append(buildLatteCard(latteList[0], true, false));
   }
   const rest = latteList.slice(1);
-  if (head) head.hidden = rest.length === 0;
+  if (head) {
+    head.hidden = rest.length === 0;
+    const oldChip = head.querySelector('.latte-wall-filter');
+    if (oldChip) oldChip.remove();
+    if (latteActiveDim && rest.length) {
+      const dm = LATTE_SCORE_LABELS.find(([k]) => k === latteActiveDim);
+      if (dm) {
+        const clr = element('button', 'latte-wall-filter', `按「${dm[1]}」标注 · 清除 ×`);
+        clr.type = 'button';
+        clr.addEventListener('click', () => {
+          latteActiveDim = null;
+          markLatteDirty();
+          renderLatteWall(true);
+        });
+        head.append(clr);
+      }
+    }
+  }
   const frag = document.createDocumentFragment();
   for (const a of rest) frag.append(buildLatteTile(a));
   grid.replaceChildren(frag);
