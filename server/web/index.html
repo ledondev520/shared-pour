@@ -97,10 +97,16 @@
           <span id="desk-live-timer">—</span>
         </div>
         <p id="desk-live-idle" class="live-idle-note">开秤自动记杯，也可无秤计时</p>
-        <button id="desk-record-btn" class="record-trigger-btn owner-only" type="button">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
-          <span>无秤计时 / 记一杯</span>
-        </button>
+        <div class="desk-live-btns owner-only">
+          <button id="desk-record-btn" class="record-trigger-btn" type="button">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+            <span>记一杯</span>
+          </button>
+          <button id="desk-ble-btn" class="quiet-btn desk-ble-btn" type="button" title="网页直连 BOOKOO 蓝牙电子秤">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+            <span>连蓝牙秤</span>
+          </button>
+        </div>
         <button id="desk-bean-bar" class="active-bean-bar" type="button">
           <span class="active-dot"></span>
           <span id="desk-bean-label">拍豆卡 · 建立豆子库</span>
@@ -525,9 +531,10 @@
       </button>
     </div>
     <div class="timer-sheet-body">
-      <div class="tm-mode-tabs" role="tablist">
-        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时冲煮</button>
+      <div class="tm-mode-tabs tm-mode-tabs-3" role="tablist">
+        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时</button>
         <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">10 秒补录</button>
+        <button id="tm-tab-ble" class="tm-mode-tab" type="button" aria-pressed="false">连蓝牙秤</button>
       </div>
 
       <div class="tm-shared-params">
@@ -587,6 +594,39 @@
         <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
         <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
       </form>
+
+      <div id="tm-ble-panel" class="tm-ble-panel" hidden>
+        <div id="ble-unsupported" class="notice" hidden>
+          当前浏览器暂不支持网页直连蓝牙。请用电脑或安卓 Chrome / Edge 直接配对 BOOKOO 蓝牙电子秤；iPhone 用户可用 Bluefy 浏览器打开本页，或先切回「实时计时」使用。
+        </div>
+        <div id="ble-connect-wrap" class="ble-connect-wrap">
+          <div class="ble-head-row">
+            <span id="ble-status-badge" class="ble-status-badge">未连接蓝牙秤</span>
+            <div class="ble-head-acts">
+              <button id="ble-tare-btn" class="quiet-btn copy-btn" type="button" hidden>去皮</button>
+              <button id="ble-disconnect-btn" class="quiet-btn copy-btn" type="button" hidden>断开</button>
+            </div>
+          </div>
+          <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对 BOOKOO 蓝牙秤</button>
+          <p class="guest-hint">零额外硬件：直接读取 BOOKOO 蓝牙秤 10Hz 实时重量与流速，开秤计时即自动录制，提杯自动截尾并存入当前吧台。</p>
+        </div>
+
+        <div id="ble-telemetry" class="ble-telemetry" hidden>
+          <div class="ble-nums">
+            <div><span>实时重量</span><strong><b id="ble-weight-val">0.0</b><small> g</small></strong></div>
+            <div><span>实时流速</span><strong><b id="ble-flow-val">0.0</b><small> g/s</small></strong></div>
+            <div><span>冲煮计时</span><strong id="ble-timer-val">0:00</strong></div>
+          </div>
+          <span id="ble-dose-pill" class="space-quota-pill" hidden></span>
+          <svg id="ble-live-svg" class="ble-live-svg" viewBox="0 0 320 92" role="img" aria-label="蓝牙电子秤实时冲煮曲线"></svg>
+          <label class="tm-note-label">短备注（选填）<input id="ble-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨"></label>
+          <div class="tm-action-row">
+            <button id="ble-rec-btn" class="quiet-btn tm-main-btn" type="button" hidden>手动开始录制</button>
+            <button id="ble-stop-btn" class="tm-finish-btn" type="button" hidden>停止录制</button>
+            <button id="ble-save-btn" class="primary tm-main-btn" type="button" hidden>保存这杯</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -641,6 +681,13 @@
         <span id="sp-quota-text" class="guest-claim-title"></span>
         <progress id="sp-quota-bar" class="quota-progress" max="16" value="0"></progress>
         <p class="guest-hint">额度次日自动恢复；额度用完后无秤计时、录杯、豆库与分享图卡仍免费使用。</p>
+      </div>
+      <div class="sp-share-box">
+        <span class="guest-claim-title">连接我的蓝牙电子秤（零额外硬件）</span>
+        <div class="sp-share-row">
+          <span class="guest-hint">支持在电脑 / 安卓 Chrome 直接配对 BOOKOO 蓝牙秤，曲线直存本吧台。</span>
+          <button id="sp-ble-open-btn" class="quiet-btn copy-btn" type="button">连蓝牙秤</button>
+        </div>
       </div>
       <form id="sp-edit-form" class="sp-edit-form">
         <label>吧台名称<input id="sp-edit-title" type="text" maxlength="30" required></label>

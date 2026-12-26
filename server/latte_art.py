@@ -25,6 +25,7 @@ from server.ai_review import (
 
 VALID_PATTERNS = ("爱心", "郁金香", "树叶", "天鹅", "组合图", "自由练习")
 VALID_GUIDES = ("heart", "tulip", "rosetta", "swan", "base")
+VALID_FOCUS_STAGES = ("integrate", "pour", "cut")
 RE_LATTE_ID = re.compile(r"/api/latte/([1-9][0-9]*)\Z")
 RE_LATTE_IMAGE = re.compile(r"/api/latte/([1-9][0-9]*)/image\Z")
 RE_LATTE_REVIEW = re.compile(r"/api/latte/([1-9][0-9]*)/review\Z")
@@ -56,8 +57,10 @@ LATTE_CRITIQUE_SCHEMA = {
                 "milk_tip": {"type": "string"},
                 "pour_tip": {"type": "string"},
                 "pattern_guide": {"type": "string", "enum": ["heart", "tulip", "rosetta", "swan", "base"]},
+                "focus_stage": {"type": "string", "enum": ["integrate", "pour", "cut"]},
+                "start_fill_pct": {"type": "integer"},
             },
-            "required": ["focus", "milk_tip", "pour_tip", "pattern_guide"],
+            "required": ["focus", "milk_tip", "pour_tip", "pattern_guide", "focus_stage", "start_fill_pct"],
             "additionalProperties": False,
         },
     },
@@ -87,7 +90,9 @@ LATTE_SYSTEM_PROMPT = LEON_PERSONA + """
      * `focus`：下一杯**只攻这一件事**，一句干脆动作口令（<=34 字）。
      * `milk_tip`：打奶打发量、绵密融合高度与画圈手法的具体改法（<=68 字）。
      * `pour_tip`：液面几分满起图、缸嘴贴近液面位置、推压/摆动与收尾抬高拉断的具体改法（<=68 字）。
-     * `pattern_guide`：按用户当前目标或最适合下一杯练的基础图选 `heart` / `tulip` / `rosetta` / `swan` / `base` 之一，用于渲染杯口俯视动作示意图。
+     * `pattern_guide`：按用户当前目标或最适合下一杯练的基础图选 `heart` / `tulip` / `rosetta` / `swan` / `base` 之一，用于渲染双视角动作示意图。
+     * `focus_stage`：选本杯最需要先改的动作阶段：`integrate`（高处融合与奶泡状态）、`pour`（贴近液面起白与推压摆动）或 `cut`（垂直抬高拉断收尾）。
+     * `start_fill_pct`：建议起白时的杯内液面高度百分比（整数 45–75，如 60 代表六分满起图）。
 4. 全中文输出，严禁任何 emoji。"""
 
 
@@ -298,6 +303,14 @@ def _normalize_critique(parsed: dict) -> dict:
     guide = str(nd_raw.get("pattern_guide") or "base").strip().lower()
     if guide not in VALID_GUIDES:
         guide = "base"
+    fstage = str(nd_raw.get("focus_stage") or "").strip().lower()
+    if fstage not in VALID_FOCUS_STAGES:
+        low_k = min(scores, key=lambda k: scores[k])
+        fstage = "integrate" if low_k in ("foam", "contrast") else ("cut" if low_k == "pull_through" else "pour")
+    try:
+        fill_pct = max(45, min(75, int(round(float(nd_raw.get("start_fill_pct") or 60)))))
+    except (TypeError, ValueError):
+        fill_pct = 60
     verdict = str(parsed.get("verdict") or "").strip()[:120]
     issues = [str(x).strip()[:120] for x in (parsed.get("issues") or []) if str(x).strip()][:3]
     if not verdict:
@@ -314,6 +327,8 @@ def _normalize_critique(parsed: dict) -> dict:
             "milk_tip": str(nd_raw.get("milk_tip") or "").strip()[:140],
             "pour_tip": str(nd_raw.get("pour_tip") or "").strip()[:140],
             "pattern_guide": guide,
+            "focus_stage": fstage,
+            "start_fill_pct": fill_pct,
         },
     }
 

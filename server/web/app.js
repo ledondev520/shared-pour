@@ -754,7 +754,7 @@ function updateDetailHeader(data) {
     }
   }
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
-  const srcLabel = data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : '');
+  const srcLabel = data.source === 'web_ble' ? '蓝牙直连' : (data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : ''));
   const metaBits = [date(data.started_ms), srcLabel || ((data.practice ? '练习 · ' : '') + statusText(data))];
   if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
   if (data.temp_c) metaBits.push(`${data.temp_c}°C`);

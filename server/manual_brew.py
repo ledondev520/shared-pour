@@ -111,12 +111,39 @@ def build_quick_points(duration_s: float, final_g: float, pour_count: int = 3) -
     )
 
 
+def clean_ble_points(raw_points: list, duration_s: float, final_g: float) -> list[list[int]]:
+    """Validate and downsample real-time Web Bluetooth [t_ms, w_cg, f_cgps] points to <=360."""
+    valid: list[list[int]] = []
+    last_t = -1
+    for p in raw_points[:3600]:
+        if not isinstance(p, (list, tuple)) or len(p) < 3:
+            continue
+        try:
+            t_ms = max(0, min(1_200_000, int(round(float(p[0])))))
+            w_cg = max(-50_000, min(250_000, int(round(float(p[1])))))
+            f_cg = max(-20_000, min(20_000, int(round(float(p[2])))))
+        except (TypeError, ValueError):
+            continue
+        if t_ms < last_t:
+            continue
+        valid.append([t_ms, w_cg, f_cg])
+        last_t = t_ms
+    if len(valid) < 2:
+        return build_quick_points(duration_s, final_g, pour_count=3)
+    if len(valid) <= 360:
+        return valid
+    stride = max(1, math.ceil(len(valid) / 360))
+    peak_i = max(range(len(valid)), key=lambda i: valid[i][1])
+    last_i = len(valid) - 1
+    return [p for i, p in enumerate(valid) if i % stride == 0 or i == peak_i or i == last_i]
+
+
 def create_manual_brew(db, body: dict, *, space_id: int = 0) -> int:
-    """Validate and insert a web-timer or quick-manual brew into brews table."""
+    """Validate and insert a web-timer, quick-manual, or Web Bluetooth brew into brews table."""
     if not isinstance(body, dict):
         raise ValueError("参数格式不正确")
     source = str(body.get("source") or "manual").strip()
-    if source not in ("web_timer", "manual"):
+    if source not in ("web_timer", "manual", "web_ble"):
         raise ValueError("不支持的录杯模式")
 
     duration_s = _clean_float(body.get("duration_s"), "冲煮时长", 15.0, 900.0, allow_none=False)
@@ -137,8 +164,11 @@ def create_manual_brew(db, body: dict, *, space_id: int = 0) -> int:
         if not bean_name:
             bean_name = brow["name"]
 
+    raw_points = body.get("points")
     raw_stages = body.get("stages")
-    if isinstance(raw_stages, list) and raw_stages:
+    if source == "web_ble" and isinstance(raw_points, list) and len(raw_points) >= 2:
+        pts = clean_ble_points(raw_points, duration_s, final_g)
+    elif isinstance(raw_stages, list) and raw_stages:
         pts = build_stage_points(raw_stages, duration_s, final_g)
     else:
         pour_count = int(body.get("pour_count") or 3)
@@ -149,7 +179,7 @@ def create_manual_brew(db, body: dict, *, space_id: int = 0) -> int:
     now_ms = time.time_ns() // 1_000_000
     started_ms = now_ms - dur_ms
     pts_json = json.dumps(pts, separators=(",", ":"))
-    dev_id = "web-timer" if source == "web_timer" else "web-manual"
+    dev_id = "web-ble" if source == "web_ble" else ("web-timer" if source == "web_timer" else "web-manual")
 
     with db:
         cur = db.execute(

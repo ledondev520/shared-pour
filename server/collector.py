@@ -752,7 +752,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     or bool(RE_BEAN_ID.fullmatch(route))
                     or bool(RE_BREW_COMMENTS.fullmatch(route))
                 )
-                max_len = MAX_BEAN_BODY if allows_img else 16000
+                max_len = MAX_BEAN_BODY if allows_img else (MAX_BODY if route == '/api/brews/manual' else 16000)
                 if not 0 < size <= max_len or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     raise ValueError()
                 body = json.loads(self.rfile.read(size))

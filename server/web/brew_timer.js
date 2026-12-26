@@ -226,17 +226,18 @@ function _resetTimerState() {
 }
 
 function setTimerMode(nextMode) {
-  timerMode = nextMode === 'quick' ? 'quick' : 'live';
-  if ($('tm-tab-live')) {
-    $('tm-tab-live').classList.toggle('selected', timerMode === 'live');
-    $('tm-tab-live').setAttribute('aria-pressed', String(timerMode === 'live'));
-  }
-  if ($('tm-tab-quick')) {
-    $('tm-tab-quick').classList.toggle('selected', timerMode === 'quick');
-    $('tm-tab-quick').setAttribute('aria-pressed', String(timerMode === 'quick'));
+  timerMode = ['quick', 'ble'].includes(nextMode) ? nextMode : 'live';
+  for (const [id, key] of [['tm-tab-live', 'live'], ['tm-tab-quick', 'quick'], ['tm-tab-ble', 'ble']]) {
+    const el = $(id);
+    if (el) {
+      el.classList.toggle('selected', timerMode === key);
+      el.setAttribute('aria-pressed', String(timerMode === key));
+    }
   }
   if ($('tm-live-panel')) $('tm-live-panel').hidden = timerMode !== 'live';
   if ($('tm-quick-panel')) $('tm-quick-panel').hidden = timerMode !== 'quick';
+  if ($('tm-ble-panel')) $('tm-ble-panel').hidden = timerMode !== 'ble';
+  if (timerMode === 'ble' && typeof renderBleUI === 'function') renderBleUI();
 }
 
 function openBrewTimerSheet(initialMode = 'live') {
@@ -407,6 +408,7 @@ function initBrewTimerUI() {
   });
   $('tm-tab-live')?.addEventListener('click', () => setTimerMode('live'));
   $('tm-tab-quick')?.addEventListener('click', () => setTimerMode('quick'));
+  $('tm-tab-ble')?.addEventListener('click', () => setTimerMode('ble'));
   $('tm-bean-select')?.addEventListener('change', () => _syncBeanDefaultsToTimer(true));
   $('tm-dose')?.addEventListener('input', () => {
     if (!timerRunning && !timerStages.length && $('tm-stage-g')) {

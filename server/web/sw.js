@@ -109,7 +109,7 @@ self.addEventListener('message', event => {
 
 function isVersionedStatic(url) {
   if (!url.searchParams.has('v')) return false;
-  return /\/(bundle|app|beans|latte|brew_timer|space_ui|coach_viz|perf_cache|share_poster)\.js$|\/style\.css$|\/favicon\.svg$/.test(url.pathname);
+  return /\/(bundle|app|beans|latte_guide|latte|ble_scale|brew_timer|space_ui|coach_viz|perf_cache|share_poster)\.js$|\/style\.css$|\/favicon\.svg$/.test(url.pathname);
 }
 
 function isVersionedMedia(url) {

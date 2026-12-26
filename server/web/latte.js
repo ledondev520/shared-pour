@@ -44,71 +44,6 @@ function buildScoreRingSvg(label, val, maxVal = 5) {
   return wrap;
 }
 
-function buildLattePourGuideSvg(guideType) {
-  const g = guideType || 'base';
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 112 124');
-  svg.setAttribute('class', 'latte-guide-svg');
-  svg.setAttribute('role', 'img');
-  const guideNames = {
-    heart: '爱心倾倒与收尾示意图',
-    tulip: '郁金香逐层推压示意图',
-    rosetta: '树叶摆动与回拉示意图',
-    swan: '天鹅S型颈部走线示意图',
-    base: '融合起白与收尾示意图',
-  };
-  svg.setAttribute('aria-label', guideNames[g] || '拉花手法示意图');
-
-  const baseCup =
-    `<defs><marker id="latte-arr-${g}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5.8" markerHeight="5.8" orient="auto-start-reverse">`
-    + `<path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="#2f6642" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></marker>`
-    + `<marker id="latte-cut-${g}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5.8" markerHeight="5.8" orient="auto-start-reverse">`
-    + `<path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="#c27d38" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>`
-    + `<path d="M96 44c7 0 9 4 9 8s-2 8-9 8" fill="none" stroke="#c2c7b8" stroke-width="3.2" stroke-linecap="round"/>`
-    + `<circle cx="53" cy="52" r="43" fill="#fffef9" stroke="#c2c7b8" stroke-width="2.2"/>`
-    + `<circle cx="53" cy="52" r="37.5" fill="#9c724d" opacity="0.25" stroke="#b38d68" stroke-width="1"/>`
-    + `<circle cx="53" cy="52" r="34" fill="none" stroke="#9c724d" stroke-width="0.9" stroke-dasharray="2.5 3" opacity="0.45"/>`;
-
-  let body = '';
-  let caption = '七分融合 · 贴面起白';
-  if (g === 'heart') {
-    caption = '中心稳推 · 抬高拉断';
-    body =
-      `<path d="M53 74 C35 62 27 50 31 39 C35 30 47 31 53 40 C59 31 71 30 75 39 C79 50 71 62 53 74Z" fill="#fffef9" opacity="0.92" stroke="#d5d0c3" stroke-width="1.2"/>`
-      + `<circle cx="53" cy="50" r="5" fill="#2f6642" opacity="0.22"/><circle cx="53" cy="50" r="2.8" fill="#2f6642"/>`
-      + `<path d="M53 31 V75" fill="none" stroke="#c27d38" stroke-width="2.1" stroke-dasharray="3.2 2.5" marker-end="url(#latte-cut-${g})"/>`;
-  } else if (g === 'tulip') {
-    caption = '逐层轻推 · 细流收尾';
-    body =
-      `<path d="M35 42 Q53 60 71 42" fill="none" stroke="#fffef9" stroke-width="7.5" stroke-linecap="round" opacity="0.94"/>`
-      + `<path d="M39 54 Q53 68 67 54" fill="none" stroke="#fffef9" stroke-width="6.5" stroke-linecap="round" opacity="0.94"/>`
-      + `<circle cx="53" cy="66" r="6" fill="#fffef9" opacity="0.96"/>`
-      + `<path d="M53 69 L53 41" fill="none" stroke="#2f6642" stroke-width="2.1" marker-end="url(#latte-arr-${g})"/>`
-      + `<circle cx="53" cy="64" r="2.5" fill="#2f6642"/><circle cx="53" cy="53" r="2.5" fill="#2f6642"/>`
-      + `<path d="M53 28 V78" fill="none" stroke="#c27d38" stroke-width="1.9" stroke-dasharray="3.2 2.5" marker-end="url(#latte-cut-${g})"/>`;
-  } else if (g === 'rosetta') {
-    caption = '均匀摆退 · 中轴提拉';
-    body =
-      `<path d="M53 72 C39 66 35 58 47 54 C63 50 65 43 45 39 C37 37 43 31 53 32" fill="none" stroke="#fffef9" stroke-width="5.2" stroke-linecap="round" opacity="0.92"/>`
-      + `<path d="M53 62 C44 58 62 52 45 46 C61 41 46 36 53 31" fill="none" stroke="#2f6642" stroke-width="2" marker-end="url(#latte-arr-${g})"/>`
-      + `<path d="M53 27 V78" fill="none" stroke="#c27d38" stroke-width="1.9" stroke-dasharray="3.2 2.5" marker-end="url(#latte-cut-${g})"/>`;
-  } else if (g === 'swan') {
-    caption = '翼底回拉 · 细流画颈';
-    body =
-      `<path d="M35 62 Q49 70 67 58" fill="none" stroke="#fffef9" stroke-width="6.5" stroke-linecap="round" opacity="0.92"/>`
-      + `<path d="M39 52 Q51 58 63 48" fill="none" stroke="#fffef9" stroke-width="5" stroke-linecap="round" opacity="0.9"/>`
-      + `<path d="M61 62 C55 50 45 42 52 32 C56 27 63 29 62 35" fill="none" stroke="#2f6642" stroke-width="2.2" stroke-linecap="round" marker-end="url(#latte-arr-${g})"/>`
-      + `<circle cx="61" cy="32" r="2.8" fill="#c27d38"/>`;
-  } else {
-    body =
-      `<path d="M37 52 A16 16 0 1 1 69 52 A16 16 0 1 1 37 52" fill="none" stroke="#2f6642" stroke-width="1.9" stroke-dasharray="4 3" marker-end="url(#latte-arr-${g})"/>`
-      + `<circle cx="53" cy="52" r="7" fill="#fffef9" opacity="0.94" stroke="#2f6642" stroke-width="1.5"/>`
-      + `<path d="M53 31 V75" fill="none" stroke="#c27d38" stroke-width="1.9" stroke-dasharray="3.2 2.5" marker-end="url(#latte-cut-${g})"/>`;
-  }
-  svg.innerHTML = baseCup + body + `<text x="56" y="116" text-anchor="middle" fill="#385b43" font-size="10" font-weight="600">${caption}</text>`;
-  return svg;
-}
-
 function buildLatteSparkline(reviewed) {
   const pts = [...reviewed].reverse().slice(-10);
   const w = 360, h = 64, padX = 24, padTop = 18, padBot = 10;
@@ -364,8 +299,11 @@ function buildLatteCritiqueBody(a) {
       p.append(element('strong', '', '注入与收尾：'), document.createTextNode(nd.pour_tip));
       left.append(p);
     }
-    drill.append(left, buildLattePourGuideSvg(nd.pattern_guide));
+    drill.append(left);
     wrap.append(drill);
+  }
+  if (typeof buildLatteMotionCoach === 'function') {
+    wrap.append(buildLatteMotionCoach(c));
   }
   if (c.strength) {
     wrap.append(element('p', 'latte-strength', `做对的地方：${c.strength}`));

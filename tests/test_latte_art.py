@@ -111,6 +111,8 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             self.assertEqual(final_list[0]["ai_status"], "ready")
             self.assertEqual(final_list[0]["critique"]["overall_score"], 77)
             self.assertEqual(final_list[0]["critique"]["next_drill"]["pattern_guide"], "tulip")
+            self.assertIn(final_list[0]["critique"]["next_drill"]["focus_stage"], ("integrate", "pour", "cut"))
+            self.assertTrue(45 <= final_list[0]["critique"]["next_drill"]["start_fill_pct"] <= 75)
 
             # Image endpoint + thumbnail ETag 304
             img_path = final_list[0]["image_thumb_url"].lstrip(".")
@@ -167,12 +169,12 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             st, hdrs, raw = self._req(srv, "GET", "/")
             self.assertEqual(st, 200)
             html = raw.decode("utf-8")
-            for needle in ('id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"', 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"', 'id="notes-fold"'):
+            for needle in ('id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"', 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"', 'id="notes-fold"', 'id="tm-ble-panel"', 'id="ble-connect-btn"'):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
             st_js, _, bjs = self._req(srv, "GET", "/bundle.js")
             self.assertEqual(st_js, 200)
-            for sym in (b"renderLatteWall", b"buildLattePourGuideSvg", b"buildLatteComparePanel", b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz", b"renderHeroCoaching"):
+            for sym in (b"renderLatteWall", b"buildLatteMotionCoach", b"decodeBookooFrame", b"connectBleScale", b"buildLatteComparePanel", b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz", b"renderHeroCoaching"):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)
         finally:
