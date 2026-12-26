@@ -55,7 +55,7 @@ Warm paper-and-ceramic coffee craft notebook fused with calm, precision pour-ove
 - **Navigation Tabs (`.tabs`)**: 3-column segmented control (`冲煮 / 拉花 / 豆子`) inside `#e8e6dc` track (`10px` radius, `3px` padding) on desktop sidebar; transforms into a `44px`-target fixed bottom tab bar on mobile (`<=760px`).
 - **Telemetry Curves & Rings**: Inline SVG weight/flow charts on `#f8f6ef` panel with `#385b43` (`2.4px`) solid actual curve + vertical green gradient wash (`0.18 -> 0.01`), overlaid with `#c27d38` (`2px`, dashed `5 4`) Leon recommended ghost curve. Score rings (`38px–42px`) use `3.6px` rounded strokes with Georgia centered numerals.
 - **Scale-Free Timer Sheet (`.timer-sheet`)**: Bottom-anchored mobile sheet / centered desktop dialog (`460px` max-width, `16px 16px 0 0` radius) featuring a `196px` SVG progress ring (`9px` stroke), numeric stepper (`-10 / input / +10 / +20`), and sticky/always-visible bottom primary action row (`开始计时` / `记这一段` / `冲完收杯`) that must never clip below the fold.
-- **Inputs & Forms**: `#fffefb` fill, `1px solid #dbddd2`, `8px` radius, `15px` desktop / `16px` mobile (prevents iOS zoom), `2px solid #385b43` focus-visible outline with `2px` offset.
+- **Inputs & Forms**: `#fffefb` fill, `1px solid #dbddd2`, `8px` radius, `15px` desktop / guaranteed `16px!important` across `@media(max-width:760px),(hover:none) and (pointer:coarse)` + `touch-action:manipulation` (prevents iOS Safari auto-zoom even when class/ID selectors set smaller desktop font sizes), `2px solid #385b43` focus-visible outline with `2px` offset.
 
 ## 5. Layout Principles
 

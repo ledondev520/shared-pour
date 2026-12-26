@@ -190,6 +190,10 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             ):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)
+            st_css, _, bcss = self._req(srv, "GET", "/style.css")
+            self.assertEqual(st_css, 200)
+            self.assertIn(b"font-size:16px!important", bcss)
+            self.assertIn(b"touch-action:manipulation", bcss)
         finally:
             srv.shutdown()
             srv.server_close()

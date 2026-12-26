@@ -19,7 +19,7 @@
 [hidden]{display:none!important}
 body{margin:0;-webkit-font-smoothing:antialiased}
 button,input,textarea,select{font:inherit}
-button,a,input,textarea,select{-webkit-tap-highlight-color:transparent}
+button,a,input,textarea,select{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 button{cursor:pointer;color:inherit;border:0;background:none;min-height:38px;touch-action:manipulation}
 button:disabled{opacity:.5;cursor:wait}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
@@ -960,7 +960,6 @@ body.space-readonly .roast-date{pointer-events:none;cursor:default}
   .guest-pill{max-width:86px;padding:0 7px}
   .connection{padding:4px 7px}
   .photo-btn,.send-btn{width:36px;height:38px}
-  input,textarea,select,.author-input,.content-input,.thread-reply-input{font-size:16px}
   .thread-reply-input{padding:7px 9px;min-height:36px;line-height:1.35}
   .notes-fold-head{padding:12px 13px}
   .notes-fold-summary{max-width:190px}
@@ -969,5 +968,8 @@ body.space-readonly .roast-date{pointer-events:none;cursor:default}
   .notes .primary{width:100%}
   .bean-media{width:66px}
   .bean-thumb{width:66px;height:82px}
+}
+@media(max-width:760px),(hover:none) and (pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),textarea,select{font-size:16px!important}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}.ai-spinner,.skel-bar{animation:none}}
