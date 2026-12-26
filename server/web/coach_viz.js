@@ -22,6 +22,22 @@ function getSmoothedFlow(rawPoints) {
   return cached;
 }
 
+function interpolateGhostAt(ghost, sec) {
+  if (!ghost || !ghost.length) return null;
+  if (sec <= ghost[0].t) return ghost[0].v;
+  const last = ghost[ghost.length - 1];
+  if (sec >= last.t) return last.v;
+  for (let i = 1; i < ghost.length; i++) {
+    if (ghost[i].t >= sec) {
+      const a = ghost[i - 1], b = ghost[i];
+      const span = b.t - a.t;
+      if (span <= 0) return b.v;
+      return a.v + (b.v - a.v) * ((sec - a.t) / span);
+    }
+  }
+  return last.v;
+}
+
 function updateChartCursor(limitMs) {
   const sc = _chartScene;
   if (!sc || !current) return;
@@ -48,7 +64,19 @@ function updateChartCursor(limitMs) {
     sc.curDot.setAttribute('display', 'none');
   }
   const last = idx >= 0 ? pts[idx] : null;
-  $('replay-value').textContent = `${(Math.min(limitMs, current.duration_ms) / 1000).toFixed(1)}s · ${last ? (last[metric] / 100).toFixed(1) : '—'}${metric === 'w' ? 'g' : 'g/s'}`;
+  const sec = Math.min(limitMs, current.duration_ms) / 1000;
+  const unit = metric === 'w' ? 'g' : 'g/s';
+  let txt = `${sec.toFixed(1)}s · ${last ? (last[metric] / 100).toFixed(1) : '—'}${unit}`;
+  if (last && sc.ghost?.length) {
+    const gv = interpolateGhostAt(sc.ghost, last.t / 1000);
+    if (gv != null) {
+      const diff = (last[metric] / 100) - gv;
+      const sign = diff >= 0 ? '+' : '';
+      const dTxt = metric === 'w' ? `${sign}${Math.round(diff)}g` : `${sign}${diff.toFixed(1)}`;
+      txt += ` · 建议 ${metric === 'w' ? Math.round(gv) : gv.toFixed(1)}${unit} (${dTxt})`;
+    }
+  }
+  $('replay-value').textContent = txt;
 }
 
 function drawChart(fast = false) {
@@ -78,24 +106,25 @@ function drawChart(fast = false) {
   const ghost = (tl.length && showGhostCurve) ? buildGhostSeries(tl, metric) : [];
   const left = 36, right = 12, top = 16, bottom = 28;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const allowNeg = metric === 'f' || (current.final_cg != null && current.final_cg < 0);
   let low = 0, high = 1;
   for (const p of points) {
     const v = p[metric] / 100;
-    if (v < low) low = v;
+    if (allowNeg && v < low) low = v;
     if (v > high) high = v;
   }
   for (const g of ghost) {
-    if (g.v < low) low = g.v;
+    if (allowNeg && g.v < low) low = g.v;
     if (g.v > high) high = g.v;
   }
   const padding = (high - low) * .12;
-  const min = low < 0 ? low - padding : 0;
+  const min = (allowNeg && low < 0) ? low - padding : 0;
   const max = high + padding;
   const ghostMaxMs = ghost.length ? ghost[ghost.length - 1].t * 1000 : 0;
   const xmax = Math.max(1000, current.duration_ms, ghostMaxMs);
   const xSpan = width - left - right, ySpan = height - top - bottom, vSpan = max - min;
   const x = t => left + xSpan * t / xmax;
-  const y = v => height - bottom - ySpan * (v - min) / vSpan;
+  const y = v => height - bottom - ySpan * (Math.max(min, v) - min) / vSpan;
 
   let markup = `<defs><clipPath id="chart-clip"><rect id="chart-clip-rect" x="0" y="0" width="${width}" height="${height}"/></clipPath>`
     + `<linearGradient id="chart-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#385b43" stop-opacity="0.18"/><stop offset="100%" stop-color="#385b43" stop-opacity="0.01"/></linearGradient></defs>`;
@@ -118,9 +147,14 @@ function drawChart(fast = false) {
     const dense = marks.length > 5;
     marks.forEach((g, idx) => {
       const gx = x(g.t * 1000), gy = y(g.v);
-      markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#fffef9" stroke-width="1.3"/>`;
+      markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#f8f6ef" stroke-width="1.3"/>`;
       if (!dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1) {
-        markup += `<text x="${Math.min(width - 28, gx + 4).toFixed(1)}" y="${Math.max(top + 10, gy - 6).toFixed(1)}" fill="#a36222" font-size="10" font-weight="600">${g.mark}</text>`;
+        const isLast = idx === marks.length - 1;
+        const nearRight = isLast || gx > width - 62;
+        const tx = nearRight ? Math.max(left + 26, gx - 8) : Math.min(width - 34, gx + 5);
+        const ty = isLast ? Math.max(top + 11, gy - 10) : Math.max(top + 11, gy - 8);
+        const anchor = nearRight ? 'end' : 'start';
+        markup += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="#9a5c1f" stroke="#f8f6ef" stroke-width="3.2" paint-order="stroke" font-size="10" font-weight="600">${g.mark}</text>`;
       }
     });
   }
@@ -149,7 +183,7 @@ function drawChart(fast = false) {
   svg.innerHTML = markup;
   svg.setAttribute('aria-label', `${metric === 'w' ? '重量' : '流速'}曲线，共 ${points.length} 点`);
   _chartScene = {
-    key: sceneKey, brewId: current.id, metric, width, height, pts: points, xs, ys,
+    key: sceneKey, brewId: current.id, metric, width, height, pts: points, xs, ys, ghost,
     clipRect: $('chart-clip-rect'), curLine: $('chart-cur-line'), curDot: $('chart-cur-dot'),
   };
   updateChartCursor(limit);
@@ -250,29 +284,6 @@ function buildGhostSeries(tl, metricMode) {
     }
   }
   return pts;
-}
-
-function renderTriageBars(triage) {
-  if (!triage || triage.bloom_score == null) return null;
-  const wrap = element('div', 'triage-bars');
-  const items = [
-    ['闷蒸', triage.bloom_score],
-    ['稳流', triage.flow_stability],
-    ['收尾', triage.finish_cleanliness],
-  ];
-  for (const [label, sc] of items) {
-    const val = Math.max(1, Math.min(5, Number(sc) || 3));
-    const cell = element('div', 'triage-cell');
-    const head = element('div', 'triage-head');
-    head.append(element('span', '', label), element('b', '', `${val}/5`));
-    const track = element('div', 'triage-track');
-    const fill = element('div', 'triage-fill' + (val <= 2 ? ' low' : ''));
-    fill.style.width = `${val * 20}%`;
-    track.append(fill);
-    cell.append(head, track);
-    wrap.append(cell);
-  }
-  return wrap;
 }
 
 function pacerStateAt(tl, sec) {
@@ -463,7 +474,7 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
   top.append(element('span', 'viz-sub', `分段节奏 · ${tl.length}段 · ${Math.round(maxG)}g / ${duration(totalS * 1000)}`));
   const paceBtn = element('button', 'viz-demo-btn');
   paceBtn.type = 'button';
-  const paceBtnLbl = element('span', '', '领航冲煮');
+  const paceBtnLbl = element('span', '', '演示动画');
   paceBtn.append(_vizNavIcon('play'), paceBtnLbl);
   top.append(paceBtn);
   viz.append(top);
@@ -639,7 +650,7 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
     if (!stage.hidden) {
       stopPacer(); running = false; stage.hidden = true;
       paceBtn.classList.remove('open');
-      paceBtnLbl.textContent = '领航冲煮';
+      paceBtnLbl.textContent = '演示动画';
       highlightSeg(activeIdx, false);
       return;
     }
@@ -931,10 +942,6 @@ function renderReview(data) {
   rerun.title = isStale ? '有新味道或品鉴记录，点此立即更新下一杯配方' : '重新生成下一杯配方';
 
   if (rv.status === 'pending') {
-    if (rv.triage && typeof renderTriageBars === 'function') {
-      const tb = renderTriageBars(rv.triage);
-      if (tb) body.append(tb);
-    }
     const box = element('div', 'ai-pending');
     box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在结合曲线、豆卡与品鉴琢磨下一壶...'));
     body.append(box);
@@ -974,14 +981,14 @@ function renderReview(data) {
     body.append(nextBox);
   }
 
-  const hasDiag = Boolean(rv.summary || (rv.diagnosis && rv.diagnosis.length) || rv.triage);
+  const hasDiag = Boolean(rv.summary || (rv.diagnosis && rv.diagnosis.length));
   if (hasDiag) {
     const fold = document.createElement('details');
     fold.className = 'ai-fold';
     const sum = document.createElement('summary');
     sum.className = 'ai-fold-head';
     const left = element('span', 'ai-fold-left');
-    left.append(element('span', 'ai-fold-title', '这壶点评与打分'));
+    left.append(element('span', 'ai-fold-title', '这壶详细复盘'));
     if (rv.extraction_tendency) left.append(element('span', 'ai-tendency', rv.extraction_tendency));
     const chev = document.createElementNS(SVG_NS, 'svg');
     chev.setAttribute('class', 'ic ai-fold-chev');
@@ -994,10 +1001,6 @@ function renderReview(data) {
     fold.append(sum);
 
     const inner = element('div', 'ai-fold-body');
-    if (rv.triage && typeof renderTriageBars === 'function') {
-      const tb = renderTriageBars(rv.triage);
-      if (tb) inner.append(tb);
-    }
     if (rv.summary) inner.append(element('p', 'ai-summary', rv.summary));
     if (rv.diagnosis && rv.diagnosis.length) {
       const ul = element('ul', 'ai-list');

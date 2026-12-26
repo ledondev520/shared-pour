@@ -26,7 +26,6 @@ const expandedThreads = new Set();
 const _initParams = new URLSearchParams(location.search);
 let initialBrewId = Number(_initParams.get('brew')) > 0 ? Number(_initParams.get('brew')) : null;
 let pendingScrollTasting = location.hash === '#tasting';
-const GUIDE_DISMISSED_KEY = 'coffee_guide_dismissed_v1';
 const mobileMq = window.matchMedia('(max-width: 760px)');
 let lastDeskListSig = '', lastSheetListSig = '', lastCommentsSig = '';
 let lastDeskSelectedId = null, lastSheetSelectedId = null;
@@ -256,33 +255,12 @@ if ($('empty-scan-btn')) {
   });
 }
 if ($('empty-latte-btn')) $('empty-latte-btn').addEventListener('click', () => setView('latte'));
-if ($('guide-act-taste')) {
-  $('guide-act-taste').addEventListener('click', () => {
-    const target = $('hero-taste') && !$('hero-taste').hidden ? $('hero-taste') : $('tasting-section');
-    target?.scrollIntoView({behavior: 'smooth', block: 'center'});
-  });
-}
-if ($('guide-act-pace')) {
-  $('guide-act-pace').addEventListener('click', () => $('hero-primary-btn')?.click());
-}
-if ($('guide-act-latte')) {
-  $('guide-act-latte').addEventListener('click', () => setView('latte'));
-}
 if ($('hero-tasting-btn')) {
   $('hero-tasting-btn').addEventListener('click', () => {
     $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
     setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
   });
 }
-(function initGuideStrip() {
-  const strip = $('guide-strip');
-  if (!strip) return;
-  try { if (localStorage.getItem(GUIDE_DISMISSED_KEY) === '1') strip.hidden = true; } catch {}
-  $('guide-dismiss')?.addEventListener('click', () => {
-    strip.hidden = true;
-    try { localStorage.setItem(GUIDE_DISMISSED_KEY, '1'); } catch {}
-  });
-})();
 
 function renderBeanSelect(selectedId, fallbackName = '') {
   const sel = $('bean-select');

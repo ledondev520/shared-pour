@@ -102,29 +102,6 @@
       <div id="network-error" class="notice" role="alert" hidden></div>
 
       <section id="records-view">
-        <div id="guide-strip" class="guide-strip" role="region" aria-label="快捷入口指引">
-          <div class="guide-flow">
-            <button id="guide-act-taste" class="guide-chip" type="button">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.7C8 8 6 11.4 6 14.5a6 6 0 1 0 12 0c0-3.1-2-6.5-6-11.8Z"/></svg>
-              <span>点味道</span>
-            </button>
-            <span class="guide-sep" aria-hidden="true">›</span>
-            <button id="guide-act-pace" class="guide-chip" type="button">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              <span>领航冲</span>
-            </button>
-            <span class="guide-sep" aria-hidden="true">›</span>
-            <button id="guide-act-latte" class="guide-chip" type="button">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="12" r="8"/><path d="M11 16c-2.4-1.6-3.3-3.3-2.4-4.7.8-1.1 2-.7 2.4.2.4-.9 1.6-1.3 2.4-.2.9 1.4 0 3.1-2.4 4.7Z"/></svg>
-              <span>传拉花点评</span>
-            </button>
-            <span class="guide-note">免登录 · 开秤即自动记杯</span>
-          </div>
-          <button id="guide-dismiss" class="guide-close" type="button" aria-label="收起快捷指引" title="收起">
-            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-
         <div class="mobile-bar">
           <button id="brew-picker-btn" class="pill-btn picker-pill" type="button">
             <span id="picker-label">选择冲煮记录</span>
@@ -321,7 +298,13 @@
         </div>
 
         <div id="latte-stats" class="stage-card latte-stats" hidden></div>
-        <div id="latte-grid" class="latte-grid"></div>
+        <div id="latte-compare" class="stage-card latte-compare" hidden></div>
+        <div id="latte-featured"></div>
+        <div id="latte-wall-head" class="latte-wall-head" hidden>
+          <span class="eyebrow">过往拉花画廊</span>
+          <span id="latte-wall-hint" class="muted-sm">点任意照片查看完整点评与手法图</span>
+        </div>
+        <div id="latte-grid" class="latte-gallery"></div>
         <div id="latte-empty" class="empty empty-onboard" hidden>
           <svg class="empty-art" viewBox="0 0 120 100" aria-hidden="true">
             <path d="M92 42c9 0 12 5 12 10s-3 10-12 10" fill="none" stroke="#b9c0b0" stroke-width="3.4" stroke-linecap="round"/>
@@ -418,6 +401,19 @@
         <button id="latte-submit-btn" class="primary" type="submit" disabled>先选择拉花照片</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div id="latte-detail-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet latte-detail-sheet" role="dialog" aria-modal="true" aria-label="拉花作品详情">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3 id="latte-detail-title">拉花详情</h3>
+      <button id="latte-detail-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="latte-detail-body" class="latte-detail-body"></div>
   </div>
 </div>
 

@@ -149,9 +149,18 @@ def triage_brew(api_key: str, context: dict, *, store=None, brew_id: int | None 
             "Genuine pour-over coffee brew (bloom/multi-pour or coherent drawdown curve)",
             "Accidental filter rinse, single quick water dump, or non-brew scale test",
         ),
-        _score_q("bloom_score", "Rate bloom discipline (target ~30-55g initial pour followed by 25-45s rest)."),
-        _score_q("flow_stability", "Rate pouring flow-rate steadiness (steady ~3-5 g/s without harsh erratic spikes >7 g/s)."),
-        _score_q("finish_cleanliness", "Rate final drawdown & finish timing (clean steady finish without long stalled tail)."),
+        _score_q(
+            "bloom_score",
+            "Rate initial wetting/bloom discipline relative to the brewer's chosen pour count. For 1-5 pour styles, ~25-55g initial pour + 25-45s rest is strong (4-5). For 6-12 rapid multi-pour styles (e.g. 10-pour method), a controlled ~25-45g first pour + 10-25s short bloom pause is completely proper and deserves 4-5.",
+        ),
+        _score_q(
+            "flow_stability",
+            "Rate pouring flow-rate steadiness and cadence consistency across phases (steady controlled flow without chaotic spikes >8 g/s). For 6-12 multi-pour styles, even per-pour increments and repeatable cadence deserve 4-5 rather than penalizing frequent pauses.",
+        ),
+        _score_q(
+            "finish_cleanliness",
+            "Rate final drawdown & finish timing (clean finish without an overly stalled >60s tail; 2:00-3:35 total time is normal for 18-22g doses or 6-12 multi-pour recipes).",
+        ),
     ]
     ans = call_decisions(
         api_key, "Evaluate this pour-over coffee scale recording:\n" + json.dumps(brief, ensure_ascii=False),
