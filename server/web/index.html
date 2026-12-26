@@ -36,7 +36,7 @@
       <span class="brand-text">分杯<small>SHARED POUR</small></span>
     </a>
     <div class="top-actions">
-      <div id="connection" class="connection"><span class="dot"></span><span id="connection-text">待机</span></div>
+      <div id="connection" class="connection" title="打开电子秤后自动同步并记录冲煮"><span class="dot"></span><span id="connection-text">秤待机</span></div>
       <button id="guest-btn" class="guest-pill" type="button" aria-label="设置昵称" title="设置我的昵称">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span id="guest-label">咖友</span>
@@ -59,8 +59,12 @@
     <aside class="sidebar">
       <nav class="tabs" aria-label="主导航">
         <button class="tab selected" data-view="all" aria-pressed="true">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-5 4 3 9-9"/><path d="M3 20h18"/></svg>
           <span>冲煮</span><em id="total-count">0</em>
+        </button>
+        <button class="tab" data-view="latte" aria-pressed="false">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="12" r="8"/><path d="M19 10h1.4a2.1 2.1 0 0 1 0 4.2H19"/><path d="M11 16.2c-2.6-1.8-3.6-3.7-2.6-5.2.9-1.2 2.2-.8 2.6.2.4-1 1.7-1.4 2.6-.2 1 1.5 0 3.4-2.6 5.2Z"/></svg>
+          <span>拉花</span><em id="latte-count">0</em>
         </button>
         <button class="tab" data-view="beans" aria-pressed="false">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-4.5 0-8 4-8 9s3.5 9 8 9 8-4 8-9-3.5-9-8-9z"/><path d="M12 3c-1.8 3-1.8 6 0 9s1.8 6 0 9"/></svg>
@@ -70,24 +74,57 @@
 
       <div id="desk-live" class="desk-live">
         <div class="live-head">
-          <span class="eyebrow">秤上此刻</span>
+          <span class="live-head-title"><span class="live-status-dot"></span><span class="eyebrow">冲煮台</span></span>
           <span id="desk-live-hint" class="live-meta">待机</span>
         </div>
-        <div class="live-nums">
+        <div id="desk-live-nums" class="live-nums" hidden>
           <strong id="desk-live-weight">—</strong><span class="unit">g</span>
           <span id="desk-live-timer">—</span>
         </div>
-        <button id="desk-bean-bar" class="active-bean-bar" type="button" hidden>
+        <p id="desk-live-idle" class="live-idle-note">开秤计时即自动记杯</p>
+        <button id="desk-bean-bar" class="active-bean-bar" type="button">
           <span class="active-dot"></span>
-          <span id="desk-bean-label"></span>
+          <span id="desk-bean-label">拍豆卡 · 建立豆子库</span>
+          <svg class="ic active-bean-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
       </div>
+
+      <section id="record-column" class="record-column" aria-label="冲煮记录">
+        <div class="rail-head">
+          <span class="eyebrow">最近冲煮</span>
+          <button id="toggle-practice" class="practice-toggle" type="button" hidden></button>
+        </div>
+        <div id="brew-list" class="brew-list" aria-live="polite"></div>
+      </section>
     </aside>
 
     <section class="content">
       <div id="network-error" class="notice" role="alert" hidden></div>
 
       <section id="records-view">
+        <div id="guide-strip" class="guide-strip" role="region" aria-label="快捷入口指引">
+          <div class="guide-flow">
+            <button id="guide-act-taste" class="guide-chip" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.7C8 8 6 11.4 6 14.5a6 6 0 1 0 12 0c0-3.1-2-6.5-6-11.8Z"/></svg>
+              <span>点味道</span>
+            </button>
+            <span class="guide-sep" aria-hidden="true">›</span>
+            <button id="guide-act-pace" class="guide-chip" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>领航冲</span>
+            </button>
+            <span class="guide-sep" aria-hidden="true">›</span>
+            <button id="guide-act-latte" class="guide-chip" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="12" r="8"/><path d="M11 16c-2.4-1.6-3.3-3.3-2.4-4.7.8-1.1 2-.7 2.4.2.4-.9 1.6-1.3 2.4-.2.9 1.4 0 3.1-2.4 4.7Z"/></svg>
+              <span>传拉花点评</span>
+            </button>
+            <span class="guide-note">免登录 · 开秤即自动记杯</span>
+          </div>
+          <button id="guide-dismiss" class="guide-close" type="button" aria-label="收起快捷指引" title="收起">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
         <div class="mobile-bar">
           <button id="brew-picker-btn" class="pill-btn picker-pill" type="button">
             <span id="picker-label">选择冲煮记录</span>
@@ -99,72 +136,112 @@
           </button>
         </div>
 
-        <div class="journal-grid">
-          <section class="record-column" aria-label="冲煮记录">
-            <div id="brew-list" class="brew-list" aria-live="polite"></div>
-            <div id="empty" class="empty" hidden>
-              <svg class="empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/></svg>
-              <h3>暂无冲煮记录</h3>
-            </div>
-            <div class="list-foot">
-              <button id="toggle-practice" class="practice-toggle" type="button" hidden></button>
+        <div id="empty" class="empty empty-onboard" hidden>
+          <svg class="empty-art" viewBox="0 0 120 88" aria-hidden="true">
+            <path d="M24 18h40l-8 38H32L24 18Z" fill="#e6eadf" stroke="#385b43" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M36 56h16v12H36Z" fill="#fffef9" stroke="#385b43" stroke-width="1.8"/>
+            <path d="M18 72h84" stroke="#c5cbbd" stroke-width="2" stroke-linecap="round"/>
+            <path d="M68 24c10 1 17 7 20 17" fill="none" stroke="#c27d38" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>
+            <circle cx="88" cy="48" r="14" fill="#fffef9" stroke="#385b43" stroke-width="2"/>
+            <path d="M88 54c-4-2.5-5.5-5.2-4-7.3 1.4-1.8 3.3-1.2 4 .3.7-1.5 2.6-2.1 4-.3 1.5 2.1 0 4.8-4 7.3Z" fill="#e6eadf" stroke="#385b43" stroke-width="1.4"/>
+          </svg>
+          <h3>开秤冲第一杯，或去拍张拉花</h3>
+          <ol class="onboard-steps">
+            <li><strong>拍豆卡入库</strong><span>识别风味并给起点配方</span></li>
+            <li><strong>开秤即自动记杯</strong><span>曲线与粉量实时落盘</span></li>
+            <li><strong>品鉴与拉花点评</strong><span>直指问题、给下杯动作</span></li>
+          </ol>
+          <div class="empty-btns">
+            <button id="empty-scan-btn" class="primary" type="button">拍第一张豆卡</button>
+            <button id="empty-latte-btn" class="quiet-btn" type="button">去拉花照片墙</button>
+          </div>
+        </div>
+
+        <div id="boot-skeleton" class="stage-card boot-skeleton" aria-hidden="true">
+          <div class="skel-bar skel-sub"></div>
+          <div class="skel-bar skel-title"></div>
+          <div class="skel-metrics"><div class="skel-bar"></div><div class="skel-bar"></div><div class="skel-bar"></div></div>
+          <div class="skel-bar skel-chart"></div>
+        </div>
+
+        <article id="detail" class="detail" hidden>
+          <section class="stage-card hero-card" aria-label="当前冲煮焦点">
+            <div class="hero-grid">
+              <div class="hero-left">
+                <div class="hero-top">
+                  <span id="brew-kicker" class="hero-kicker">最新一杯</span>
+                  <p id="brew-status" class="status"></p>
+                </div>
+
+                <div class="hero-head">
+                  <h2 id="brew-title"></h2>
+                  <p id="brew-bean-chip" class="hero-flavor" hidden></p>
+                </div>
+
+                <div id="quality" class="notice" hidden></div>
+
+                <div class="telemetry-band">
+                  <div class="metrics">
+                    <div><span>时长</span><strong id="duration">—</strong></div>
+                    <div><span>注水量</span><strong id="final-weight">—</strong></div>
+                    <div><span>水粉比</span><strong id="ratio">—</strong></div>
+                  </div>
+                  <div id="hero-svg-viz" class="hero-svg-viz" aria-label="萃取节奏图示"></div>
+                </div>
+
+                <div id="hero-takeaway" class="hero-takeaway" hidden></div>
+
+                <div class="hero-actions">
+                  <button id="hero-primary-btn" class="primary hero-primary" type="button">
+                    <span id="hero-primary-icon" class="hero-btn-ic" aria-hidden="true"></span>
+                    <span id="hero-primary-label">领航冲下一杯</span>
+                  </button>
+                  <div class="hero-sub-actions">
+                    <button id="hero-tasting-btn" class="quiet-btn hero-sec-btn" type="button">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
+                      <span id="hero-tasting-label">写品鉴</span>
+                    </button>
+                    <button id="brew-share-btn" class="quiet-btn hero-sec-btn share-trigger" type="button" aria-label="生成分享风味图卡" title="生成并分享风味图卡" hidden>
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                      <span>分享图卡</span>
+                    </button>
+                    <button id="like" class="quiet-btn hero-sec-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="标记这杯好喝">
+                      <svg class="ic ic-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z"/></svg>
+                      <span id="like-label">好喝</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div id="hero-taste" class="hero-taste" hidden></div>
+              </div>
+
+              <div id="chart-card" class="hero-right chart-panel" aria-label="冲煮曲线">
+                <div class="chart-heading">
+                  <div class="chart-tabs" aria-label="曲线切换">
+                    <button id="weight-chart" type="button" aria-pressed="true">重量</button>
+                    <button id="flow-chart" type="button" aria-pressed="false">流速</button>
+                    <button id="compare-chart" type="button" aria-pressed="true" hidden>对照建议</button>
+                  </div>
+                  <output id="replay-value" class="replay-readout">—</output>
+                </div>
+                <svg id="chart" viewBox="0 0 540 220" role="img" aria-label="冲煮曲线"></svg>
+                <div class="replay">
+                  <button id="play" class="icon-btn play" type="button" aria-label="播放回放">
+                    <svg id="play-icon" class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  </button>
+                  <label class="sr-only" for="timeline">回放时间</label>
+                  <input id="timeline" type="range" min="0" max="1" value="1" step="0.1">
+                </div>
+              </div>
             </div>
           </section>
 
-          <div id="boot-skeleton" class="detail boot-skeleton" aria-hidden="true">
-            <div class="skel-bar skel-title"></div>
-            <div class="skel-bar skel-sub"></div>
-            <div class="skel-metrics"><div class="skel-bar"></div><div class="skel-bar"></div><div class="skel-bar"></div></div>
-            <div class="skel-bar skel-chart"></div>
-          </div>
-
-          <article id="detail" class="detail" hidden>
-            <div class="detail-heading">
-              <div class="detail-meta">
-                <h2 id="brew-title"></h2>
-                <p id="brew-status" class="status"></p>
-                <div id="brew-bean-chip" class="bean-chip" hidden></div>
-              </div>
-              <div class="detail-actions">
-                <button id="brew-share-btn" class="icon-btn share-trigger" type="button" aria-label="分享这杯风味图卡" title="分享风味图卡" hidden>
-                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                </button>
-                <button id="like" class="icon-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="好喝">
-                  <svg class="ic ic-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z"/></svg>
-                </button>
-              </div>
-            </div>
-
-            <div id="quality" class="notice" hidden></div>
-
-            <div class="metrics">
-              <div><span>时长</span><strong id="duration">—</strong></div>
-              <div><span>注水量</span><strong id="final-weight">—</strong></div>
-              <div><span>水粉比</span><strong id="ratio">—</strong></div>
-            </div>
-
-            <div class="chart-heading">
-              <div class="chart-tabs" aria-label="曲线切换">
-                <button id="weight-chart" type="button" aria-pressed="true">重量</button>
-                <button id="flow-chart" type="button" aria-pressed="false">流速</button>
-                <button id="compare-chart" type="button" aria-pressed="true" hidden>对照建议</button>
-              </div>
-              <output id="replay-value" class="replay-readout">—</output>
-            </div>
-            <svg id="chart" viewBox="0 0 660 250" role="img" aria-label="冲煮曲线"></svg>
-            <div class="replay">
-              <button id="play" class="icon-btn play" type="button" aria-label="播放回放">
-                <svg id="play-icon" class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              </button>
-              <label class="sr-only" for="timeline">回放时间</label>
-              <input id="timeline" type="range" min="0" max="1" value="1" step="0.1">
-            </div>
-
-            <section id="ai-section" class="ai-section" aria-label="Leon 教练" hidden>
+          <div id="below-hero-grid" class="below-hero-grid">
+            <section id="ai-section" class="stage-card ai-section" aria-label="Leon 教练" hidden>
               <div class="section-bar">
                 <div class="ai-title">
                   <svg class="ic ai-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/></svg>
-                  <h3>Leon 教练</h3>
+                  <h3>Leon · 下一杯分段领航</h3>
                 </div>
                 <button id="ai-rerun" class="icon-btn ai-rerun" type="button" aria-label="重新点评" title="结合最新记录重评">
                   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
@@ -173,10 +250,10 @@
               <div id="ai-body" class="ai-body"></div>
             </section>
 
-            <section id="tasting-section" class="tasting" aria-label="多人品鉴记录">
+            <section id="tasting-section" class="stage-card tasting" aria-label="多人品鉴记录">
               <div class="section-bar">
                 <div class="ai-title">
-                  <h3>品鉴记录</h3>
+                  <h3>共饮品鉴与粉床图</h3>
                   <div id="taste-summary" class="taste-summary"></div>
                 </div>
                 <span id="comment-count" class="count-pill">0</span>
@@ -185,8 +262,8 @@
               <form id="comment-form" class="comment-form">
                 <input id="comment-file" type="file" accept="image/*" hidden>
                 <div class="comment-row">
-                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写感受或传图..." aria-label="品鉴感受">
-                  <button id="comment-photo-btn" class="icon-btn photo-btn" type="button" aria-label="上传照片" title="上传滤杯、粉床或器具图让 Leon 看">
+                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写口感，或拍粉床图让 Leon 直指优化点..." aria-label="品鉴感受">
+                  <button id="comment-photo-btn" class="icon-btn photo-btn" type="button" aria-label="上传照片" title="拍粉床、滤杯或器具让 Leon 直指问题并画方向图">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                   </button>
                   <button id="comment-submit" class="send-btn" type="submit" aria-label="发送品鉴">
@@ -195,19 +272,27 @@
                 </div>
                 <div id="comment-preview" class="comment-preview" hidden>
                   <img id="comment-preview-img" alt="待上传缩略图">
-                  <span id="comment-preview-text">已附照片 · 点发送让 Leon 看图</span>
+                  <span id="comment-preview-text">已附照片 · 发送让 Leon 查粉床并画注水路线</span>
                   <button id="comment-preview-clear" class="icon-btn preview-clear" type="button" aria-label="移除照片">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   </button>
                 </div>
               </form>
             </section>
+          </div>
 
-            <form id="notes-form" class="notes">
-              <div class="section-bar">
-                <h3>豆子与参数</h3>
-                <span id="save-state" role="status"></span>
+          <details id="notes-fold" class="stage-card notes-fold">
+            <summary class="notes-fold-head">
+              <div class="notes-fold-left">
+                <h3>豆子与冲煮参数</h3>
+                <span id="notes-fold-summary" class="notes-fold-summary">点开修改豆子、粉量、水温与备注</span>
               </div>
+              <div class="notes-fold-right">
+                <span id="save-state" role="status"></span>
+                <svg class="ic notes-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </div>
+            </summary>
+            <form id="notes-form" class="notes">
               <div class="fields fields-3">
                 <label>关联豆库<select id="bean-select"><option value="">不关联豆库</option></select></label>
                 <label>粉量 / g<input id="dose" type="number" min="0.1" max="200" step="0.1" placeholder="15"></label>
@@ -216,7 +301,40 @@
               <label>冲煮备注<textarea id="notes" maxlength="2000" rows="2" placeholder="滤杯、注水手法或其他记录"></textarea></label>
               <button id="save" type="submit" class="primary">保存参数</button>
             </form>
-          </article>
+          </details>
+        </article>
+      </section>
+
+      <section id="latte-view" hidden>
+        <div class="beans-toolbar">
+          <div>
+            <p class="eyebrow">LATTE ART WALL</p>
+            <h2>拉花照片墙</h2>
+            <p class="beans-sub">上传每次拉花俯拍图，Leon 四维打分、直指硬伤，并给下一杯打奶与注入动作图。</p>
+          </div>
+          <div class="beans-actions">
+            <button id="latte-upload-btn" class="primary" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>上传拉花</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="latte-stats" class="stage-card latte-stats" hidden></div>
+        <div id="latte-grid" class="latte-grid"></div>
+        <div id="latte-empty" class="empty empty-onboard" hidden>
+          <svg class="empty-art" viewBox="0 0 120 100" aria-hidden="true">
+            <path d="M92 42c9 0 12 5 12 10s-3 10-12 10" fill="none" stroke="#b9c0b0" stroke-width="3.4" stroke-linecap="round"/>
+            <circle cx="54" cy="52" r="40" fill="#fffef9" stroke="#385b43" stroke-width="2.2"/>
+            <circle cx="54" cy="52" r="34" fill="#9c724d" opacity="0.22"/>
+            <path d="M36 44 Q54 61 72 44" fill="none" stroke="#fffef9" stroke-width="7" stroke-linecap="round"/>
+            <path d="M40 55 Q54 68 68 55" fill="none" stroke="#fffef9" stroke-width="6" stroke-linecap="round"/>
+            <circle cx="54" cy="65" r="5.5" fill="#fffef9"/>
+            <path d="M54 30 V74" fill="none" stroke="#c27d38" stroke-width="1.8" stroke-dasharray="3.5 3" stroke-linecap="round"/>
+          </svg>
+          <h3>上传你的第一杯拉花作品</h3>
+          <p class="muted-sm">垂直俯拍杯面即可，Leon 会从奶泡、对比度、对称度与收尾四项如实打分，并给出下一杯练法。</p>
+          <button id="latte-empty-btn" class="primary" type="button">上传第一杯拉花</button>
         </div>
       </section>
 
@@ -225,6 +343,7 @@
           <div>
             <p class="eyebrow">BEAN LIBRARY</p>
             <h2>豆子库</h2>
+            <p class="beans-sub">拍豆卡自动识别产区风味、追踪余量并给起点配方。</p>
           </div>
           <div class="beans-actions">
             <input id="bean-file" type="file" accept="image/*" hidden>
@@ -268,6 +387,37 @@
       </div>
     </div>
     <div id="sheet-list" class="sheet-list"></div>
+  </div>
+</div>
+
+<div id="latte-sheet-backdrop" class="sheet-backdrop" hidden aria-hidden="true">
+  <div class="sheet latte-sheet" role="dialog" aria-modal="true" aria-label="上传拉花作品">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3>上传拉花作品</h3>
+      <button id="latte-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form id="latte-upload-form" class="guest-form">
+      <input id="latte-file" type="file" accept="image/*" hidden>
+      <button id="latte-pick-box" class="latte-pick-box" type="button">
+        <div id="latte-pick-placeholder" class="latte-pick-placeholder">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <strong>点此拍摄或选择拉花俯拍图</strong>
+          <span>尽量垂直俯拍杯面，奶泡质感与对称度看得更清</span>
+        </div>
+        <img id="latte-preview-img" class="latte-preview-img" alt="拉花预览图" hidden>
+      </button>
+      <div class="latte-pattern-wrap">
+        <span class="guest-claim-title">本次目标图案（选填）</span>
+        <div id="latte-pattern-chips" class="latte-chip-row"></div>
+      </div>
+      <label>自评或困扰（选填）<input id="latte-note-input" type="text" maxlength="300" placeholder="例如：350ml 缸、冰博克，觉得收尾有点糊"></label>
+      <div class="guest-actions">
+        <button id="latte-submit-btn" class="primary" type="submit" disabled>先选择拉花照片</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -343,7 +493,7 @@
 </div>
 
 <div id="lightbox" class="lightbox" hidden>
-  <img id="lightbox-img" alt="豆卡大图" decoding="async">
+  <img id="lightbox-img" alt="大图预览" decoding="async">
   <div id="lightbox-bar" class="lightbox-bar" hidden>
     <span id="lightbox-caption"></span>
     <div class="lightbox-btns">

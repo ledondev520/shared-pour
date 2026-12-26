@@ -19,14 +19,15 @@ function canDeleteComment(c) {
 let brews = [], beanList = [], current = null, lastStatus = null;
 let view = 'all', metric = 'w', showPractice = false;
 let dirty = false, playing = false, animation = 0, lastFrame = 0;
-let guestName = '咖友', lastVersions = {brews: '', beans: ''}, pendingCommentPhoto = null;
+let guestName = '咖友', lastVersions = {brews: '', beans: '', latte: ''}, pendingCommentPhoto = null;
 let cachedAdvisor = null, selectSeq = 0, likeSeq = 0;
 let activeThreadReply = {brewId: null, parentId: null, draft: '', photo: null};
 const expandedThreads = new Set();
 const _initParams = new URLSearchParams(location.search);
 let initialBrewId = Number(_initParams.get('brew')) > 0 ? Number(_initParams.get('brew')) : null;
 let pendingScrollTasting = location.hash === '#tasting';
-const mobileMq = window.matchMedia('(max-width: 700px)');
+const GUIDE_DISMISSED_KEY = 'coffee_guide_dismissed_v1';
+const mobileMq = window.matchMedia('(max-width: 760px)');
 let lastDeskListSig = '', lastSheetListSig = '', lastCommentsSig = '';
 let lastDeskSelectedId = null, lastSheetSelectedId = null;
 let _resizeRaf = 0;
@@ -98,27 +99,31 @@ function buildRecordButton(b, isSheet) {
 
   const button = element('button', 'record' + (selected ? ' selected' : ''));
   button.type = 'button'; button.setAttribute('aria-pressed', String(selected)); button.dataset.brewId = b.id;
-  const top = element('div', 'record-top');
-  top.append(element('span', '', date(b.started_ms)));
-  const badges = element('span', 'record-badges');
-  if (b.comment_count > 0) {
-    const c = element('span', 'badge-item');
-    c.append(svgIcon('comment', false), element('span', '', String(b.comment_count)));
-    badges.append(c);
+  const mainRow = element('div', 'record-row-main');
+  mainRow.append(element('h3', '', b.bean || `手冲 ${String(b.id).padStart(2, '0')}`));
+  if (b.comment_count > 0 || b.liked) {
+    const badges = element('span', 'record-badges');
+    if (b.comment_count > 0) {
+      const c = element('span', 'badge-item');
+      c.append(svgIcon('comment', false), element('span', '', String(b.comment_count)));
+      badges.append(c);
+    }
+    if (b.liked) {
+      const h = element('span', 'badge-item badge-heart');
+      h.append(svgIcon('heart', true));
+      badges.append(h);
+    }
+    mainRow.append(badges);
   }
-  if (b.liked) {
-    const h = element('span', 'badge-item badge-heart');
-    h.append(svgIcon('heart', true));
-    badges.append(h);
-  }
-  top.append(badges);
-  const name = element('h3', '', b.bean || `手冲 ${String(b.id).padStart(2, '0')}`);
-  const values = element('div', 'record-data');
-  const weight = element('span', '', grams(b.final_cg));
-  weight.append(element('small', '', 'g'));
-  values.append(weight, element('span', '', duration(b.duration_ms)));
-  const st = element('span', 'record-status', (b.practice ? '练习 · ' : '') + statusText(b));
-  button.append(top, name, values, st);
+  const subRow = element('div', 'record-row-sub');
+  const leftMeta = document.createElement('span');
+  if (b.status === 'running') leftMeta.append(element('span', 'record-tag', '冲煮中'));
+  else if (b.practice) leftMeta.append(element('span', 'record-tag', '练习'));
+  else if (b.status === 'interrupted') leftMeta.append(element('span', 'record-tag', '中断'));
+  leftMeta.append(document.createTextNode(date(b.started_ms)));
+  const nums = element('span', 'record-nums', `${grams(b.final_cg)}g · ${duration(b.duration_ms)}`);
+  subRow.append(leftMeta, nums);
+  button.append(mainRow, subRow);
   button.addEventListener('pointerenter', () => prefetchBrew(b.id), {passive: true});
   button.addEventListener('pointerdown', () => prefetchBrew(b.id), {passive: true});
   button.addEventListener('click', () => selectBrew(b.id));
@@ -149,10 +154,11 @@ function renderList(forceSheet = false) {
   $('toggle-practice').hidden = practiceCount === 0;
   $('sheet-practice-toggle').hidden = practiceCount === 0;
   if (practiceCount > 0) {
-    $('toggle-practice').textContent = showPractice ? `隐藏 ${practiceCount} 条短练习` : `显示 ${practiceCount} 条短练习`;
+    $('toggle-practice').textContent = showPractice ? '隐藏练习' : `+${practiceCount} 练习`;
     $('sheet-practice-toggle').textContent = showPractice ? '隐藏短练习' : `短练习 (${practiceCount})`;
   }
   $('empty').hidden = filtered.length > 0;
+  if ($('record-column')) $('record-column').hidden = view !== 'all' || filtered.length === 0;
   if (!filtered.length) $('detail').hidden = true;
 
   const sig = computeListSig(filtered);
@@ -188,7 +194,8 @@ function renderList(forceSheet = false) {
   }
 
   if (current) {
-    $('picker-label').textContent = `${date(current.started_ms).slice(0, 5)} · ${current.bean || '手冲 ' + String(current.id).padStart(2, '0')}`;
+    const cntTag = filtered.length > 1 ? ` · 共${filtered.length}杯` : '';
+    $('picker-label').textContent = `${date(current.started_ms).slice(0, 5)} · ${current.bean || '手冲 ' + String(current.id).padStart(2, '0')}${cntTag}`;
   } else {
     $('picker-label').textContent = filtered.length ? '选择冲煮记录' : '暂无记录';
   }
@@ -210,6 +217,7 @@ $('sheet-close').addEventListener('click', () => { $('brew-sheet').hidden = true
 $('brew-sheet').addEventListener('click', e => { if (e.target === $('brew-sheet')) $('brew-sheet').hidden = true; });
 
 function setView(next) {
+  const changed = view !== next;
   view = next;
   document.querySelectorAll('.tab').forEach(b => {
     const selected = b.dataset.view === next;
@@ -217,8 +225,12 @@ function setView(next) {
     b.setAttribute('aria-pressed', String(selected));
   });
   $('records-view').hidden = next !== 'all';
+  if ($('latte-view')) $('latte-view').hidden = next !== 'latte';
   $('beans-view').hidden = next !== 'beans';
+  if ($('record-column')) $('record-column').hidden = next !== 'all' || visibleBrews().length === 0;
+  if (changed) window.scrollTo(0, 0);
   if (next === 'beans') { pause(); renderBeans(); }
+  else if (next === 'latte') { pause(); if (typeof renderLatteWall === 'function') renderLatteWall(); }
   else {
     renderList();
     const vis = visibleBrews();
@@ -237,6 +249,40 @@ document.querySelectorAll('.tab').forEach(b => {
 });
 $('active-bean-bar').addEventListener('click', () => setView('beans'));
 $('desk-bean-bar').addEventListener('click', () => setView('beans'));
+if ($('empty-scan-btn')) {
+  $('empty-scan-btn').addEventListener('click', () => {
+    setView('beans');
+    setTimeout(() => $('bean-scan-btn')?.focus(), 50);
+  });
+}
+if ($('empty-latte-btn')) $('empty-latte-btn').addEventListener('click', () => setView('latte'));
+if ($('guide-act-taste')) {
+  $('guide-act-taste').addEventListener('click', () => {
+    const target = $('hero-taste') && !$('hero-taste').hidden ? $('hero-taste') : $('tasting-section');
+    target?.scrollIntoView({behavior: 'smooth', block: 'center'});
+  });
+}
+if ($('guide-act-pace')) {
+  $('guide-act-pace').addEventListener('click', () => $('hero-primary-btn')?.click());
+}
+if ($('guide-act-latte')) {
+  $('guide-act-latte').addEventListener('click', () => setView('latte'));
+}
+if ($('hero-tasting-btn')) {
+  $('hero-tasting-btn').addEventListener('click', () => {
+    $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+  });
+}
+(function initGuideStrip() {
+  const strip = $('guide-strip');
+  if (!strip) return;
+  try { if (localStorage.getItem(GUIDE_DISMISSED_KEY) === '1') strip.hidden = true; } catch {}
+  $('guide-dismiss')?.addEventListener('click', () => {
+    strip.hidden = true;
+    try { localStorage.setItem(GUIDE_DISMISSED_KEY, '1'); } catch {}
+  });
+})();
 
 function renderBeanSelect(selectedId, fallbackName = '') {
   const sel = $('bean-select');
@@ -269,11 +315,13 @@ $('bean-select').addEventListener('change', () => {
 
 function renderActiveBeanPills(ab) {
   const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
-  const mobileLabel = ab ? `${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡';
-  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '';
+  const mobileLabel = ab ? `在喝 · ${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡建豆库';
+  const deskLabel = ab ? `在喝 · ${ab.name}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡 · 建立我的豆子库';
   $('active-bean-label').textContent = mobileLabel;
-  $('desk-bean-bar').hidden = !ab;
-  if (ab) $('desk-bean-label').textContent = `正在喝 · ${deskLabel}`;
+  const deskBar = $('desk-bean-bar');
+  deskBar.hidden = false;
+  deskBar.classList.toggle('empty-bean', !ab);
+  $('desk-bean-label').textContent = deskLabel;
 }
 
 function renderStatus(data) {
@@ -282,19 +330,25 @@ function renderStatus(data) {
   const last = data.latest;
   const age = last ? Math.max(0, (data.now_ms - last.received_ms) / 1000) : Infinity;
   const online = age < 20;
+  const isLive = Boolean(online || data.running_brew_id || data.pending_dose);
   $('connection').classList.toggle('online', online);
-  $('connection-text').textContent = online ? `在线 · ${last.battery_pct ?? '—'}%` : '待机';
+  $('connection-text').textContent = online ? `在线 · ${last.battery_pct ?? '—'}%` : '秤待机';
 
   const wt = last ? grams(last.weight_cg) : '—';
   const tm = last ? duration(last.timer_ms) : '—';
   const pd = data.pending_dose && !data.running_brew_id ? ` · 已识粉 ${data.pending_dose.g}g` : '';
-  const hint = formatAgo(age, online) + pd;
+  const hint = (isLive ? formatAgo(age, online) : '待机') + pd;
   $('live-weight').textContent = wt; $('live-timer').textContent = tm; $('live-hint').textContent = hint;
   $('desk-live-weight').textContent = wt; $('desk-live-timer').textContent = tm; $('desk-live-hint').textContent = hint;
+  if ($('desk-live')) $('desk-live').classList.toggle('is-live', isLive);
+  if ($('desk-live-nums')) $('desk-live-nums').hidden = !isLive;
+  if ($('desk-live-idle')) $('desk-live-idle').hidden = isLive;
   $('live-banner').hidden = !(online || data.running_brew_id);
 
   $('total-count').textContent = data.stats?.total || 0;
   $('bean-count').textContent = data.stats?.beans || 0;
+  if ($('latte-count')) $('latte-count').textContent = data.stats?.latte || 0;
+  if (typeof latteAiEnabled !== 'undefined') latteAiEnabled = Boolean(data.latte_ai_enabled);
   if (data.guest && typeof applyGuestProfile === 'function') applyGuestProfile(data.guest);
   else if (data.guest_name) {
     guestName = data.guest_name;
@@ -308,6 +362,8 @@ function paintBrewSummaryPlaceholder(b) {
   current = {...b, points: [], comments: [], ai_review: null, _partial: true};
   $('detail').hidden = false;
   updateDetailHeader(current);
+  if (typeof renderHeroTaste === 'function') renderHeroTaste(current);
+  if (typeof renderHeroCoaching === 'function') renderHeroCoaching(current);
   $('quality').hidden = true;
   renderList();
 }
@@ -622,6 +678,7 @@ function renderComments(comments, force = false) {
   const selPos = restoreFocus ? prevEl.selectionStart : null;
   const list = $('comment-list');
   $('comment-count').textContent = String(items.length);
+  if ($('hero-tasting-label')) $('hero-tasting-label').textContent = items.length ? `品鉴 ${items.length}` : '写品鉴';
   const tsum = $('taste-summary');
   if (tsum) {
     const tFrag = document.createDocumentFragment(), counts = {};
@@ -630,7 +687,7 @@ function renderComments(comments, force = false) {
     tsum.replaceChildren(tFrag);
   }
   if (!items.length) {
-    list.replaceChildren(element('p', 'comment-empty', `当前署名「${guestName}」，写下喝后感或传图即可。`));
+    list.replaceChildren(element('p', 'comment-empty', `还没人留品鉴 · 当前署名「${guestName}」，写一句喝后感或拍张粉床图，Leon 会接着聊。`));
     return;
   }
   const rootIds = new Set(items.filter(c => !c.parent_id).map(c => c.id));
@@ -697,9 +754,28 @@ function renderComments(comments, force = false) {
 }
 
 function updateDetailHeader(data) {
+  const detailEl = $('detail');
+  if (detailEl) detailEl.classList.toggle('is-running', data.status === 'running');
+  const newestFormal = brews.find(b => !b.practice);
+  const kicker = $('brew-kicker');
+  if (kicker) {
+    kicker.className = 'hero-kicker';
+    if (data.status === 'running') {
+      kicker.textContent = '正在冲煮 · 实时同步';
+      kicker.classList.add('live');
+    } else if (data.practice) {
+      kicker.textContent = '短练习记录';
+      kicker.classList.add('muted');
+    } else if (!newestFormal || newestFormal.id === data.id) {
+      kicker.textContent = '最新一杯';
+    } else {
+      kicker.textContent = `冲煮记录 #${String(data.id).padStart(2, '0')}`;
+      kicker.classList.add('muted');
+    }
+  }
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
   const metaBits = [date(data.started_ms), (data.practice ? '练习 · ' : '') + statusText(data)];
-  if (data.dose_g) metaBits.push(`${data.dose_g}g`);
+  if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
   if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
   $('brew-status').textContent = metaBits.join(' · ');
   const chip = $('brew-bean-chip'), bc = resolveBeanForBrew(data);
@@ -707,11 +783,31 @@ function updateDetailHeader(data) {
     const parts = [bc.roast_level, bc.process, bc.notes].filter(Boolean);
     chip.hidden = !parts.length; chip.textContent = parts.join(' · ');
   } else chip.hidden = true;
-  $('brew-share-btn').hidden = Boolean(data.practice || data.status === 'running');
+  const hideShare = Boolean(data.practice || data.status === 'running');
+  $('brew-share-btn').hidden = hideShare;
+  const subAct = document.querySelector('.hero-sub-actions');
+  if (subAct) subAct.classList.toggle('two-col', hideShare);
   $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
+  if ($('like-label')) $('like-label').textContent = data.liked ? '已标好喝' : '好喝';
+  const cnt = data.comment_count != null ? data.comment_count : (data.comments || []).length;
+  if ($('hero-tasting-label')) $('hero-tasting-label').textContent = cnt ? `品鉴 ${cnt}` : '写品鉴';
   $('duration').textContent = duration(data.duration_ms);
   $('final-weight').textContent = grams(data.final_cg) + ' g';
   $('ratio').textContent = data.dose_g && data.final_cg > 0 ? '1 : ' + (data.final_cg / 100 / data.dose_g).toFixed(1) : '—';
+  const nSum = $('notes-fold-summary');
+  if (nSum) {
+    const bits = [];
+    if (data.dose_g) bits.push(`${data.dose_g}g粉`);
+    if (data.temp_c) bits.push(`${data.temp_c}°C`);
+    if (data.notes) bits.push(data.notes.trim().slice(0, 18));
+    if (!data.dose_g && !data.practice) {
+      nSum.textContent = '补填粉量可算水粉比';
+      nSum.className = 'notes-fold-summary needs-dose';
+    } else {
+      nSum.textContent = bits.length ? bits.join(' · ') : '点开补充豆子、粉量与备注';
+      nSum.className = 'notes-fold-summary';
+    }
+  }
 }
 
 function setDetail(data, reset) {
@@ -845,6 +941,7 @@ $('like').addEventListener('click', async () => {
   if (!current || current._partial) return;
   const id = current.id, prevLiked = Boolean(current.liked), nextLiked = !prevLiked, seq = ++likeSeq;
   current.liked = nextLiked; $('like').setAttribute('aria-pressed', String(nextLiked));
+  if ($('like-label')) $('like-label').textContent = nextLiked ? '已标好喝' : '好喝';
   brews = brews.map(b => b.id === id ? {...b, liked: nextLiked} : b);
   renderList(); cacheDetail(current, true); persistCurrentSnapshot();
   toast(nextLiked ? '已标好喝' : '已取消标记');
@@ -857,6 +954,7 @@ $('like').addEventListener('click', async () => {
     if (current && current.id === id) {
       current.liked = data.liked; if (data.ver) current.ver = data.ver;
       $('like').setAttribute('aria-pressed', String(Boolean(data.liked)));
+      if ($('like-label')) $('like-label').textContent = data.liked ? '已标好喝' : '好喝';
     }
     brews = brews.map(b => b.id === id ? {...b, liked: data.liked, ver: data.ver || b.ver} : b);
     renderList(); persistCurrentSnapshot();
@@ -865,6 +963,7 @@ $('like').addEventListener('click', async () => {
     if (current && current.id === id) {
       current.liked = prevLiked;
       $('like').setAttribute('aria-pressed', String(prevLiked));
+      if ($('like-label')) $('like-label').textContent = prevLiked ? '已标好喝' : '好喝';
       cacheDetail(current, true);
     } else {
       const cached = lruGetDetail(id);

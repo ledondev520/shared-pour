@@ -117,6 +117,7 @@ function applyReturnedVersions(v) {
   if (!v || typeof v !== 'object') return;
   if (v.brews) lastVersions.brews = v.brews;
   if (v.beans) lastVersions.beans = v.beans;
+  if (v.latte) lastVersions.latte = v.latte;
   if (lastStatus && lastStatus.versions) lastStatus.versions = {...lastStatus.versions, ...lastVersions};
 }
 
@@ -126,6 +127,7 @@ function persistCurrentSnapshot() {
     status: lastStatus,
     brews,
     beans: beanList,
+    latte_arts: typeof latteList !== 'undefined' ? latteList : [],
     detail: current && !current._partial ? current : null,
     advisor: cachedAdvisor,
   }));
@@ -295,6 +297,7 @@ function saveBootSnapshotNow(snap) {
       status: snap.status,
       brews: snap.brews || [],
       beans: snap.beans || [],
+      latte_arts: snap.latte_arts || [],
       detail: _stripDetailForPersist(snap.detail || null),
       advisor: snap.advisor || null,
     };
@@ -558,6 +561,10 @@ function applyBootstrapData(data, isFresh) {
   if ($('boot-skeleton')) $('boot-skeleton').hidden = true;
   brews = data.brews || [];
   beanList = data.beans || [];
+  if (Array.isArray(data.latte_arts) && typeof latteList !== 'undefined') {
+    latteList = data.latte_arts;
+    if (typeof markLatteDirty === 'function') markLatteDirty();
+  }
   cachedAdvisor = data.advisor || null;
   if (typeof markBeansDirty === 'function') markBeansDirty();
   if (data.status?.versions) lastVersions = {...data.status.versions};
@@ -570,8 +577,9 @@ function applyBootstrapData(data, isFresh) {
   }
   renderList();
   if (view === 'beans') renderBeans();
+  if (view === 'latte' && typeof renderLatteWall === 'function') renderLatteWall();
   if (isFresh) {
-    saveBootSnapshotNow({status: data.status, brews, beans: beanList, detail: current, advisor: cachedAdvisor});
+    saveBootSnapshotNow({status: data.status, brews, beans: beanList, latte_arts: typeof latteList !== 'undefined' ? latteList : [], detail: current, advisor: cachedAdvisor});
     finishInitialDeepLink();
     $('network-error').hidden = true;
     scheduleIdleBrewPrefetch();
@@ -684,6 +692,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     const qs = new URLSearchParams();
     qs.set('brews_v', force ? '' : (lastVersions.brews || ''));
     qs.set('beans_v', force ? '' : (lastVersions.beans || ''));
+    qs.set('latte_v', force ? '0' : (lastVersions.latte || '0'));
     if (targetBrewId) qs.set('brew', String(targetBrewId));
     if (curVer) qs.set('detail_v', curVer);
     qs.set('wait', String(useWait));
@@ -718,7 +727,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     applyReturnedVersions(res.versions || res.status?.versions);
 
     const prevTopId = brews.reduce((m, b) => Math.max(m, b.id || 0), 0);
-    let brewsChanged = false, beansChanged = false, detailChanged = false;
+    let brewsChanged = false, beansChanged = false, latteChanged = false, detailChanged = false;
     if (Array.isArray(res.brews)) {
       reconcileBrewCache(res.brews);
       brews = res.brews;
@@ -728,6 +737,11 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
       beanList = res.beans;
       beansChanged = true;
       if (typeof markBeansDirty === 'function') markBeansDirty();
+    }
+    if (Array.isArray(res.latte_arts) && typeof latteList !== 'undefined') {
+      latteList = res.latte_arts;
+      latteChanged = true;
+      if (typeof markLatteDirty === 'function') markLatteDirty();
     }
     if (res.advisor && res.advisor.pick_today) {
       cachedAdvisor = res.advisor;
@@ -744,6 +758,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
       }
     }
     if (brewsChanged || detailChanged) renderList();
+    if (latteChanged && view === 'latte' && typeof renderLatteWall === 'function') renderLatteWall();
     if (beansChanged) {
       if (view === 'beans') renderBeans();
       if (!dirty && current) renderBeanSelect(current.bean_id, current.bean);
@@ -760,7 +775,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
       await selectBrew(visibleBrews()[0].id);
     }
     if (initial) { finishInitialDeepLink(); scheduleIdleBrewPrefetch(); }
-    if (brewsChanged || beansChanged || detailChanged || initial) persistCurrentSnapshot();
+    if (brewsChanged || beansChanged || latteChanged || detailChanged || initial) persistCurrentSnapshot();
     $('network-error').hidden = true;
     if (useWait > 0 && res.unchanged && (Date.now() - startedAt) < 1200) nextDelay = 2500;
   } catch (error) {

@@ -2,6 +2,8 @@
 let showGhostCurve = true;
 let pacerTimer = 0;
 let _chartScene = null;
+let _openPacerFn = null;
+let _heroPrimaryAction = null;
 const _timelineCache = new WeakMap();
 
 function getSmoothedFlow(rawPoints) {
@@ -65,7 +67,7 @@ function drawChart(fast = false) {
   }
   const svg = $('chart');
   const width = Math.max(280, svg.clientWidth || _chartScene?.width || 320);
-  const height = width < 450 ? 196 : 250;
+  const height = width < 420 ? 156 : 216;
   const lastPt = points.length ? points[points.length - 1] : null;
   const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tl.length}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}`;
   if (_chartScene && _chartScene.key === sceneKey) {
@@ -95,7 +97,8 @@ function drawChart(fast = false) {
   const x = t => left + xSpan * t / xmax;
   const y = v => height - bottom - ySpan * (v - min) / vSpan;
 
-  let markup = `<defs><clipPath id="chart-clip"><rect id="chart-clip-rect" x="0" y="0" width="${width}" height="${height}"/></clipPath></defs>`;
+  let markup = `<defs><clipPath id="chart-clip"><rect id="chart-clip-rect" x="0" y="0" width="${width}" height="${height}"/></clipPath>`
+    + `<linearGradient id="chart-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#385b43" stop-opacity="0.18"/><stop offset="100%" stop-color="#385b43" stop-opacity="0.01"/></linearGradient></defs>`;
   for (let i = 0; i <= 4; i++) {
     const v = min + vSpan * i / 4;
     const yy = y(v);
@@ -124,7 +127,7 @@ function drawChart(fast = false) {
 
   const xs = new Float32Array(points.length);
   const ys = new Float32Array(points.length);
-  let path = '', previous = null;
+  let path = '', previous = null, area = '';
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     const px = x(p.t), py = y(p[metric] / 100);
@@ -133,6 +136,11 @@ function drawChart(fast = false) {
     previous = p;
   }
   if (path) {
+    if (points.length >= 2) {
+      const baseY = (height - bottom).toFixed(1);
+      area = `${path}L${xs[points.length - 1].toFixed(1)} ${baseY} L${xs[0].toFixed(1)} ${baseY} Z`;
+      markup += `<path d="${area}" clip-path="url(#chart-clip)" fill="url(#chart-area-grad)"/>`;
+    }
     markup += `<path d="${path}" clip-path="url(#chart-clip)" fill="none" stroke="#385b43" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`;
     markup += `<line id="chart-cur-line" x1="${left}" y1="${top}" x2="${left}" y2="${height - bottom}" stroke="#b3bdaa" stroke-dasharray="3 4"/><circle id="chart-cur-dot" cx="${left}" cy="${height - bottom}" r="4" fill="#385b43" stroke="#fffef9" stroke-width="2"/>`;
   } else {
@@ -659,21 +667,240 @@ function renderRecipeVisualizer(nextBox, tl, stepListEl) {
   }
   btnReset.addEventListener('click', () => { sec = 0; updatePacerUi(); if (!running) startLoop(); });
 
+  _openPacerFn = () => {
+    if (stage.hidden) {
+      stage.hidden = false;
+      inspect.hidden = true;
+      paceBtn.classList.add('open');
+      paceBtnLbl.textContent = '收起演示';
+      sec = 0;
+      updatePacerUi();
+      startLoop();
+    } else if (!running) {
+      if (sec >= totalS) sec = 0;
+      startLoop();
+    }
+    viz.scrollIntoView({behavior: 'smooth', block: 'center'});
+    viz.classList.add('pulse');
+    setTimeout(() => viz.classList.remove('pulse'), 900);
+  };
+
   nextBox.append(viz);
 }
 
 const _tasteChangedBrews = new Set();
 
+function _tasteGlyphSvg(key) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'ic');
+  s.setAttribute('aria-hidden', 'true');
+  const d = key === 'sour_weak'
+    ? ['M12 3.2C8.4 8 6.5 11.2 6.5 14a5.5 5.5 0 1 0 11 0c0-2.8-1.9-6-5.5-10.8Z']
+    : (key === 'balanced'
+      ? ['M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16Z', 'M9 12.2l2 2 4-4']
+      : ['M12 3c2 2.8 5 5.2 5 9.2a5 5 0 1 1-10 0C7 8.2 10 5.8 12 3Z', 'M12 10v5']);
+  for (const pStr of d) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', pStr);
+    s.append(p);
+  }
+  return s;
+}
+
+function renderHeroSvgViz(data) {
+  const host = $('hero-svg-viz');
+  if (!host) return;
+  host.replaceChildren();
+  const tri = data?.ai_review?.triage;
+  if (tri && tri.bloom_score != null && typeof buildScoreRingSvg === 'function') {
+    host.append(
+      buildScoreRingSvg('闷蒸', tri.bloom_score, 5),
+      buildScoreRingSvg('稳流', tri.flow_stability, 5),
+      buildScoreRingSvg('收尾', tri.finish_cleanliness, 5),
+    );
+    return;
+  }
+  const ratioVal = (data?.dose_g && data?.final_cg > 0) ? (data.final_cg / 100 / data.dose_g) : 0;
+  const fillPct = ratioVal > 0 ? Math.min(1, Math.max(0.28, (ratioVal - 10) / 10)) : 0.6;
+  const waterY = (38 - fillPct * 22).toFixed(1);
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 96 52');
+  svg.setAttribute('class', 'ratio-cup-svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML =
+    `<path d="M12 10h34l-6 28H18L12 10Z" fill="#fffef9" stroke="#385b43" stroke-width="1.6" stroke-linejoin="round"/>`
+    + `<path d="M17 ${waterY}h24l-2.5 14H19.5Z" fill="#385b43" opacity="0.22"/>`
+    + `<path d="M19 34h20l-1 4H20Z" fill="#765336" opacity="0.45"/>`
+    + `<text x="72" y="23" text-anchor="middle" fill="#385b43" font-family="Georgia,serif" font-size="11" font-weight="600">${ratioVal ? '1:' + ratioVal.toFixed(1) : '手冲'}</text>`
+    + `<text x="72" y="37" text-anchor="middle" fill="#72756a" font-size="9.5">${data?.dose_g ? data.dose_g + 'g粉' : '曲线就绪'}</text>`;
+  host.append(svg);
+}
+
+function renderHeroTaste(data) {
+  const host = $('hero-taste');
+  if (!host) return;
+  if (!data || data._partial || data.practice || data.status === 'running') {
+    host.hidden = true;
+    host.replaceChildren();
+    return;
+  }
+  const ta = data.ai_review?.taste_adjustments || {};
+  const fb = (data.taste_feedback || '').trim();
+  const opts = [
+    {key: 'sour_weak', label: '偏酸 / 淡', tip: ta.if_sour_or_weak || '下杯可适当提温 2°C 或延长闷蒸 5 秒，拉高甜感与醇厚度。'},
+    {key: 'balanced', label: '均衡刚好', tip: '这杯风味已落进甜区，下杯先稳住这套参数做复现，或按下方节奏微调提香。'},
+    {key: 'bitter_astringent', label: '偏苦 / 涩', tip: ta.if_bitter_or_astringent || '下杯可降温 2°C、放低放柔后段水流，减少细粉扰动与尾段涩感。'},
+  ];
+  host.hidden = false;
+  host.replaceChildren();
+  const head = element('div', 'ai-taste-head');
+  head.append(
+    element('span', 'ai-next-label', '尝一口，记下味道'),
+    element('span', 'ai-taste-hint', fb ? '已记为下杯参照' : '点选校准下一杯'),
+  );
+  host.append(head);
+
+  const bar = element('div', 'taste-cal-bar');
+  for (const o of opts) {
+    const active = fb === o.key;
+    const btn = element('button', 'taste-cal-btn' + (active ? ' active' : ''));
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(active));
+    btn.append(active ? svgIcon('check', false) : _tasteGlyphSvg(o.key), element('span', '', o.label));
+    btn.addEventListener('click', () => selectTasteFeedback(data.id, active ? '' : o.key, o.label));
+    bar.append(btn);
+  }
+  host.append(bar);
+
+  const picked = opts.find(o => o.key === fb);
+  if (picked) {
+    const panel = element('div', 'taste-cal-panel');
+    panel.append(element('p', 'taste-cal-tip', picked.tip));
+    host.append(panel);
+  }
+}
+
+function setHeroPrimary(label, iconKind, onClick) {
+  const btn = $('hero-primary-btn');
+  const lbl = $('hero-primary-label');
+  const icWrap = $('hero-primary-icon');
+  if (!btn || !lbl) return;
+  lbl.textContent = label;
+  if (icWrap) {
+    icWrap.replaceChildren();
+    if (iconKind === 'play') icWrap.append(_vizNavIcon('play'));
+    else if (iconKind) icWrap.append(svgIcon(iconKind, false));
+  }
+  _heroPrimaryAction = onClick;
+}
+
+function renderHeroCoaching(data) {
+  const box = $('hero-takeaway');
+  if (!box) return;
+  box.replaceChildren();
+  box.className = 'hero-takeaway';
+
+  if (!data || data._partial) {
+    box.hidden = true;
+    setHeroPrimary('查看冲煮曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    return;
+  }
+
+  const rv = data.ai_review;
+  const tl = getCoachingTimeline(rv);
+
+  if (data.status === 'running') {
+    box.hidden = false;
+    box.classList.add('live-note');
+    const head = element('div', 'hero-takeaway-head');
+    const lbl = element('span', 'hero-takeaway-label');
+    lbl.append(svgIcon('spark', false), element('span', '', '正在实时记录'));
+    head.append(lbl);
+    box.append(head, element('p', 'hero-takeaway-text', '注水曲线正随电子秤实时绘制，停表后将自动收尾并生成复盘。'));
+    setHeroPrimary('查看实时曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    return;
+  }
+
+  if (data.practice) {
+    box.hidden = false;
+    box.classList.add('pending');
+    box.append(element('span', '', '这是一条短练习或试水记录，可在下方查看注水曲线。'));
+    setHeroPrimary('查看正式冲煮记录', '', () => {
+      const formal = visibleBrews().find(b => !b.practice);
+      if (mobileMq.matches) $('brew-picker-btn')?.click();
+      else if (formal) selectBrew(formal.id);
+      else $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    });
+    return;
+  }
+
+  if (rv && rv.status === 'pending') {
+    box.hidden = false;
+    box.classList.add('pending');
+    box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在结合曲线与豆卡琢磨下一壶建议...'));
+    setHeroPrimary('写一句喝后感', 'comment', () => {
+      $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+      setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+    });
+    return;
+  }
+
+  if (rv && rv.status === 'ready') {
+    const focus = rv.next_recipe?.focus || rv.summary || '';
+    if (focus || rv.extraction_tendency) {
+      box.hidden = false;
+      const head = element('div', 'hero-takeaway-head');
+      const lbl = element('span', 'hero-takeaway-label');
+      lbl.append(svgIcon('spark', false), element('span', '', 'Leon 下杯重点'));
+      head.append(lbl);
+      if (rv.extraction_tendency) head.append(element('span', 'ai-tendency', rv.extraction_tendency));
+      box.append(head);
+      if (focus) box.append(element('p', 'hero-takeaway-text', focus));
+    } else {
+      box.hidden = true;
+    }
+    if (tl.length && _openPacerFn) {
+      setHeroPrimary('领航冲下一杯', 'play', () => { if (_openPacerFn) _openPacerFn(); });
+    } else {
+      setHeroPrimary('写一句品鉴感受', 'comment', () => {
+        $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+        setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+      });
+    }
+    return;
+  }
+
+  if (!rv && data.ai_enabled) {
+    box.hidden = false;
+    box.classList.add('pending');
+    box.append(svgIcon('spark', false), element('span', '', '曲线已收好，可请 Leon 复盘这杯并给出下一杯注水配方。'));
+    setHeroPrimary('请 Leon 复盘这杯', 'spark', () => triggerReview(data.id));
+    return;
+  }
+
+  box.hidden = true;
+  setHeroPrimary('写一句品鉴感受', 'comment', () => {
+    $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+  });
+}
+
 function renderReview(data) {
+  _openPacerFn = null;
   const sec = $('ai-section');
   const body = $('ai-body');
   const rerun = $('ai-rerun');
   const rv = data.ai_review;
+  renderHeroSvgViz(data);
+  renderHeroTaste(data);
+  const belowGrid = $('below-hero-grid');
   if (data.practice || (!data.ai_enabled && !rv)) {
     sec.hidden = true;
+    if (belowGrid) belowGrid.classList.add('single-col');
+    renderHeroCoaching(data);
     return;
   }
-  sec.hidden = false;
   body.replaceChildren();
   const limitReached = Boolean(rv && rv.max_runs > 0 && rv.run_count >= rv.max_runs);
   const running = data.status === 'running';
@@ -681,17 +908,20 @@ function renderReview(data) {
     rerun.hidden = true;
     rerun.classList.remove('stale');
     if (running) {
+      sec.hidden = false;
+      if (belowGrid) belowGrid.classList.remove('single-col');
       const box = element('div', 'ai-pending');
       box.append(element('span', '', '冲煮结束后 Leon 将自动分析曲线并给出下一杯建议。'));
       body.append(box);
     } else {
-      const btn = element('button', 'primary ai-trigger', '请 Leon 看这杯曲线');
-      btn.type = 'button';
-      btn.addEventListener('click', () => triggerReview(data.id));
-      body.append(btn);
+      sec.hidden = true;
+      if (belowGrid) belowGrid.classList.add('single-col');
     }
+    renderHeroCoaching(data);
     return;
   }
+  sec.hidden = false;
+  if (belowGrid) belowGrid.classList.remove('single-col');
   rerun.hidden = !data.ai_enabled || rv.status === 'pending' || running || limitReached;
   rerun.disabled = false;
   const revAt = Number(rv.updated_ms || 0);
@@ -708,22 +938,23 @@ function renderReview(data) {
     const box = element('div', 'ai-pending');
     box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在结合曲线、豆卡与品鉴琢磨下一壶...'));
     body.append(box);
+    renderHeroCoaching(data);
     return;
   }
   if (rv.status === 'skipped') {
     body.append(element('p', 'muted-sm', rv.summary || '识别为非正式手冲，已自动省去深度点评；如需点评请点右上角重评。'));
+    renderHeroCoaching(data);
     return;
   }
   if (rv.status === 'error') {
     body.append(element('p', 'ai-error', '点评暂时失败：' + (rv.error || '请稍后重试')));
+    renderHeroCoaching(data);
     return;
   }
 
   const nr = rv.next_recipe;
   if (nr && (nr.focus || (nr.steps && nr.steps.length))) {
     const nextBox = element('div', 'ai-next');
-    nextBox.append(element('span', 'ai-next-label', '下一杯照着冲'));
-    if (nr.focus) nextBox.append(element('p', 'ai-next-focus', nr.focus));
     if (nr.params) nextBox.append(element('p', 'ai-next-params', nr.params));
     let ol = null;
     if (nr.steps && nr.steps.length) {
@@ -743,54 +974,6 @@ function renderReview(data) {
     body.append(nextBox);
   }
 
-  const ta = rv.taste_adjustments || {};
-  const fb = (data.taste_feedback || '').trim();
-  const hasTasteTips = Boolean(ta.if_sour_or_weak || ta.if_bitter_or_astringent);
-  if (hasTasteTips || fb) {
-    const opts = [
-      {key: 'sour_weak', label: '偏酸 / 淡', tip: ta.if_sour_or_weak || '下杯可适当提温 2°C 或延长闷蒸 5 秒，拉高甜感与醇厚度。'},
-      {key: 'balanced', label: '均衡刚好', tip: '这杯风味已落进甜区，下杯先稳住这套参数做复现，或按上方建议微调提香。'},
-      {key: 'bitter_astringent', label: '偏苦 / 涩', tip: ta.if_bitter_or_astringent || '下杯可降温 2°C、放低放柔后段水流，减少细粉扰动与尾段涩感。'},
-    ];
-    const box = element('div', 'ai-taste');
-    const head = element('div', 'ai-taste-head');
-    head.append(
-      element('span', 'ai-next-label', '按喝到的味道微调'),
-      element('span', 'ai-taste-hint', fb ? '已记住，下杯自动参照' : '点选记为下杯参照'),
-    );
-    box.append(head);
-
-    const bar = element('div', 'taste-cal-bar');
-    for (const o of opts) {
-      const active = fb === o.key;
-      const btn = element('button', 'taste-cal-btn' + (active ? ' active' : ''));
-      btn.type = 'button';
-      btn.setAttribute('aria-pressed', String(active));
-      if (active) btn.append(svgIcon('check', false));
-      btn.append(element('span', '', o.label));
-      btn.addEventListener('click', () => selectTasteFeedback(data.id, active ? '' : o.key, o.label));
-      bar.append(btn);
-    }
-    box.append(bar);
-
-    const picked = opts.find(o => o.key === fb);
-    if (picked) {
-      const panel = element('div', 'taste-cal-panel');
-      panel.append(element('p', 'taste-cal-tip', picked.tip));
-      box.append(panel);
-    } else {
-      for (const o of [opts[0], opts[2]]) {
-        if ((o.key === 'sour_weak' && !ta.if_sour_or_weak) || (o.key === 'bitter_astringent' && !ta.if_bitter_or_astringent)) continue;
-        const r = element('button', 'ai-taste-row ai-taste-pick');
-        r.type = 'button';
-        r.append(element('span', 'ai-taste-tag', o.label), element('span', 'ai-taste-text', o.tip));
-        r.addEventListener('click', () => selectTasteFeedback(data.id, o.key, o.label));
-        box.append(r);
-      }
-    }
-    body.append(box);
-  }
-
   const hasDiag = Boolean(rv.summary || (rv.diagnosis && rv.diagnosis.length) || rv.triage);
   if (hasDiag) {
     const fold = document.createElement('details');
@@ -798,7 +981,7 @@ function renderReview(data) {
     const sum = document.createElement('summary');
     sum.className = 'ai-fold-head';
     const left = element('span', 'ai-fold-left');
-    left.append(element('span', 'ai-fold-title', '这壶点评'));
+    left.append(element('span', 'ai-fold-title', '这壶点评与打分'));
     if (rv.extraction_tendency) left.append(element('span', 'ai-tendency', rv.extraction_tendency));
     const chev = document.createElementNS(SVG_NS, 'svg');
     chev.setAttribute('class', 'ic ai-fold-chev');
@@ -824,6 +1007,7 @@ function renderReview(data) {
     fold.append(inner);
     body.append(fold);
   }
+  renderHeroCoaching(data);
 }
 
 async function selectTasteFeedback(id, value, label) {
@@ -897,3 +1081,4 @@ async function triggerReview(id) {
 }
 
 if ($('ai-rerun')) $('ai-rerun').addEventListener('click', () => { if (current) triggerReview(current.id); });
+if ($('hero-primary-btn')) $('hero-primary-btn').addEventListener('click', () => { if (typeof _heroPrimaryAction === 'function') _heroPrimaryAction(); });

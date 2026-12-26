@@ -21,6 +21,7 @@ from server import (
     beans,
     cache_media,
     comment_coach as comment_coach_mod,
+    latte_art,
     notebook,
     usage_ledger,
 )
@@ -86,7 +87,8 @@ def _parse_thumb_width(qs: dict) -> int | None:
 
 
 def make_server(address, path, token, device_id, notebook_token=None, public_notebook=False,
-                reviewer=None, bean_analyzer=None, bean_illustrator=None, comment_coach=None):
+                reviewer=None, bean_analyzer=None, bean_illustrator=None, comment_coach=None,
+                latte_coach=None):
     if len(token) < 32 or not ID.fullmatch(device_id):
         raise ValueError("strong token and valid device ID required")
     store = Store(path)
@@ -191,11 +193,14 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         bean_illustrator.store = store
     if comment_coach is not None:
         comment_coach.store = store
+    if latte_coach is not None:
+        latte_coach.store = store
 
     # --- Coherent RAM-cached projections ---
     def _attach_status_ctx(ov: dict, ai_on: bool, g_prof: dict) -> dict:
         st = dict(ov)
         st['ai_enabled'] = ai_on
+        st['latte_ai_enabled'] = bool(latte_coach and latte_coach.enabled)
         st['guest_name'] = g_prof['name']
         st['guest'] = g_prof
         return st
@@ -236,18 +241,20 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
         brews_v = (qs.get('brews_v') or [''])[0]
         beans_v = (qs.get('beans_v') or [''])[0]
+        latte_v = (qs.get('latte_v') or [''])[0]
         detail_id_q = _parse_int_param(qs, 'detail_id')
         target = next((b for b in b_list if b['id'] == req_bid), None) if req_bid else None
         first = target or next((b for b in b_list if not b['practice']), b_list[0] if b_list else None)
         first_id = first['id'] if first else None
 
-        if brews_v and beans_v and brews_v == st['versions']['brews'] and beans_v == st['versions']['beans'] and (not detail_id_q or detail_id_q == first_id):
+        if brews_v and beans_v and brews_v == st['versions']['brews'] and beans_v == st['versions']['beans'] and (not latte_v or latte_v == st['versions']['latte']) and (not detail_id_q or detail_id_q == first_id):
             etag = _status_etag(st, extra=f"boot-u:{first_id}")
             return {'unchanged': True, 'status': st}, etag
 
         bean_map = {b['id']: b for b in bean_list}
         detail = _load_detail(db, first_id, compact=True, cid=cid, ai_on=ai_on, bean_map=bean_map) if first_id else None
-        result = {'status': st, 'brews': b_list, 'beans': bean_list, 'detail': detail, 'advisor': adv}
+        l_list = store.cached_list_latte_arts(db, client_id=cid)
+        result = {'status': st, 'brews': b_list, 'beans': bean_list, 'latte_arts': l_list, 'detail': detail, 'advisor': adv}
         etag = _status_etag(st, extra=f"boot:{asset_ver}:{first_id}:{detail['ver'] if detail else ''}")
         return result, etag
 
@@ -479,6 +486,13 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self._reply_media(mpath, ext, query, qs)
                 return
 
+            m_limg = latte_art.RE_LATTE_IMAGE.fullmatch(route)
+            if m_limg:
+                with closing(store.connect()) as db:
+                    mpath, ext = latte_art.resolve_latte_image_path(db, store.path, int(m_limg.group(1)))
+                self._reply_media(mpath, ext, query, qs)
+                return
+
             with closing(store.connect()) as db:
                 if route == '/api/status':
                     g_prof = notebook.get_guest_profile(db, cid, ip_name)
@@ -561,11 +575,18 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
                     return
 
+                if route == '/api/latte':
+                    result = store.cached_list_latte_arts(db, client_id=cid)
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), cookie=g_cookie, raw=raw)
+                    return
+
                 raise LookupError()
 
         def _handle_sync(self, query: str, qs: dict, cid: str, g_cookie, ip_name: str, ai_on: bool):
             brews_v = (qs.get('brews_v') or [''])[0]
             beans_v = (qs.get('beans_v') or [''])[0]
+            latte_v = (qs.get('latte_v') or [''])[0]
             req_bid = _parse_int_param(qs, 'brew')
             detail_v = (qs.get('detail_v') or [''])[0]
             no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
@@ -583,17 +604,20 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     st = _attach_status_ctx(ov, ai_on, g_prof)
                     cur_bv = st['versions']['brews']
                     cur_bnv = st['versions']['beans']
+                    cur_lv = st['versions']['latte']
                     target_b = next((b for b in b_list if b['id'] == req_bid), None) if req_bid else None
                     cur_dv = target_b['ver'] if target_b else ''
                     b_chg = brews_v != cur_bv
                     bn_chg = beans_v != cur_bnv
+                    l_chg = bool(latte_v and latte_v != cur_lv)
                     d_chg = bool(req_bid and cur_dv and detail_v != cur_dv)
-                    unchanged = not (b_chg or bn_chg or d_chg)
+                    unchanged = not (b_chg or bn_chg or l_chg or d_chg)
                     adv = store.cached_advisor(db)
                     maybe_schedule_daily_advisor(bool(st['stats']['beans']), adv)
                     if unchanged:
-                        return gen, unchanged, st, b_list, None, None, None, cur_dv, b_chg, bn_chg, d_chg
+                        return gen, unchanged, st, b_list, None, None, None, None, cur_dv, b_chg, bn_chg, l_chg, d_chg
                     bean_list = store.cached_list_beans(db) if bn_chg else None
+                    l_list = store.cached_list_latte_arts(db, client_id=cid) if l_chg else None
                     detail = None
                     if req_bid and (d_chg or (b_chg and not detail_v)):
                         bmap = {b['id']: b for b in bean_list} if bean_list is not None else None
@@ -603,27 +627,29 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                             cur_dv = detail['ver']
                         except LookupError:
                             detail = None
-                    return gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg
+                    return gen, unchanged, st, b_list, bean_list, l_list, adv, detail, cur_dv, b_chg, bn_chg, l_chg, d_chg
 
-            gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg = _snapshot()
+            gen, unchanged, st, b_list, bean_list, l_list, adv, detail, cur_dv, b_chg, bn_chg, l_chg, d_chg = _snapshot()
             if wait_s > 0 and unchanged:
                 if store.wait_for_change(gen, wait_s):
-                    gen, unchanged, st, b_list, bean_list, adv, detail, cur_dv, b_chg, bn_chg, d_chg = _snapshot()
+                    gen, unchanged, st, b_list, bean_list, l_list, adv, detail, cur_dv, b_chg, bn_chg, l_chg, d_chg = _snapshot()
 
             payload = {
                 'unchanged': unchanged,
                 'status': st,
-                'versions': {'brews': st['versions']['brews'], 'beans': st['versions']['beans'], 'detail': cur_dv},
+                'versions': {'brews': st['versions']['brews'], 'beans': st['versions']['beans'], 'latte': st['versions']['latte'], 'detail': cur_dv},
             }
             if b_chg:
                 payload['brews'] = b_list
             if bn_chg:
                 payload['beans'] = bean_list
                 payload['advisor'] = adv
+            if l_chg:
+                payload['latte_arts'] = l_list
             if detail is not None:
                 payload['detail'] = detail
 
-            etag = _status_etag(st, extra=f"sync:{int(unchanged)}:{req_bid}:{cur_dv}:{int(b_chg)}:{int(bn_chg)}")
+            etag = _status_etag(st, extra=f"sync:{int(unchanged)}:{req_bid}:{cur_dv}:{int(b_chg)}:{int(bn_chg)}:{int(l_chg)}")
             if wait_s == 0 and g_cookie is None and _etag_matches(self.headers.get('If-None-Match'), etag):
                 self.reply(304, b'', mime='application/json', cache='private, no-cache', etag=etag)
                 return
@@ -669,6 +695,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 size = int(self.headers.get('Content-Length', '0'))
                 allows_img = (
                     route == '/api/beans'
+                    or route == '/api/latte'
                     or bool(RE_BEAN_ID.fullmatch(route))
                     or bool(RE_BREW_COMMENTS.fullmatch(route))
                 )
@@ -917,6 +944,15 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self.reply(200, result)
                 return
 
+            if route.startswith('/api/latte'):
+                cid, g_cookie = self.resolve_guest_id()
+                with closing(store.connect()) as db:
+                    g_prof = notebook.get_guest_profile(db, cid, self.ip_guest_name())
+                l_res = latte_art.handle_post(store, route, body, client_id=cid, guest_profile=g_prof, latte_coach=latte_coach)
+                if l_res is not None:
+                    self.reply(200, l_res, cookie=g_cookie)
+                    return
+
             self.reply(404, {'error': 'not found'})
 
         def _lite_comments_reply(self, db, brew_id: int, cid: str) -> dict:
@@ -1015,8 +1051,15 @@ if __name__ == "__main__":
         decision_model=decision_model,
         image_model=image_model,
     )
+    latte_coach = latte_art.LatteCoach(
+        None,
+        api_key=os.environ.get("OPENAI_API_KEY", ""),
+        gemini_api_key=gemini_key,
+        model=comment_model,
+    )
     make_server(("127.0.0.1", int(os.environ.get("BOOKOO_PORT", "8920"))), str(db_path),
                 os.environ["BOOKOO_TOKEN"], os.environ.get("BOOKOO_DEVICE_ID", "bookoo-s3-01"),
                 os.environ.get('BOOKOO_NOTEBOOK_TOKEN'), public_notebook=True,
                 reviewer=reviewer, bean_analyzer=bean_analyzer,
-                bean_illustrator=bean_illustrator, comment_coach=comment_coach).serve_forever()
+                bean_illustrator=bean_illustrator, comment_coach=comment_coach,
+                latte_coach=latte_coach).serve_forever()

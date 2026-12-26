@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import time
 
-from server import ai_review, beans, cache_media, decisions, usage_ledger
+from server import ai_review, beans, cache_media, decisions, latte_art, usage_ledger
 
 _UNSET = object()
 
@@ -267,6 +267,7 @@ def initialize(db):
     _ensure_column(db, 'brew_reviews', 'coaching_json', "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(db, 'brew_reviews', 'triage_json', "TEXT NOT NULL DEFAULT '{}'")
     usage_ledger.initialize_table(db)
+    latte_art.initialize(db)
     with db:
         index_samples(db)
 
@@ -1024,6 +1025,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
     c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(id), 0) AS mx, COALESCE(MAX(ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(author)), 0) AS asig, COALESCE(SUM(CASE WHEN ai_reply_status='pending' OR guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments").fetchone()
     r_agg = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews").fetchone()
     b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans").fetchone()
+    l_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(liked), 0) AS lk, COALESCE(SUM(CASE WHEN ai_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM latte_arts").fetchone()
     adv_row = db.execute("SELECT updated_ms FROM kv_cache WHERE key='bean_advisor'").fetchone()
     adv_ms = int(adv_row['updated_ms']) if adv_row else 0
     sc_row = db.execute("SELECT COALESCE(MAX(updated_ms), 0) AS mx FROM kv_cache WHERE key LIKE 'share_card:%'").fetchone()
@@ -1035,6 +1037,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
     stock_ver = hashlib.sha256(str(stock).encode()).hexdigest()[:16]
     brews_ver = f"{agg['all_total']}:{agg['max_brew_id'] or 0}:{agg['max_brew_ms'] or 0}:{agg['liked']}:{agg['meta_sig']}:{agg['param_sig']}:{c_agg['c']}:{c_agg['mx']}:{c_agg['rmx']}:{c_agg['asig']}:{r_agg['mx']}:{sc_ms}"
     beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{stock_ver}:{adv_ms}"
+    latte_ver = f"{l_agg['c']}:{l_agg['mx']}:{l_agg['lk']}:{l_agg['pend']}"
     now_ms = int(time.time() * 1000)
     pending_dose = None
     for sr in db.execute('SELECT value FROM brew_state').fetchall():
@@ -1046,12 +1049,12 @@ def overview(db, *, db_path: str | None = None, bean_list=None):
             pass
     return {
         'latest': dict(last) if last else None,
-        'stats': {'total': agg['real_total'], 'all_total': agg['all_total'], 'liked': agg['liked'], 'beans': b_agg['c']},
+        'stats': {'total': agg['real_total'], 'all_total': agg['all_total'], 'liked': agg['liked'], 'beans': b_agg['c'], 'latte': l_agg['c']},
         'active_bean': active_bean,
         'pending_dose': pending_dose,
-        'versions': {'brews': brews_ver, 'beans': beans_ver},
+        'versions': {'brews': brews_ver, 'beans': beans_ver, 'latte': latte_ver},
         'running_brew_id': agg['running_id'] or None,
-        'pending_ai': bool((r_agg['pend'] or 0) > 0 or (b_agg['pend'] or 0) > 0 or (c_agg['pend'] or 0) > 0),
+        'pending_ai': bool((r_agg['pend'] or 0) > 0 or (b_agg['pend'] or 0) > 0 or (c_agg['pend'] or 0) > 0 or (l_agg['pend'] or 0) > 0),
         'now_ms': now_ms,
     }
 

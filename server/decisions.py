@@ -254,9 +254,9 @@ def triage_comment(
             ),
             _yesno_q(
                 "needs_pour_guide",
-                "If this is a coffee bed, does it show noticeable flaws (high wall grounds, off-center pit/channel, sloped bed, muddy silt) worth annotating with pour arrows?",
-                "Visible flaw worth drawing pour arrows",
-                "Not a coffee bed, OR bed is already flat, clean, and evenly extracted",
+                "If this is a coffee bed, does it show any improvable cue (any wall grounds ring/side climb, slight off-center pit/channel, uneven slope, or visible surface fines layer) where directional pour arrows would help the brewer optimize next cup?",
+                "Coffee bed has visible wall grounds, unevenness, pit, or fines worth annotating with pour arrows",
+                "Not a coffee bed, OR bed is virtually spotless flat with clean rim and zero visible flaws",
             ),
             {
                 "type": "choice", "name": "wall_grounds_side",

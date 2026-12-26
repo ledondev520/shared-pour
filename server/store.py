@@ -6,7 +6,7 @@ import logging
 import re
 import time
 
-from server import ai_review, beans, cache_media, notebook
+from server import ai_review, beans, cache_media, latte_art, notebook
 from server.protocol import decode
 
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -129,6 +129,9 @@ class Store:
         res = beans.list_beans(db, db_path=self.path)
         self.cache.set_obj('beans', res, stamp)
         return res
+
+    def cached_list_latte_arts(self, db, client_id: str = "") -> list[dict]:
+        return latte_art.list_latte_arts(db, client_id=client_id, db_path=self.path)
 
     def cached_advisor(self, db) -> dict | None:
         hit = self.cache.get_obj('advisor')
