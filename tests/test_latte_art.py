@@ -167,12 +167,21 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             st, hdrs, raw = self._req(srv, "GET", "/")
             self.assertEqual(st, 200)
             html = raw.decode("utf-8")
-            for needle in ('id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"', 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"', 'id="notes-fold"'):
+            for needle in (
+                'id="hero-svg-viz"', 'id="hero-primary-btn"', 'id="hero-taste"',
+                'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"',
+                'id="notes-fold"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
+                'id="tm-sticky-footer"',
+            ):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
             st_js, _, bjs = self._req(srv, "GET", "/bundle.js")
             self.assertEqual(st_js, 200)
-            for sym in (b"renderLatteWall", b"buildLattePourGuideSvg", b"buildLatteComparePanel", b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz", b"renderHeroCoaching"):
+            for sym in (
+                b"renderLatteWall", b"buildLattePourGuideSvg", b"buildLatteComparePanel",
+                b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz",
+                b"renderHeroCoaching", b"updateOnboardStrip", b"_updateTimerParamSummary",
+            ):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)
         finally:

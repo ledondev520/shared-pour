@@ -82,6 +82,31 @@ function _renderTimerBeanSelect() {
   _syncBeanDefaultsToTimer(false);
 }
 
+function _updateTimerParamSummary() {
+  const el = $('tm-param-summary-text');
+  if (!el) return;
+  const b = _selectedTimerBean();
+  const dose = ($('tm-dose')?.value || '').trim();
+  const temp = ($('tm-temp')?.value || '').trim();
+  const notes = ($('tm-notes')?.value || '').trim();
+  const parts = [];
+  if (b) parts.push((b.active ? '在喝 · ' : '') + b.name);
+  else parts.push('自由记杯');
+  if (dose) parts.push(`${dose}g粉`);
+  if (temp) parts.push(`${temp}°C`);
+  if (notes) parts.push('有备注');
+  el.textContent = parts.join(' · ');
+}
+
+function _setTimerParamDrawer(open) {
+  const dr = $('tm-param-drawer');
+  const btn = $('tm-param-summary-btn');
+  if (!dr || !btn) return;
+  dr.hidden = !open;
+  btn.setAttribute('aria-expanded', String(Boolean(open)));
+  btn.classList.toggle('open', Boolean(open));
+}
+
 function _syncBeanDefaultsToTimer(forceOverride) {
   const b = _selectedTimerBean();
   const rec = b?.recipe || null;
@@ -98,6 +123,7 @@ function _syncBeanDefaultsToTimer(forceOverride) {
   if ($('tm-stage-g') && !timerRunning && !timerStages.length) {
     $('tm-stage-g').value = String(_suggestNextStageWater());
   }
+  _updateTimerParamSummary();
   _renderTimerGuide();
 }
 
@@ -114,7 +140,7 @@ function _renderTimerGuide() {
   box.hidden = false;
   box.replaceChildren();
   box.append(
-    element('span', 'tm-guide-tag', `参考第 ${idx + 1} 段`),
+    element('span', 'tm-guide-tag', `第 ${idx + 1} 段参考`),
     element('span', 'tm-guide-text', steps[idx]),
   );
 }
@@ -140,8 +166,11 @@ function _renderStageChips() {
   const list = $('tm-stage-list');
   if (!list) return;
   list.replaceChildren();
+  const total = _targetTotalWater();
+  const nextSuggest = _suggestNextStageWater();
+  if ($('tm-stage-suggest')) $('tm-stage-suggest').textContent = `建议 ${nextSuggest}g`;
   if (!timerStages.length) {
-    list.append(element('p', 'tm-stage-empty', '开冲后每注完一段点「记一段」，结束自动生成分段曲线'));
+    list.append(element('span', 'tm-stage-hint-pill', `1段闷蒸 · 建议 ${nextSuggest}g`), element('span', 'tm-stage-hint-pill', `目标总水 ${total}g`));
     return;
   }
   const frag = document.createDocumentFragment();
@@ -149,7 +178,7 @@ function _renderStageChips() {
     const chip = element('div', 'tm-stage-chip');
     chip.append(
       element('strong', '', `${idx + 1}段`),
-      element('span', '', `${_fmtClock(st.start_s * 1000)}–${_fmtClock(st.end_s * 1000)}`),
+      element('span', '', `${_fmtClock(st.end_s * 1000)} ·`),
       element('em', '', `${st.target_g}g`),
     );
     const del = element('button', 'tm-stage-rm', '×');
@@ -165,6 +194,9 @@ function _renderStageChips() {
     chip.append(del);
     frag.append(chip);
   });
+  if (timerStages[timerStages.length - 1].target_g < total) {
+    frag.append(element('span', 'tm-stage-hint-pill', `${timerStages.length + 1}段目标 ${nextSuggest}g`));
+  }
   list.append(frag);
 }
 
@@ -183,7 +215,7 @@ function _paintTimerRing() {
   if ($('tm-water-now')) $('tm-water-now').textContent = `${lastG} g`;
   if ($('tm-phase-label')) {
     if (!timerRunning && nowMs === 0) $('tm-phase-label').textContent = `目标 ${_fmtClock(targetS * 1000)} · ${_targetTotalWater()}g`;
-    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '闷蒸 / 第 1 段' : `已记 ${timerStages.length} 段 · 继续注水或滴滤`;
+    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '闷蒸 / 第 1 段' : `已记 ${timerStages.length} 段 · 继续注水`;
     else $('tm-phase-label').textContent = '已暂停';
   }
   const addBtn = $('tm-stage-btn');
@@ -219,6 +251,7 @@ function _resetTimerState() {
   cancelAnimationFrame(timerRaf);
   if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
   if ($('tm-notes')) $('tm-notes').value = '';
+  _updateTimerParamSummary();
   _syncTimerControls();
   _renderStageChips();
   _renderTimerGuide();
@@ -237,6 +270,7 @@ function setTimerMode(nextMode) {
   }
   if ($('tm-live-panel')) $('tm-live-panel').hidden = timerMode !== 'live';
   if ($('tm-quick-panel')) $('tm-quick-panel').hidden = timerMode !== 'quick';
+  if ($('tm-sticky-footer')) $('tm-sticky-footer').hidden = timerMode !== 'live';
 }
 
 function openBrewTimerSheet(initialMode = 'live') {
@@ -248,6 +282,7 @@ function openBrewTimerSheet(initialMode = 'live') {
   }
   _renderTimerBeanSelect();
   _renderQuickPresets();
+  _setTimerParamDrawer(false);
   setTimerMode(initialMode);
   if (!timerRunning && timerElapsedMs === 0) _resetTimerState();
   else {
@@ -296,6 +331,7 @@ async function _submitManualBrew(payload, btn) {
     }
     _resetTimerState();
     closeBrewTimerSheet(true);
+    if (typeof dismissOnboardStrip === 'function') dismissOnboardStrip();
     setView('all');
     setDetail(norm, true);
     renderList();
@@ -407,13 +443,21 @@ function initBrewTimerUI() {
   });
   $('tm-tab-live')?.addEventListener('click', () => setTimerMode('live'));
   $('tm-tab-quick')?.addEventListener('click', () => setTimerMode('quick'));
+  $('tm-param-summary-btn')?.addEventListener('click', () => {
+    const dr = $('tm-param-drawer');
+    if (dr) _setTimerParamDrawer(dr.hidden);
+  });
   $('tm-bean-select')?.addEventListener('change', () => _syncBeanDefaultsToTimer(true));
   $('tm-dose')?.addEventListener('input', () => {
     if (!timerRunning && !timerStages.length && $('tm-stage-g')) {
       $('tm-stage-g').value = String(_suggestNextStageWater());
     }
+    _updateTimerParamSummary();
+    _renderStageChips();
     _paintTimerRing();
   });
+  $('tm-temp')?.addEventListener('input', _updateTimerParamSummary);
+  $('tm-notes')?.addEventListener('input', _updateTimerParamSummary);
   $('tm-stage-g')?.addEventListener('input', () => _paintTimerRing());
   document.querySelectorAll('.tm-step-btn').forEach(btn => {
     btn.addEventListener('click', () => {

@@ -765,14 +765,13 @@ function renderHeroTaste(data) {
   ];
   host.hidden = false;
   host.replaceChildren();
-  const head = element('div', 'ai-taste-head');
-  head.append(
-    element('span', 'ai-next-label', '尝一口，记下味道'),
-    element('span', 'ai-taste-hint', fb ? '已记为下杯参照' : '点选校准下一杯'),
-  );
-  host.append(head);
+
+  const row = element('div', 'taste-inline-row');
+  row.append(element('span', 'taste-inline-label', '尝一口，记下味道'));
 
   const bar = element('div', 'taste-cal-bar');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', '口味校准');
   for (const o of opts) {
     const active = fb === o.key;
     const btn = element('button', 'taste-cal-btn' + (active ? ' active' : ''));
@@ -782,10 +781,11 @@ function renderHeroTaste(data) {
     btn.addEventListener('click', () => selectTasteFeedback(data.id, active ? '' : o.key, o.label));
     bar.append(btn);
   }
-  host.append(bar);
+  row.append(bar);
+  host.append(row);
 
   const picked = opts.find(o => o.key === fb);
-  if (picked) {
+  if (picked && _tasteChangedBrews.has(data.id)) {
     const panel = element('div', 'taste-cal-panel');
     panel.append(element('p', 'taste-cal-tip', picked.tip));
     host.append(panel);
