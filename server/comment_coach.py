@@ -406,7 +406,7 @@ class CommentCoach:
         try:
             with closing(self.store.connect()) as db:
                 ctx = build_prompt_payload(db, brew_id, include_history=False)
-                crow = db.execute("SELECT parent_id, author, content, image_ext FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
+                crow = db.execute("SELECT parent_id, author, content, image_ext, sensory_json FROM brew_comments WHERE id=?", (comment_id,)).fetchone()
                 if not crow:
                     return
                 parent_id = crow["parent_id"]
@@ -500,10 +500,13 @@ class CommentCoach:
 
             has_img = bool(img_bytes and img_mime)
             needs_guide_gate = bool(has_img and (triage is None or triage.get("needs_pour_guide")))
+            from server import sensory as sensory_mod
+            sens_text = sensory_mod.format_for_coach(sensory_mod.parse_sensory(crow["sensory_json"] if "sensory_json" in crow.keys() else ""))
             payload = {
                 "new_comment": {
                     "author": crow["author"] or "咖友",
-                    "content": crow["content"] or "（仅上传了冲煮相关照片）",
+                    "content": crow["content"] or (f"（感官打卡：{sens_text}）" if sens_text else "（仅上传了冲煮相关照片）"),
+                    "sensory": sens_text,
                     "has_photo": has_img,
                     "in_thread": bool(parent_id),
                 },

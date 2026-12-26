@@ -329,7 +329,7 @@ function warmBeanThumbs() {
 function computeBeansSig() {
   const fSig = typeof getBeanFilterSig === 'function' ? getBeanFilterSig() : '';
   return fSig + '|' + beanList.map(b =>
-    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}`
+    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${b.sensory_summary ? b.sensory_summary.count : 0}`
   ).join(';');
 }
 
@@ -535,6 +535,11 @@ function renderBeans(force = false) {
     info.append(stock);
     head.append(info);
     card.append(head);
+
+    if (b.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
+      const sBlock = buildSensorySummaryBlock(b.sensory_summary, {compact: true, title: '综合五维风味'});
+      if (sBlock) card.append(sBlock);
+    }
 
     if (b.ai_status === 'pending') {
       const p = element('div', 'ai-pending');

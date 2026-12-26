@@ -24,6 +24,7 @@ from server import (
     latte_art,
     manual_brew,
     notebook,
+    sensory,
     spaces,
     usage_ledger,
 )
@@ -979,6 +980,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 'id': brew_id,
                 'comment_count': len(comments),
                 'comments': comments,
+                'sensory_summary': sensory.aggregate_comments(comments),
                 'share_card': sc,
                 'ver': ver,
                 '_versions': store.current_versions(db, space_id=space_id),

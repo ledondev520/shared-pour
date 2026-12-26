@@ -547,13 +547,14 @@ function schedulePoll(delayOverride) {
 }
 
 function finishInitialDeepLink() {
-  if (initialBrewId && current && current.id === initialBrewId && pendingScrollTasting) {
+  if (pendingScrollTasting && current && (!initialBrewId || current.id === initialBrewId)) {
     pendingScrollTasting = false;
+    if (typeof applyBrewRole === 'function') applyBrewRole('taster', false);
     requestAnimationFrame(() => {
       const ts = $('tasting-section');
       if (ts) ts.scrollIntoView({behavior: 'smooth', block: 'start'});
     });
-    toast('已直达这杯冲煮记录，写下你的品鉴感受吧');
+    toast('已进入品鉴页，选风味色、打五维或写下口感吧');
   }
   initialBrewId = null;
 }

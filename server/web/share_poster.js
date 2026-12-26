@@ -516,7 +516,13 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   const hasChipsRow = nextLines.length > 0 && nextChips.length > 0;
   const nextBoxH = nextLines.length ? (58 + nextLines.length * 30 + (hasChipsRow ? 54 : 18)) : 0;
 
+  const sensSummary = (brew.sensory_summary && brew.sensory_summary.radar)
+    ? brew.sensory_summary
+    : ((bInfo && bInfo.sensory_summary && bInfo.sensory_summary.radar) ? bInfo.sensory_summary : null);
+  const sensBoxH = (sensSummary && typeof drawPosterSensoryRadar === 'function') ? 162 : 0;
+
   let bodyH = 22 + 38;
+  if (sensBoxH) bodyH += sensBoxH + 14;
   if (headLines.length) bodyH += headLines.length * 36 + 8;
   if (consLines.length) bodyH += consLines.length * (headLines.length ? 30 : 33) + 16;
   for (const qb of quoteBlocks) bodyH += qb.h + 10;
@@ -676,6 +682,11 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   }
   y += 38;
 
+  if (sensBoxH) {
+    drawPosterSensoryRadar(ctx, IN_X, y, IN_W, sensBoxH, sensSummary, FONT);
+    y += sensBoxH + 14;
+  }
+
   if (headLines.length) {
     ctx.font = `700 26px ${FONT}`;
     ctx.fillStyle = '#1d231b';
@@ -764,10 +775,10 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   const qrSize = 166;
   _drawQr(ctx, qr, IN_X + IN_W - qrSize, footY + 24, qrSize);
   const tx = IN_X, ty = footY + 46;
-  ctx.font = `700 24px ${FONT}`; ctx.fillStyle = '#1f241d'; ctx.fillText('扫码进入这杯记录', tx, ty);
+  ctx.font = `700 24px ${FONT}`; ctx.fillStyle = '#1f241d'; ctx.fillText('扫码进入品鉴页', tx, ty);
   ctx.font = `400 18px ${FONT}`; ctx.fillStyle = '#5a6355';
-  ctx.fillText('长按识别二维码，查看完整冲煮曲线与建议', tx, ty + 38);
-  ctx.fillText('写下你的品鉴感受或拍粉层，一起调优下一壶', tx, ty + 68);
+  ctx.fillText('长按识别二维码，选风味颜色、打五维雷达', tx, ty + 38);
+  ctx.fillText('写一两句口感或拍粉床，一起调优下一壶', tx, ty + 68);
   ctx.font = `500 15px ${FONT}`; ctx.fillStyle = '#8b9484';
   ctx.fillText(location.host + location.pathname.replace(/\/$/, ''), tx, ty + 112);
 

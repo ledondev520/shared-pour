@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import time
 
-from server import ai_review, beans, cache_media, decisions, latte_art, spaces, usage_ledger
+from server import ai_review, beans, cache_media, decisions, latte_art, sensory, spaces, usage_ledger
 
 _UNSET = object()
 
@@ -259,6 +259,7 @@ def initialize(db):
     usage_ledger.initialize_table(db)
     latte_art.initialize(db)
     spaces.initialize(db)
+    sensory.initialize(db)
     with db:
         index_samples(db)
 
@@ -729,6 +730,7 @@ def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> 
         'is_mine': bool(client_id and rcid and rcid == client_id),
         'taste_tag': ttag, 'taste_label': decisions.TASTE_LABELS.get(ttag, ''),
         'grind_eval': (r['grind_eval'] or '') if 'grind_eval' in r.keys() else '',
+        'sensory': sensory.parse_sensory(r['sensory_json']) if 'sensory_json' in r.keys() else None,
         'has_image': bool(img_ext),
         'image_url': f"./api/comments/{r['id']}/image?v={img_v}" if img_ext else None,
         'image_thumb_url': f"./api/comments/{r['id']}/image?w=240&v={img_v}" if img_ext else None,
@@ -744,7 +746,7 @@ def list_comments(db, brew_id, client_id: str = '', db_path: str | None = None):
     media_dir = (Path(db_path).parent / 'comments') if db_path else None
     rows = db.execute(
         'SELECT id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
-        'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval '
+        'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval, sensory_json '
         'FROM brew_comments WHERE brew_id=? ORDER BY id ASC',
         (brew_id,),
     )
@@ -768,8 +770,10 @@ def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_i
         raw_img, ext = beans.optimize_image_bytes(
             raw_img, ext, target_ext=('jpg' if ext == 'jpg' else 'webp'), max_side=1200, quality=80,
         )
-    if len(author) > 30 or len(content) > 500 or (not content and not raw_img):
-        raise ValueError('请填写品鉴感受或上传粉层照片')
+    clean_sens = sensory.clean_sensory(payload.get('sensory'))
+    sens_json = sensory.serialize_sensory(clean_sens)
+    if len(author) > 30 or len(content) > 500 or (not content and not raw_img and not clean_sens):
+        raise ValueError('请点选风味评分、写品鉴感受或上传粉层照片')
     parent_id = payload.get('parent_id')
     if parent_id is not None:
         if type(parent_id) is not int or parent_id <= 0:
@@ -782,14 +786,14 @@ def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_i
     cid = (client_id or '').strip()
     with db:
         cur = db.execute(
-            'INSERT INTO brew_comments(brew_id, parent_id, author, client_id, content, created_ms, image_ext) VALUES (?,?,?,?,?,?,?)',
-            (brew_id, parent_id, author, cid, content, now, ext),
+            'INSERT INTO brew_comments(brew_id, parent_id, author, client_id, content, created_ms, image_ext, sensory_json) VALUES (?,?,?,?,?,?,?,?)',
+            (brew_id, parent_id, author, cid, content, now, ext, sens_json),
         )
         comment_id = cur.lastrowid
     if raw_img and db_path:
         from server import comment_coach
         comment_coach.save_comment_media(db_path, comment_id, raw_img, ext)
-    return {'id': comment_id, 'brew_id': brew_id, 'parent_id': parent_id, 'author': author, 'content': content, 'created_ms': now, 'has_image': bool(raw_img)}
+    return {'id': comment_id, 'brew_id': brew_id, 'parent_id': parent_id, 'author': author, 'content': content, 'created_ms': now, 'has_image': bool(raw_img), 'sensory': clean_sens}
 
 
 def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, client_id: str = '', is_owner: bool = True):
@@ -932,7 +936,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
     rq = ','.join('?' * len(rows))
     for cr in db.execute(
         f'SELECT brew_id, id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
-        f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval '
+        f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval, sensory_json '
         f'FROM brew_comments WHERE brew_id IN ({rq}) ORDER BY id ASC',
         tuple(rows.keys()),
     ):
@@ -973,6 +977,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
         else:
             b['points'] = pts
         b['comments'] = comments
+        b['sensory_summary'] = sensory.aggregate_comments(comments)
         b['ai_review'] = review
         b['ai_enabled'] = ai_enabled
         b['share_card'] = sc
@@ -1041,7 +1046,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 
                COALESCE(ROUND(SUM(COALESCE(dose_g, 0) + COALESCE(temp_c, 0)), 1), 0) AS param_sig
         FROM brews WHERE space_id=?
     ''', (sid,)).fetchone()
-    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(c.id), 0) AS mx, COALESCE(MAX(c.ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(c.author)), 0) AS asig, COALESCE(SUM(CASE WHEN c.ai_reply_status='pending' OR c.guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=?", (sid,)).fetchone()
+    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(c.id), 0) AS mx, COALESCE(MAX(c.ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(c.author) + LENGTH(c.sensory_json)), 0) AS asig, COALESCE(SUM(CASE WHEN c.ai_reply_status='pending' OR c.guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=?", (sid,)).fetchone()
     r_agg = db.execute("SELECT COALESCE(MAX(r.updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN r.status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews r JOIN brews b ON b.id=r.brew_id WHERE b.space_id=?", (sid,)).fetchone()
     b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans WHERE space_id=?", (sid,)).fetchone()
     l_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(liked), 0) AS lk, COALESCE(SUM(CASE WHEN ai_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM latte_arts WHERE space_id=?", (sid,)).fetchone()

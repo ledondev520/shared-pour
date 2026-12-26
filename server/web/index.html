@@ -217,7 +217,7 @@
 
           <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
             <form id="notes-form" class="params-form">
-              <div class="params-top-row">
+              <div class="params-row-1">
                 <label class="param-bean">
                   <span class="param-lbl">豆子</span>
                   <select id="bean-select"><option value="">不关联豆库</option></select>
@@ -226,35 +226,44 @@
                   <span class="param-lbl">粉量 / g</span>
                   <input id="dose" type="number" inputmode="decimal" min="0.1" max="200" step="0.1" placeholder="15">
                 </label>
+              </div>
+
+              <div class="params-row-2">
                 <label class="param-grind">
                   <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
                   <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动填入，也可手填">
                 </label>
-              </div>
-
-              <div class="temp-wheel-box">
-                <div class="temp-wheel-head">
+                <div class="temp-dial-field">
                   <span class="param-lbl">水温</span>
-                  <span class="temp-wheel-val-wrap">
-                    <strong id="temp-wheel-val">92°C</strong>
-                    <span id="save-state" class="save-state-pill" role="status"></span>
-                  </span>
-                </div>
-                <div class="temp-wheel-shell">
-                  <button id="temp-dec-btn" class="icon-btn tw-nudge" type="button" aria-label="降低1度">−</button>
-                  <div class="temp-wheel-viewport">
-                    <div class="temp-wheel-reticle" aria-hidden="true"></div>
-                    <div id="temp-wheel-track" class="temp-wheel-track" role="listbox" aria-label="水温选择"></div>
+                  <div class="temp-dial-capsule">
+                    <button id="temp-dec-btn" class="icon-btn td-nudge" type="button" aria-label="降低1度">−</button>
+                    <div id="temp-wheel-track" class="temp-dial-knob" role="slider" tabindex="0" aria-label="水温轮盘" aria-valuemin="80" aria-valuemax="100" aria-valuenow="92" title="左右拖动或滚轮旋转调温">
+                      <svg id="temp-dial-svg" class="temp-dial-svg" viewBox="0 0 46 46" aria-hidden="true">
+                        <path class="td-track" d="M 10.3 35.7 A 18 18 0 1 1 35.7 35.7"/>
+                        <path id="temp-dial-arc" class="td-arc" d="M 10.3 35.7 A 18 18 0 0 1 28.5 5.8"/>
+                        <circle id="temp-dial-dot" class="td-dot" cx="28.5" cy="5.8" r="3"/>
+                      </svg>
+                      <strong id="temp-wheel-val" class="td-val">92°</strong>
+                    </div>
+                    <button id="temp-inc-btn" class="icon-btn td-nudge" type="button" aria-label="升高1度">+</button>
                   </div>
-                  <button id="temp-inc-btn" class="icon-btn tw-nudge" type="button" aria-label="升高1度">+</button>
+                  <input id="temp" type="hidden" value="92">
                 </div>
-                <input id="temp" type="hidden" value="92">
               </div>
 
-              <div class="params-foot-row">
+              <div class="params-bar-foot">
+                <button id="notes-toggle-btn" class="notes-toggle-btn" type="button" aria-expanded="false" aria-controls="notes-drawer">
+                  <span id="notes-toggle-label">+ 备注</span>
+                </button>
+                <div class="params-bar-actions">
+                  <span id="save-state" class="save-state-pill" role="status"></span>
+                  <button id="save" type="submit" class="quiet-btn param-save-btn">保存</button>
+                  <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
+                </div>
+              </div>
+
+              <div id="notes-drawer" class="notes-drawer" hidden>
                 <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注：滤杯、注水手法等" aria-label="冲煮备注">
-                <button id="save" type="submit" class="quiet-btn param-save-btn">保存</button>
-                <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
               </div>
             </form>
           </section>
@@ -352,11 +361,12 @@
                 </div>
                 <span id="comment-count" class="count-pill">0</span>
               </div>
-              <div id="comment-list" class="comment-list"></div>
+              <div id="brew-sensory-summary" class="sensory-summary" hidden></div>
               <form id="comment-form" class="comment-form">
+                <div id="sensory-composer" class="sensory-composer"></div>
                 <input id="comment-file" type="file" accept="image/*" hidden>
                 <div class="comment-row">
-                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写口感，或拍粉床图让 Leon 直指优化点..." aria-label="品鉴感受">
+                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写一两句口感，或拍粉床图（已选风味也可直接发）" aria-label="品鉴感受">
                   <button id="comment-photo-btn" class="icon-btn photo-btn" type="button" aria-label="上传照片" title="拍粉床、滤杯或器具让 Leon 直指问题并画方向图">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                   </button>
@@ -372,6 +382,7 @@
                   </button>
                 </div>
               </form>
+              <div id="comment-list" class="comment-list"></div>
             </section>
           </div>
         </article>

@@ -26,7 +26,7 @@ let activeThreadReply = {brewId: null, parentId: null, draft: '', photo: null};
 const expandedThreads = new Set();
 const _initParams = new URLSearchParams(location.search);
 let initialBrewId = Number(_initParams.get('brew')) > 0 ? Number(_initParams.get('brew')) : null;
-let pendingScrollTasting = location.hash === '#tasting';
+let pendingScrollTasting = location.hash === '#tasting' || _initParams.get('view') === 'tasting';
 const mobileMq = window.matchMedia('(max-width: 760px)');
 let lastDeskListSig = '', lastSheetListSig = '', lastCommentsSig = '';
 let lastDeskSelectedId = null, lastSheetSelectedId = null;
@@ -290,8 +290,8 @@ $('onboard-space-btn')?.addEventListener('click', () => { if (typeof _handleSpac
 $('onboard-close-btn')?.addEventListener('click', dismissOnboardStrip);
 if ($('hero-tasting-btn')) {
   $('hero-tasting-btn').addEventListener('click', () => {
-    $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
-    setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+    if (typeof applyBrewRole === 'function') applyBrewRole('taster', true);
+    requestAnimationFrame(() => $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
   });
 }
 
@@ -516,6 +516,7 @@ function mergeLiteCommentsResponse(id, res) {
     ...target,
     comments: Array.isArray(res.comments) ? res.comments : target.comments,
     comment_count: res.comment_count != null ? res.comment_count : (Array.isArray(res.comments) ? res.comments.length : target.comment_count),
+    sensory_summary: res.sensory_summary !== undefined ? res.sensory_summary : target.sensory_summary,
     share_card: res.share_card !== undefined ? res.share_card : target.share_card,
     ver: res.ver || target.ver,
   };
@@ -549,7 +550,7 @@ async function deleteBrewComment(commentId, replyCount) {
     const merged = mergeLiteCommentsResponse(id, raw);
     if (merged) {
       if (!detailIsPending(merged)) cacheDetail(merged, true);
-      if (current && current.id === id) { current = merged; lastCommentsSig = ''; renderComments(current.comments); updateAiRerunStale(current); }
+      if (current && current.id === id) { current = merged; lastCommentsSig = ''; renderComments(current.comments); if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(current.sensory_summary); updateAiRerunStale(current); }
       brews = brews.map(b => b.id === id ? {...b, comment_count: merged.comment_count, ver: merged.ver || b.ver} : b);
       renderList(); persistCurrentSnapshot();
     }
@@ -579,6 +580,7 @@ function appendCommentBody(box, c, replyCount = 0) {
   }
   meta.append(authorWrap, rightMeta);
   box.append(meta);
+  if (c.sensory && typeof appendCommentSensory === 'function') appendCommentSensory(box, c.sensory);
   if (c.content) box.append(element('p', 'comment-body', c.content));
   const pair = {
     url: c.guide_url || c.image_url,
@@ -628,16 +630,17 @@ function appendCommentBody(box, c, replyCount = 0) {
   }
 }
 
-async function postOptimisticComment({parentId = null, content, photo, btn, onClear, onRestore, okToast, pendingToast}) {
+async function postOptimisticComment({parentId = null, content, photo, sensory = null, btn, onClear, onRestore, okToast, pendingToast}) {
   if (!current || current._partial) return;
   const id = current.id, author = guestInfo.custom ? guestInfo.name : '';
   const payload = parentId ? {parent_id: parentId, author, content} : {author, content};
   if (photo) payload.image_data = photo;
+  if (sensory) payload.sensory = sensory;
   const prevComments = [...(current.comments || [])];
   const prevIds = new Set(prevComments.map(c => c.id));
   const tempId = -Date.now();
   const optimistic = {
-    id: tempId, parent_id: parentId, author: guestInfo.name || guestName, content,
+    id: tempId, parent_id: parentId, author: guestInfo.name || guestName, content, sensory,
     created_ms: Date.now(), is_mine: true, has_image: Boolean(photo),
     image_url: photo || null, image_thumb_url: photo || null,
     ai_reply: '', ai_reply_status: current.ai_enabled ? 'pending' : 'idle',
@@ -659,8 +662,11 @@ async function postOptimisticComment({parentId = null, content, photo, btn, onCl
       if (detailIsPending(merged)) { lruSetDetail(id, merged); pollDelayMs = 1200; resumeDelay = 350; }
       else cacheDetail(merged, true);
       if (current && current.id === id) {
-        current = merged; lastCommentsSig = ''; renderComments(current.comments); updateAiRerunStale(current);
+        current = merged; lastCommentsSig = ''; renderComments(current.comments);
+        if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(current.sensory_summary);
+        updateAiRerunStale(current);
       }
+      if (sensory) { lastVersions.beans = ''; if (typeof markBeansDirty === 'function') markBeansDirty(); if (resumeDelay == null) resumeDelay = 120; }
       brews = brews.map(b => b.id === id ? {...b, comment_count: merged.comment_count, ver: merged.ver || b.ver} : b);
       renderList(); persistCurrentSnapshot();
       toast(detailIsPending(merged) ? pendingToast : okToast);
@@ -698,7 +704,7 @@ function computeCommentsSig(items) {
   const openKey = `${activeThreadReply.brewId || 0}:${activeThreadReply.parentId || 0}`;
   const expKey = [...expandedThreads].sort((a, b) => a - b).join(',');
   return `${current?.id || 0}|${guestName}|${openKey}|${expKey}|` + items.map(c =>
-    `${c.id}:${c.parent_id || 0}:${c.author}:${c.content}:${c.taste_label || ''}:${c.ai_reply_status}:${(c.ai_reply || '').length}:${c.guide_status}:${c.guide_url || ''}:${c.image_thumb_url || c.image_url || ''}:${c._optimistic ? 1 : 0}`
+    `${c.id}:${c.parent_id || 0}:${c.author}:${c.content}:${c.taste_label || ''}:${c.sensory ? 1 : 0}:${c.ai_reply_status}:${(c.ai_reply || '').length}:${c.guide_status}:${c.guide_url || ''}:${c.image_thumb_url || c.image_url || ''}:${c._optimistic ? 1 : 0}`
   ).join(';');
 }
 
@@ -852,9 +858,11 @@ function setDetail(data, reset) {
     if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
     if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
     $('notes').value = data.notes || '';
+    if (typeof syncNotesFoldUI === 'function') syncNotesFoldUI(data.notes || '', false);
     if ($('save-state')) $('save-state').textContent = '';
   }
   renderReview(data);
+  if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(data.sensory_summary);
   renderComments(data.comments, Boolean(reset));
   const max = Math.max(.1, data.duration_ms / 1000);
   $('timeline').max = max;
@@ -910,20 +918,22 @@ $('comment-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (!current || current._partial) return;
   const content = $('comment-content').value.trim(), photo = pendingCommentPhoto;
-  if (!content && !photo) { toast('写一句感受或传一张照片'); return; }
+  const sensory = typeof getDraftSensory === 'function' ? getDraftSensory() : null;
+  if (!content && !photo && !sensory) { toast('点选风味色、五维评分、写口感或传照片均可提交'); return; }
   await postOptimisticComment({
-    parentId: null, content, photo, btn: $('comment-submit'),
-    onClear: () => { $('comment-content').value = ''; clearCommentPhoto(); },
+    parentId: null, content, photo, sensory, btn: $('comment-submit'),
+    onClear: () => { $('comment-content').value = ''; clearCommentPhoto(); if (typeof resetSensoryComposer === 'function') resetSensoryComposer(); },
     onRestore: () => {
       if (!$('comment-content').value) $('comment-content').value = content;
+      if (sensory && typeof restoreDraftSensory === 'function') restoreDraftSensory(sensory);
       if (photo && !pendingCommentPhoto) {
         pendingCommentPhoto = photo; $('comment-preview-img').src = photo;
         $('comment-preview-img').hidden = false; $('comment-preview').hidden = false;
         $('comment-photo-btn').classList.add('has-photo');
       }
     },
-    okToast: '已记录品鉴感受',
-    pendingToast: photo ? '照片已上传，Leon 正在看粉层并画方向图...' : '已记录感受，Leon 正在回复...',
+    okToast: '已记录风味品鉴',
+    pendingToast: photo ? '照片已上传，Leon 正在看粉层并画方向图...' : '已记录品鉴，Leon 正在回复...',
   });
 });
 

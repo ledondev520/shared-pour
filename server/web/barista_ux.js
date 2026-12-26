@@ -14,14 +14,15 @@ const PINYIN_ANCHORS = [
 const TEMP_WHEEL_MIN = 80;
 const TEMP_WHEEL_MAX = 100;
 const TEMP_WHEEL_DEFAULT = 92;
-const TEMP_ITEM_W = 42;
 
 const STATION_MODE_KEY = 'coffee_station_mode_v1:' + (typeof _SPACE_SCOPE !== 'undefined' ? _SPACE_SCOPE : '/');
 const BREW_ROLE_KEY = 'coffee_brew_role_v1';
 
 let brewRole = (() => {
-  try { return localStorage.getItem(BREW_ROLE_KEY) === 'taster' ? 'taster' : 'barista'; }
-  catch { return 'barista'; }
+  try {
+    if (location.hash === '#tasting' || new URLSearchParams(location.search).get('view') === 'tasting') return 'taster';
+    return localStorage.getItem(BREW_ROLE_KEY) === 'taster' ? 'taster' : 'barista';
+  } catch { return 'barista'; }
 })();
 let stationModePref = (() => {
   try { return localStorage.getItem(STATION_MODE_KEY) || 'auto'; }
@@ -32,8 +33,6 @@ let beanSearchQuery = '';
 let beanFilterMode = 'available';
 let beanSortMode = 'pinyin';
 let _tempWheelVal = TEMP_WHEEL_DEFAULT;
-let _tempWheelSyncing = false;
-let _tempWheelScrollTimer = 0;
 
 function pinyinInitial(str) {
   const s = String(str || '').trim();
@@ -151,89 +150,114 @@ function applyBrewRole(nextRole, persist = true) {
     }
   }
   if ($('brew-role-bar')) $('brew-role-bar').hidden = readOnly;
-  if (role === 'barista' && $('temp-wheel-track')) {
-    requestAnimationFrame(() => _scrollWheelToVal(_tempWheelVal, false));
-  }
+  if (role === 'barista') _paintTempDial(_tempWheelVal);
 }
 
-/* --- 80–100°C Tactile Temperature Scroll Wheel (82–99°C Highlighted, Default 92°C) --- */
-function _scrollWheelToVal(val, smooth) {
-  const track = $('temp-wheel-track');
-  if (!track) return;
-  const clamped = Math.max(TEMP_WHEEL_MIN, Math.min(TEMP_WHEEL_MAX, Math.round(Number(val) || TEMP_WHEEL_DEFAULT)));
-  const idx = clamped - TEMP_WHEEL_MIN;
-  const targetLeft = idx * TEMP_ITEM_W;
-  _tempWheelSyncing = true;
-  track.scrollTo({left: targetLeft, behavior: smooth ? 'smooth' : 'auto'});
-  clearTimeout(_tempWheelScrollTimer);
-  _tempWheelScrollTimer = setTimeout(() => { _tempWheelSyncing = false; }, smooth ? 260 : 60);
+/* --- 80–100°C Compact Rotary Temperature Dial (Default 92°C) --- */
+const _DIAL_CX = 23, _DIAL_CY = 23, _DIAL_R = 18;
+const _DIAL_START_DEG = 135, _DIAL_SWEEP_DEG = 270;
+
+function _dialPolar(deg) {
+  const rad = (deg * Math.PI) / 180;
+  return [_DIAL_CX + _DIAL_R * Math.cos(rad), _DIAL_CY + _DIAL_R * Math.sin(rad)];
 }
 
-function _paintTempWheelActive(val) {
-  const track = $('temp-wheel-track');
-  if (!track) return;
+function _paintTempDial(val) {
   const clamped = Math.max(TEMP_WHEEL_MIN, Math.min(TEMP_WHEEL_MAX, Math.round(Number(val) || TEMP_WHEEL_DEFAULT)));
   _tempWheelVal = clamped;
-  if ($('temp-wheel-val')) $('temp-wheel-val').textContent = `${clamped}°C`;
+  if ($('temp-wheel-val')) $('temp-wheel-val').textContent = `${clamped}°`;
   if ($('temp')) $('temp').value = String(clamped);
-  track.querySelectorAll('.tw-item').forEach(el => {
-    const n = Number(el.dataset.temp);
-    const dist = Math.abs(n - clamped);
-    el.classList.toggle('active', dist === 0);
-    el.classList.toggle('near', dist === 1);
-    el.setAttribute('aria-selected', String(dist === 0));
-  });
+  const knob = $('temp-wheel-track');
+  if (knob) knob.setAttribute('aria-valuenow', String(clamped));
+  const frac = (clamped - TEMP_WHEEL_MIN) / (TEMP_WHEEL_MAX - TEMP_WHEEL_MIN);
+  const sweep = Math.max(2, frac * _DIAL_SWEEP_DEG);
+  const endDeg = _DIAL_START_DEG + sweep;
+  const [sx, sy] = _dialPolar(_DIAL_START_DEG);
+  const [ex, ey] = _dialPolar(endDeg);
+  const large = sweep > 180 ? 1 : 0;
+  const arc = $('temp-dial-arc');
+  if (arc) arc.setAttribute('d', `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${_DIAL_R} ${_DIAL_R} 0 ${large} 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+  const dot = $('temp-dial-dot');
+  if (dot) {
+    dot.setAttribute('cx', ex.toFixed(1));
+    dot.setAttribute('cy', ey.toFixed(1));
+  }
 }
 
 function setTempWheelValue(rawVal, opts = {}) {
   const hasVal = rawVal != null && rawVal !== '' && Number.isFinite(Number(rawVal));
   const v = hasVal ? Math.max(TEMP_WHEEL_MIN, Math.min(TEMP_WHEEL_MAX, Math.round(Number(rawVal)))) : TEMP_WHEEL_DEFAULT;
-  _paintTempWheelActive(v);
-  _scrollWheelToVal(v, Boolean(opts.smooth));
+  _paintTempDial(v);
   if (opts.notify && typeof onQuickParamChanged === 'function') onQuickParamChanged('temp');
 }
 
+function syncNotesFoldUI(notesText, forceOpen) {
+  const drawer = $('notes-drawer');
+  const btn = $('notes-toggle-btn');
+  const lbl = $('notes-toggle-label');
+  if (!drawer || !btn || !lbl) return;
+  const txt = String(notesText || '').trim();
+  if (typeof forceOpen === 'boolean') drawer.hidden = !forceOpen;
+  btn.setAttribute('aria-expanded', String(!drawer.hidden));
+  btn.classList.toggle('has-note', Boolean(txt));
+  if (!drawer.hidden) lbl.textContent = '收起备注';
+  else lbl.textContent = txt ? `备注 · ${txt.slice(0, 14)}${txt.length > 14 ? '…' : ''}` : '+ 备注';
+}
+
 function initTempWheel() {
-  const track = $('temp-wheel-track');
-  if (!track || track.dataset.built === '1') return;
-  track.dataset.built = '1';
-  const frag = document.createDocumentFragment();
-  for (let t = TEMP_WHEEL_MIN; t <= TEMP_WHEEL_MAX; t++) {
-    const btn = element('button', 'tw-item' + (t >= 82 && t <= 99 ? ' core' : ' edge'));
-    btn.type = 'button';
-    btn.dataset.temp = String(t);
-    btn.setAttribute('role', 'option');
-    btn.append(element('span', 'tw-num', String(t)), element('i', 'tw-tick'));
-    btn.addEventListener('click', () => {
-      setTempWheelValue(t, {smooth: true, notify: true});
-    });
-    frag.append(btn);
-  }
-  track.replaceChildren(frag);
+  const knob = $('temp-wheel-track');
+  if (!knob || knob.dataset.built === '1') return;
+  knob.dataset.built = '1';
 
-  let snapTimer = 0;
-  track.addEventListener('scroll', () => {
-    if (_tempWheelSyncing) return;
-    const idx = Math.max(0, Math.min(TEMP_WHEEL_MAX - TEMP_WHEEL_MIN, Math.round(track.scrollLeft / TEMP_ITEM_W)));
-    const nextVal = TEMP_WHEEL_MIN + idx;
-    if (nextVal !== _tempWheelVal) _paintTempWheelActive(nextVal);
-    clearTimeout(snapTimer);
-    snapTimer = setTimeout(() => {
-      if (typeof onQuickParamChanged === 'function') onQuickParamChanged('temp');
-    }, 180);
-  }, {passive: true});
+  let dragStartX = 0, dragStartY = 0, dragStartVal = TEMP_WHEEL_DEFAULT, dragging = false;
+  knob.addEventListener('pointerdown', e => {
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragStartVal = _tempWheelVal;
+    knob.classList.add('dragging');
+    try { knob.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault();
+  });
+  knob.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const dx = (e.clientX - dragStartX) - (e.clientY - dragStartY) * 0.5;
+    const next = Math.max(TEMP_WHEEL_MIN, Math.min(TEMP_WHEEL_MAX, Math.round(dragStartVal + dx / 10)));
+    if (next !== _tempWheelVal) _paintTempDial(next);
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    knob.classList.remove('dragging');
+    if (_tempWheelVal !== dragStartVal && typeof onQuickParamChanged === 'function') onQuickParamChanged('temp');
+  };
+  knob.addEventListener('pointerup', endDrag);
+  knob.addEventListener('pointercancel', endDrag);
 
-  track.addEventListener('wheel', e => {
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      e.preventDefault();
-      const dir = e.deltaY > 0 ? 1 : -1;
-      setTempWheelValue(_tempWheelVal + dir, {smooth: true, notify: true});
-    }
+  knob.addEventListener('wheel', e => {
+    e.preventDefault();
+    const dir = (e.deltaY || e.deltaX) > 0 ? -1 : 1;
+    setTempWheelValue(_tempWheelVal + dir, {notify: true});
   }, {passive: false});
 
-  $('temp-dec-btn')?.addEventListener('click', () => setTempWheelValue(_tempWheelVal - 1, {smooth: true, notify: true}));
-  $('temp-inc-btn')?.addEventListener('click', () => setTempWheelValue(_tempWheelVal + 1, {smooth: true, notify: true}));
-  setTempWheelValue(TEMP_WHEEL_DEFAULT, {smooth: false, notify: false});
+  knob.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setTempWheelValue(_tempWheelVal + 1, {notify: true}); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setTempWheelValue(_tempWheelVal - 1, {notify: true}); }
+  });
+
+  $('temp-dec-btn')?.addEventListener('click', () => setTempWheelValue(_tempWheelVal - 1, {notify: true}));
+  $('temp-inc-btn')?.addEventListener('click', () => setTempWheelValue(_tempWheelVal + 1, {notify: true}));
+
+  $('notes-toggle-btn')?.addEventListener('click', () => {
+    const drawer = $('notes-drawer');
+    if (!drawer) return;
+    const nextOpen = drawer.hidden;
+    syncNotesFoldUI($('notes')?.value || '', nextOpen);
+    if (nextOpen) setTimeout(() => $('notes')?.focus({preventScroll: true}), 30);
+  });
+  $('notes')?.addEventListener('input', () => syncNotesFoldUI($('notes')?.value || ''));
+
+  setTempWheelValue(TEMP_WHEEL_DEFAULT, {notify: false});
 }
 
 /* --- Bean Library Search, Filter & Pinyin Sort --- */
