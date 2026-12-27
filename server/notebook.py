@@ -851,7 +851,10 @@ def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, 
     row = db.execute('SELECT id, parent_id, client_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
     if not row:
         raise LookupError('comment not found')
-    if not is_owner and (not client_id or row['client_id'] != client_id):
+    if int(space_id) == 0:
+        if not is_owner:
+            raise spaces.SpaceForbiddenError('仅吧主可以删除留言')
+    elif not is_owner and (not client_id or row['client_id'] != client_id):
         raise spaces.SpaceForbiddenError('仅吧主或留言本人可以删除')
     ids = [int(row['id'])]
     if row['parent_id'] is None:

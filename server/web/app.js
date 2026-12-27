@@ -10,8 +10,10 @@ function rememberMyComment(id) {
 }
 function canDeleteComment(c) {
   if (!c || c._optimistic) return false;
+  if (typeof currentSpace !== 'undefined' && currentSpace?.is_main) {
+    return Boolean(!currentSpace.has_lock || currentSpace.is_owner);
+  }
   if (c.is_mine || myCommentIds.has(c.id)) return true;
-  if (typeof isOwnerLocked === 'function' && isOwnerLocked()) return false;
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return false;
   const saved = (localStorage.getItem(AUTHOR_KEY) || '').trim();
   const mine = new Set([guestInfo.name, saved, guestName].filter(Boolean));

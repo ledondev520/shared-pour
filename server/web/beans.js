@@ -369,7 +369,8 @@ function closeBeanSheet() {
   editingBean = null;
 }
 function openBeanSheet(bean, field) {
-  if (typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
+  if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
+  if (field === 'weight_g' && typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
   const isDate = field === 'roast_date';
   const input = $(isDate ? 'roast-date-input' : 'weight-input');
   const other = $(isDate ? 'weight-input' : 'roast-date-input');

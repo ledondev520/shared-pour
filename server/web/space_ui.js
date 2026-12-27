@@ -57,9 +57,14 @@ function applySpaceStatus(status) {
   const isPersonal = Boolean(sp && !sp.is_main);
   const ownerLocked = Boolean(sp && !sp.is_owner);
   const readOnly = Boolean(sp && !sp.is_owner && !sp.is_main);
+  const prevOwnerLocked = document.body.classList.contains('owner-locked');
+  document.body.classList.toggle('space-main', Boolean(sp && sp.is_main));
   document.body.classList.toggle('space-personal', isPersonal);
   document.body.classList.toggle('space-readonly', readOnly);
   document.body.classList.toggle('owner-locked', ownerLocked);
+  if (prevOwnerLocked !== ownerLocked && typeof renderComments === 'function' && typeof current !== 'undefined' && current) {
+    renderComments(current.comments, true);
+  }
   if ($('role-tab-barista')) {
     $('role-tab-barista').textContent = readOnly ? '冲煮复盘' : '调参复盘';
   }
@@ -323,6 +328,7 @@ async function _submitMainLock(e) {
     closeMainLockSheet();
     toast('已开启管理');
     if (typeof drawChart === 'function') drawChart(false);
+    if (typeof renderComments === 'function' && typeof current !== 'undefined' && current) renderComments(current.comments, true);
     if (typeof renderBeans === 'function') renderBeans(true);
     if (typeof renderLatteWall === 'function') renderLatteWall(true);
     await forceRefresh();
@@ -346,6 +352,7 @@ async function _exitMainLock() {
     closeMainLockSheet();
     toast('已退出管理');
     if (typeof drawChart === 'function') drawChart(false);
+    if (typeof renderComments === 'function' && typeof current !== 'undefined' && current) renderComments(current.comments, true);
     if (typeof renderBeans === 'function') renderBeans(true);
     if (typeof renderLatteWall === 'function') renderLatteWall(true);
     await forceRefresh();

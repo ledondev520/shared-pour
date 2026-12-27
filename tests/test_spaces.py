@@ -302,17 +302,19 @@ class MultiSpaceTests(unittest.TestCase):
                 self.assertTrue(st_v["space"]["has_lock"])
                 self.assertFalse(st_v["space"]["is_owner"])
 
-                # Visitor CANNOT mutate bean stock/catalog or delete brews/latte (403)
+                # Visitor CANNOT adjust bean stock ceiling (weight_g) or delete records (403)
                 st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}", {"weight_g": 999}, headers=guest)
-                self.assertEqual(st, 403)
-                st, _, _ = self._req(port, "POST", "/api/beans", {"name": "偷加豆"}, headers=guest)
-                self.assertEqual(st, 403)
-                st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}/activate", {}, headers=guest)
                 self.assertEqual(st, 403)
                 st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/delete", {}, headers=guest)
                 self.assertEqual(st, 403)
 
-                # Visitor CAN tune brew params, log manual cups, upload latte art, like, and comment (200)
+                # Visitor CAN add/activate/edit non-stock bean fields, tune brew params, upload latte, like, and comment (200)
+                st, b1, _ = self._req(port, "POST", "/api/beans", {"name": "新豆子", "analyze": False}, headers=guest)
+                self.assertEqual(st, 200)
+                st, _, _ = self._req(port, "POST", f"/api/beans/{b1['id']}/activate", {}, headers=guest)
+                self.assertEqual(st, 200)
+                st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}", {"roast_date": "2026-12-01"}, headers=guest)
+                self.assertEqual(st, 200)
                 st, tuned, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"dose_g": 16, "temp_c": 93, "grind_eval": "中细"}, headers=guest)
                 self.assertEqual(st, 200)
                 self.assertEqual(tuned["dose_g"], 16)
@@ -324,10 +326,14 @@ class MultiSpaceTests(unittest.TestCase):
 
                 st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"liked": True, "taste_feedback": "balanced"}, headers=guest)
                 self.assertEqual(st, 200)
-                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/comments", {
+                st, cmt_g, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/comments", {
                     "author": "朋友", "content": "好喝", "sensory": {"radar": {"aroma": 5}},
                 }, headers=guest)
                 self.assertEqual(st, 200)
+                # Deleting any comment on locked main bar requires owner passcode (403)
+                g_cid = cmt_g["comments"][-1]["id"]
+                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/comments/{g_cid}/delete", {}, headers=guest)
+                self.assertEqual(st, 403)
 
                 # Wrong passcode rejected with 403
                 st, _, _ = self._req(port, "POST", "/api/space/unlock", {"passcode": "0000"}, headers=guest)

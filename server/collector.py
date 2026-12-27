@@ -931,7 +931,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 return
 
             if route == '/api/beans/advisor':
-                spaces.require_owner(sid, is_owner, '仅吧主可以刷新豆库管家建议')
+                spaces.require_operator(sid, is_owner, '仅吧主可以刷新豆库管家建议')
                 if not reviewer or not reviewer.enabled:
                     self.reply(503, {'error': 'AI 管家尚未启用'})
                     return

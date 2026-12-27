@@ -572,7 +572,7 @@ function buildLatteCard(a, isFeatured, inModal = false) {
     reBtn.addEventListener('click', () => triggerLatteReview(a));
     acts.append(reBtn);
   }
-  if (a.is_mine || a.author === guestInfo.name || a.author === guestName) {
+  if (a.is_mine || a.author === guestInfo.name || a.author === guestName || (typeof currentSpace !== 'undefined' && currentSpace?.is_owner)) {
     const delBtn = element('button', 'icon-btn latte-act-btn danger owner-only admin-only');
     delBtn.type = 'button';
     delBtn.setAttribute('aria-label', '删除拉花作品');

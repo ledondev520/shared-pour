@@ -727,7 +727,7 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
     """Dispatch POST /api/beans* mutations with space isolation & owner checks."""
     sid = int(space_id)
     if route == "/api/beans":
-        spaces.require_owner(sid, is_owner, "仅吧主可以添加豆子")
+        spaces.require_operator(sid, is_owner, "仅吧主可以添加豆子")
         with closing(store.connect()) as db:
             bean, has_img = create_bean(db, store.path, body, space_id=sid)
         store.bump()
@@ -747,7 +747,9 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
 
     m = RE_BEAN_ID.fullmatch(route)
     if m:
-        spaces.require_owner(sid, is_owner, "仅吧主可以编辑豆子")
+        spaces.require_operator(sid, is_owner, "仅吧主可以编辑豆子")
+        if isinstance(body, dict) and "weight_g" in body:
+            spaces.require_owner(sid, is_owner, "仅吧主可以调整豆库库存上限")
         bean_id = int(m.group(1))
         with closing(store.connect()) as db:
             _, new_img = update_bean(db, store.path, bean_id, body, space_id=sid)
@@ -768,7 +770,7 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
 
     m = RE_BEAN_ACTIVATE.fullmatch(route)
     if m:
-        spaces.require_owner(sid, is_owner, "仅吧主可以切换当前豆子")
+        spaces.require_operator(sid, is_owner, "仅吧主可以切换当前豆子")
         bean_id = int(m.group(1))
         with closing(store.connect()) as db:
             res = activate_bean(db, bean_id, db_path=store.path, space_id=sid)
@@ -779,7 +781,7 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
 
     m = RE_BEAN_ANALYZE.fullmatch(route)
     if m:
-        spaces.require_owner(sid, is_owner, "仅吧主可以识别豆卡")
+        spaces.require_operator(sid, is_owner, "仅吧主可以识别豆卡")
         bean_id = int(m.group(1))
         if not bean_analyzer or not bean_analyzer.enabled:
             raise RuntimeError("AI 识卡尚未启用")
@@ -793,7 +795,7 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
 
     m = RE_BEAN_ILLUSTRATE.fullmatch(route)
     if m:
-        spaces.require_owner(sid, is_owner, "仅吧主可以生成豆卡插画")
+        spaces.require_operator(sid, is_owner, "仅吧主可以生成豆卡插画")
         bean_id = int(m.group(1))
         if not bean_illustrator or not bean_illustrator.enabled:
             raise RuntimeError("AI 手绘插画尚未启用")
