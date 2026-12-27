@@ -571,7 +571,6 @@ function _buildInteractiveRadarSvg(accentHex, onDragAxis) {
 function _renderSensoryComposer() {
   const host = $('sensory-composer');
   if (!host) return;
-  const activeCol = _sensDraft.activeColor ? SENSORY_COLOR_MAP[_sensDraft.activeColor] : null;
   const leadColor = _sensDraft.colors.length ? SENSORY_COLOR_MAP[_sensDraft.colors[0]] : null;
   const accentHex = leadColor?.hex || '#385b43';
   host.style.setProperty('--sc-accent', accentHex);
@@ -588,8 +587,7 @@ function _renderSensoryComposer() {
   const swRow = element('div', 'sc-swatch-row');
   for (const c of SENSORY_COLORS) {
     const picked = _sensDraft.colors.includes(c.key);
-    const focused = _sensDraft.activeColor === c.key;
-    const btn = element('button', `sc-swatch sc-${c.key}` + (picked ? ' picked' : '') + (focused ? ' focused' : ''));
+    const btn = element('button', `sc-swatch sc-${c.key}` + (picked ? ' picked' : ''));
     btn.type = 'button';
     btn.setAttribute('aria-pressed', String(picked));
     btn.title = c.tag;
@@ -598,24 +596,30 @@ function _renderSensoryComposer() {
     swRow.append(btn);
   }
 
-  // Matching fruits for active color (expands only when a color is tapped)
-  const fruitBox = activeCol ? element('div', 'sc-fruit-row') : null;
-  if (fruitBox && activeCol) {
-    fruitBox.append(element('span', `sc-fruit-hint sc-${activeCol.key}`, activeCol.tag));
-    for (const f of activeCol.fruits) {
-      const on = _sensDraft.notes.includes(f);
-      const fb = element('button', `sc-fruit-btn sc-${activeCol.key}` + (on ? ' picked' : ''), f);
-      fb.type = 'button';
-      fb.setAttribute('aria-pressed', String(on));
-      fb.addEventListener('click', () => _toggleFruitNote(f, activeCol.key));
-      fruitBox.append(fb);
+  // Keep fruit rows visible for EVERY selected color simultaneously until toggled off
+  const selectedCols = _sensDraft.colors.map(k => SENSORY_COLOR_MAP[k]).filter(Boolean);
+  const fruitGroups = selectedCols.length ? element('div', 'sc-fruit-groups') : null;
+  if (fruitGroups) {
+    for (const col of selectedCols) {
+      const fRow = element('div', 'sc-fruit-row');
+      fRow.append(element('span', `sc-fruit-hint sc-${col.key}`, col.tag));
+      for (const f of col.fruits) {
+        const on = _sensDraft.notes.includes(f);
+        const fb = element('button', `sc-fruit-btn sc-${col.key}` + (on ? ' picked' : ''), f);
+        fb.type = 'button';
+        fb.setAttribute('aria-pressed', String(on));
+        fb.addEventListener('click', () => _toggleFruitNote(f, col.key));
+        fRow.append(fb);
+      }
+      fruitGroups.append(fRow);
     }
   }
 
-  // Selected fruit chips (when fruits span multiple colors)
-  const pickedWrap = _sensDraft.notes.length ? element('div', 'sc-picked-row') : null;
+  // Only show orphan selected-fruit chips if their color circle was untoggled
+  const orphanNotes = _sensDraft.notes.filter(f => !_sensDraft.colors.includes(_fruitColorKey(f)));
+  const pickedWrap = orphanNotes.length ? element('div', 'sc-picked-row') : null;
   if (pickedWrap) {
-    for (const f of _sensDraft.notes) {
+    for (const f of orphanNotes) {
       const ck = _fruitColorKey(f);
       const chip = element('button', `sc-picked-chip sc-${ck}`, `${f} ×`);
       chip.type = 'button';
@@ -753,7 +757,7 @@ function _renderSensoryComposer() {
   radarRow.append(slidersWrap, previewWrap);
 
   syncAllAxes(-1);
-  host.replaceChildren(head, swRow, ...(fruitBox ? [fruitBox] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);
+  host.replaceChildren(head, swRow, ...(fruitGroups ? [fruitGroups] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);
 }
 
 function _formatBrewMetaText(brew) {

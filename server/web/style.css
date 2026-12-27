@@ -237,6 +237,7 @@ body.is-empty-brews #desk-live #desk-bean-bar,
 .sc-swatch.picked{border-color:var(--sc-c,var(--green));background:var(--sc-bg,#f3f6f0);box-shadow:0 0 0 1.5px var(--sc-c,var(--green)) inset}
 .sc-dot{width:18px;height:18px;border-radius:50%;background:var(--sc-c,#385b43);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55)}
 .sc-swatch-lbl{font-size:11px;font-weight:600;color:#4a5144;line-height:1}
+.sc-fruit-groups{display:grid;gap:6px}
 .sc-fruit-row,.sc-picked-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .sc-fruit-hint{font-size:10.5px;font-weight:600;color:var(--sc-c,var(--green));margin-right:2px}
 .sc-fruit-btn{min-height:28px;padding:0 9px;border-radius:999px;border:1px solid #dfe2d7;background:var(--surface);font-size:11.5px;color:#4a5144}
