@@ -1035,6 +1035,7 @@ body.owner-locked #brew-delete-btn,
 body.owner-locked #onboard-bean-btn,
 body.owner-locked #empty-scan-btn{display:none!important}
 body.owner-locked .roast-date{pointer-events:none;cursor:default}
+body.owner-locked .roast-date svg{display:none}
 body.space-readonly .owner-only,
 body.space-readonly #notes-fold,
 body.space-readonly #ai-rerun,
