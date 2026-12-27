@@ -950,7 +950,7 @@ function setDetail(data, reset) {
     if (typeof setTempWheelValue === 'function') setTempWheelValue(data.temp_c, {smooth: false, notify: false});
     if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
     if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval || '');
-    if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
+    if (typeof syncMobileParamsAutoOpen === 'function') syncMobileParamsAutoOpen(data);
     $('notes').value = data.notes || '';
     if (typeof syncNotesFoldUI === 'function') syncNotesFoldUI(data.notes || '', false);
     if ($('save-state')) $('save-state').textContent = '';
@@ -958,6 +958,7 @@ function setDetail(data, reset) {
   renderReview(data);
   if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(data.sensory_summary);
   renderComments(data.comments, Boolean(reset));
+  if (typeof syncGrindBedState === 'function') syncGrindBedState(data);
   const max = Math.max(.1, data.duration_ms / 1000);
   $('timeline').max = max;
   if (reset || data.status === 'running') $('timeline').value = max;

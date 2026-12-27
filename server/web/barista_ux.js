@@ -144,6 +144,50 @@ function updateParamsFoldSummary(data) {
   sum.textContent = bits.length ? `参数 · ${bits.join(' · ')}` : '展开调整豆子、粉量与水温';
 }
 
+const _paramsManualFold = new Map();
+
+function syncMobileParamsAutoOpen(data) {
+  if (!data || !data.id) return;
+  const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
+  if (readOnly) return;
+  if (_paramsManualFold.has(data.id)) {
+    setMobileParamsOpen(_paramsManualFold.get(data.id));
+    return;
+  }
+  const hasTemp = data.temp_c != null && Number.isFinite(Number(data.temp_c));
+  const hasGrind = Boolean(String(data.grind_eval || '').trim());
+  const needsTuning = !data.practice && data.status !== 'running' && (!hasTemp || !hasGrind);
+  setMobileParamsOpen(needsTuning);
+}
+
+function syncGrindBedState(data) {
+  const badge = $('grind-source-badge');
+  const jumpBtn = $('grind-bed-jump-btn');
+  const comments = Array.isArray(data?.comments) ? data.comments : [];
+  const bedComment = comments.find(c => c.has_image || c.image_url || c.guide_url);
+  const bedPending = comments.some(c => (c.has_image || c.image_url) && (c.ai_reply_status === 'pending' || c.guide_status === 'pending'));
+  if (badge) {
+    if (bedPending) {
+      badge.textContent = '正在看粉床...';
+      badge.classList.add('pending');
+      badge.hidden = false;
+    } else if (data?.grind_source === 'bed_photo') {
+      badge.textContent = '粉床反哺';
+      badge.classList.remove('pending');
+      badge.hidden = false;
+    } else {
+      badge.classList.remove('pending');
+      badge.hidden = true;
+    }
+  }
+  if (jumpBtn) {
+    jumpBtn.hidden = !bedComment;
+    if (bedComment) {
+      jumpBtn.textContent = (bedComment.guide_url || bedComment.guide_thumb_url) ? '看粉床导图 ›' : '看粉床图 ›';
+    }
+  }
+}
+
 function setMobileParamsOpen(open) {
   const card = $('brew-params-card');
   const btn = $('params-fold-btn');
@@ -414,6 +458,54 @@ function initGrindRailUI() {
       });
     });
   }
+  const camBtn = $('grind-bed-photo-btn');
+  const camFile = $('grind-bed-file');
+  if (camBtn && camFile && !camBtn.dataset.grindWired) {
+    camBtn.dataset.grindWired = '1';
+    camBtn.addEventListener('click', () => {
+      if (typeof current === 'undefined' || !current || current._partial) return;
+      camFile.value = '';
+      camFile.click();
+    });
+    camFile.addEventListener('change', async () => {
+      const file = camFile.files?.[0];
+      if (!file || typeof current === 'undefined' || !current || current._partial) return;
+      if (typeof compressImage !== 'function' || typeof postOptimisticComment !== 'function') return;
+      const lbl = camBtn.querySelector('span');
+      const prevTxt = lbl ? lbl.textContent : '拍粉床';
+      camBtn.disabled = true;
+      if (lbl) lbl.textContent = '上传中...';
+      try {
+        const dataUrl = await compressImage(file);
+        await postOptimisticComment({
+          content: '',
+          photo: dataUrl,
+          btn: camBtn,
+          onClear: () => { camFile.value = ''; },
+          onRestore: () => {},
+          okToast: '粉床照片已上传到品鉴复盘区',
+          pendingToast: '粉床照片已上传，Leon 正在判研并反哺研磨度...',
+        });
+        syncGrindBedState(current);
+      } catch (err) {
+        toast(err?.message || '粉床照片上传失败，请重试');
+      } finally {
+        camBtn.disabled = false;
+        if (lbl) lbl.textContent = prevTxt;
+      }
+    });
+  }
+  const jumpBtn = $('grind-bed-jump-btn');
+  if (jumpBtn && !jumpBtn.dataset.grindWired) {
+    jumpBtn.dataset.grindWired = '1';
+    jumpBtn.addEventListener('click', () => {
+      applyBrewRole('taster', false);
+      requestAnimationFrame(() => {
+        const target = document.querySelector('#tasting-section .bed-wipe-stage, #tasting-section .comment-photo, #tasting-section');
+        target?.scrollIntoView({behavior: 'smooth', block: 'center'});
+      });
+    });
+  }
 }
 
 function initBaristaUx() {
@@ -423,7 +515,10 @@ function initBaristaUx() {
   $('station-mode-btn')?.addEventListener('click', toggleStationMode);
   $('params-fold-btn')?.addEventListener('click', () => {
     const card = $('brew-params-card');
-    if (card) setMobileParamsOpen(!card.classList.contains('mobile-open'));
+    if (!card) return;
+    const nextOpen = !card.classList.contains('mobile-open');
+    if (typeof current !== 'undefined' && current?.id) _paramsManualFold.set(current.id, nextOpen);
+    setMobileParamsOpen(nextOpen);
   });
   const metricsEl = document.querySelector('.telemetry-band .metrics');
   if (metricsEl) {

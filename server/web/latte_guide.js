@@ -11,27 +11,27 @@ const LATTE_STAGE_META = [
 const LATTE_PATTERN_INFO = {
   heart: {
     name: '爱心',
-    step2Cue: '杯口中心偏后贴面落点，顺着收尾同向稳推（上→下），推满八分后抬高拉断',
+    step2Cue: '杯心偏上贴面落点，顺着收尾方向稳推填圆（上→下），推满八分后同向抬高拉断',
     cutX1: 92, cutY1: 50, cutX2: 92, cutY2: 120,
   },
   tulip: {
     name: '郁金香',
-    step2Cue: '由下向上逐层贴面轻推（下→上），每层短停包住前瓣，最后顺势向上拉穿收尖',
-    cutX1: 92, cutY1: 120, cutX2: 92, cutY2: 48,
+    step2Cue: '三层均沿上→下方向贴面轻推（底瓣→中瓣→顶心逐层微退落点），最后抬高沿同向从上贯穿到底',
+    cutX1: 92, cutY1: 50, cutX2: 92, cutY2: 120,
   },
   rosetta: {
     name: '树叶',
-    step2Cue: '中上部贴面左右小幅匀摆，边摆边向下方杯缘后退铺叶，到尾端抬高向上拉穿叶尖',
-    cutX1: 92, cutY1: 118, cutX2: 92, cutY2: 48,
+    step2Cue: '中下方贴面匀摆铺底瓣，随后边摆边向上方杯缘后退铺叶；退到顶端停摆后，抬高向下直穿拉出叶脉',
+    cutX1: 92, cutY1: 50, cutX2: 92, cutY2: 120,
   },
   swan: {
     name: '天鹅',
-    step2Cue: '先摆出半侧翼底，再收细水流向上沿 S 弯画出天鹅颈与头部',
-    cutX1: 98, cutY1: 72, cutX2: 112, cutY2: 52,
+    step2Cue: '先摆出半侧翼底，再收细水流向上沿 S 弯画出天鹅颈与头部，最后在喙尖轻挑收口',
+    cutX1: 99, cutY1: 66, cutX2: 113, cutY2: 56,
   },
   base: {
     name: '基础起白',
-    step2Cue: '先稳住融合液面，六分满后贴近中心顺向稳推起白（上→下），再同向抬高收尾',
+    step2Cue: '六分满后贴近中心顺向稳推起白（上→下），再沿同一方向抬高切过收尾',
     cutX1: 92, cutY1: 50, cutX2: 92, cutY2: 120,
   },
 };
@@ -58,11 +58,11 @@ function _patternFoamMarkup(g) {
     return '<path d="M92 116 C68 102 58 86 63 72 C68 60 83 61 92 72 C101 61 116 60 121 72 C126 86 116 102 92 116Z" fill="#fffef9" stroke="#d9d2c3" stroke-width="1.3"/>';
   }
   if (g === 'tulip') {
-    // Upright tulip: bottom wrap base at y=104, middle wrap at y=90, top heart bud at y=70 (matching upward 6->12 push & pull-through)
+    // True barista tulip (poured 12->6): wide bottom U-wrap at far side (y=98..118), middle wrap (y=84..101), small top heart (cleft at 12, tip at 6)
     return ''
-      + '<path d="M67 98 Q92 120 117 98" fill="none" stroke="#fffef9" stroke-width="9.5" stroke-linecap="round"/>'
-      + '<path d="M72 84 Q92 103 112 84" fill="none" stroke="#fffef9" stroke-width="8.2" stroke-linecap="round"/>'
-      + '<path d="M92 64 C84 68 83 76 92 81 C101 76 100 68 92 64Z" fill="#fffef9"/>';
+      + '<path d="M67 96 Q92 120 117 96" fill="none" stroke="#fffef9" stroke-width="9.5" stroke-linecap="round"/>'
+      + '<path d="M72 82 Q92 102 112 82" fill="none" stroke="#fffef9" stroke-width="8.2" stroke-linecap="round"/>'
+      + '<path d="M92 80 C83 75 81 67 85 63 C88 60 91 62 92 65 C93 62 96 60 99 63 C103 67 101 75 92 80Z" fill="#fffef9"/>';
   }
   if (g === 'rosetta') {
     return ''
@@ -81,13 +81,15 @@ function _patternFoamMarkup(g) {
 
 function _patternPathMarkup(g, uid) {
   if (g === 'tulip') {
-    // Push upward (bottom -> top) matching upward cut-through
-    return `<path d="M92 108 L92 66" fill="none" stroke="#2f6642" stroke-width="2.2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`
-      + '<circle cx="92" cy="104" r="3.1" fill="#2f6642"/><circle cx="92" cy="90" r="3.1" fill="#2f6642"/><circle cx="92" cy="76" r="3.1" fill="#2f6642"/>';
+    // 3 downward pushes (each 12->6, matching Step 3 12->6 pull-through!)
+    return ''
+      + `<circle cx="92" cy="92" r="2.8" fill="#2f6642"/><path d="M92 92 L92 105" fill="none" stroke="#2f6642" stroke-width="2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`
+      + `<circle cx="92" cy="79" r="2.8" fill="#2f6642"/><path d="M92 79 L92 90" fill="none" stroke="#2f6642" stroke-width="2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`
+      + `<circle cx="92" cy="65" r="2.8" fill="#2f6642"/><path d="M92 65 L92 76" fill="none" stroke="#2f6642" stroke-width="2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`;
   }
   if (g === 'rosetta') {
-    // Wiggle & retreat downward toward base (top -> bottom), then Step 3 pulls upward through leaf tip
-    return `<path d="M92 66 C105 73 79 80 104 88 C80 95 103 102 92 110" fill="none" stroke="#2f6642" stroke-width="2.2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`;
+    // True barista rosetta: start wiggling at bottom-center (y=104) & retreat upward (to y=64), then Step 3 pulls straight through 12->6 (top->bottom)!
+    return `<path d="M92 104 C79 97 105 90 80 82 C104 75 81 69 92 63" fill="none" stroke="#2f6642" stroke-width="2.2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`;
   }
   if (g === 'swan') {
     return `<path d="M102 97 C95 83 84 72 92 60 C97 54 105 56 103 64" fill="none" stroke="#2f6642" stroke-width="2.2" stroke-linecap="round" marker-end="url(#lg-arr-${uid})"/>`;
@@ -104,13 +106,14 @@ function _topDotPos(g, stageIdx, p) {
   }
   if (stageIdx === 1) {
     if (g === 'tulip') {
+      // Layer 1 (92->105), Layer 2 (79->90), Layer 3 (65->76): each pushes downward 12->6
       const seg = Math.min(2, Math.floor(p * 3));
       const lp = (p * 3) - seg;
-      const ys = [104, 90, 76];
-      return [92, _lerp(ys[seg] + 5, ys[seg] - 6, lp)];
+      const spans = [[92, 105], [79, 90], [65, 76]];
+      return [92, _lerp(spans[seg][0], spans[seg][1], lp)];
     }
     if (g === 'rosetta') {
-      return [92 + Math.sin(p * Math.PI * 6) * 12, _lerp(66, 108, p)];
+      return [92 + Math.sin(p * Math.PI * 6) * 12, _lerp(104, 63, p)];
     }
     if (g === 'swan') {
       if (p < 0.5) return [_lerp(76, 100, p * 2), _lerp(99, 88, p * 2)];
@@ -190,6 +193,7 @@ function buildLatteMotionCoach(critique) {
     + `<text x="16" y="21" fill="#72756a" font-size="9.5" font-weight="600">杯口俯视 · 手法轨迹</text>`
     + `<text x="204" y="21" fill="#72756a" font-size="9.5" font-weight="600">杯身侧视 · 缸嘴高度</text>`
     // Left panel: Top-down cup (centered cleanly at cy=86, r=47 — zero collision with heading!)
+    + (g !== 'swan' ? `<text x="92" y="34" text-anchor="middle" fill="#8b9082" font-size="8.5" font-weight="600">缸嘴方向 ↓</text>` : '')
     + `<path d="M140 77c8 0 11 4.5 11 9s-3 9-11 9" fill="none" stroke="#c2c7b8" stroke-width="3.4" stroke-linecap="round"/>`
     + `<circle cx="92" cy="86" r="47" fill="#fffef9" stroke="#c2c7b8" stroke-width="2.2"/>`
     + `<circle cx="92" cy="86" r="41" fill="#9c724d" opacity="0.28" stroke="#b38d68" stroke-width="1"/>`
@@ -323,8 +327,10 @@ function buildLatteMotionCoach(critique) {
     foamCap.setAttribute('opacity', stageIdx === 0 ? '0' : '0.92');
 
     const pitcherDy = spoutY - 50;
-    // Spout points LEFT in side view -> forward push & pull-through move RIGHT -> LEFT (decreasing dx)
-    const pitcherDx = stageIdx === 2 ? _lerp(8, -14, p) : (stageIdx === 1 ? _lerp(4, -4, p) : 0);
+    // Spout points LEFT in side view -> forward push & pull-through move RIGHT -> LEFT (decreasing dx); rosetta Step 2 retreats LEFT -> RIGHT!
+    const pitcherDx = stageIdx === 2
+      ? _lerp(8, -14, p)
+      : (stageIdx === 1 ? (g === 'rosetta' ? _lerp(-6, 8, p) : _lerp(4, -5, p)) : 0);
     pitcher.setAttribute('transform', `translate(${pitcherDx.toFixed(1)} ${pitcherDy.toFixed(1)})`);
 
     const sx = (295 + pitcherDx).toFixed(1);
