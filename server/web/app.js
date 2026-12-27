@@ -582,13 +582,90 @@ function appendCommentBody(box, c, replyCount = 0) {
   box.append(meta);
   if (c.sensory && typeof appendCommentSensory === 'function') appendCommentSensory(box, c.sensory);
   if (c.content) box.append(element('p', 'comment-body', c.content));
+  renderCommentMedia(box, c);
+}
+
+function buildBedWipeComparator(origUrl, guideUrl, pair) {
+  const stage = element('div', 'bed-wipe-stage');
+  const baseImg = element('img', 'bed-wipe-img');
+  baseImg.src = guideUrl;
+  baseImg.alt = pair.caption || '注水方向图';
+  baseImg.loading = 'lazy';
+  baseImg.decoding = 'async';
+  baseImg.draggable = false;
+
+  const topWrap = element('div', 'bed-wipe-top');
+  const topImg = element('img', 'bed-wipe-img');
+  topImg.src = origUrl;
+  topImg.alt = '冲煮后粉层原图';
+  topImg.loading = 'lazy';
+  topImg.decoding = 'async';
+  topImg.draggable = false;
+  topWrap.append(topImg);
+
+  const leftTag = element('span', 'latte-score-badge latte-curtain-tag-l bed-wipe-tag', '粉床原图');
+  const rightTag = element('span', 'latte-score-badge latte-curtain-tag-r bed-wipe-tag', '注水导图');
+
+  const divider = element('div', 'latte-curtain-divider');
+  const knob = element('button', 'latte-curtain-knob', '◂▸');
+  knob.type = 'button';
+  knob.setAttribute('role', 'slider');
+  knob.setAttribute('aria-label', '拖动对比粉床原图与注水导图');
+  knob.setAttribute('aria-valuemin', '5');
+  knob.setAttribute('aria-valuemax', '95');
+  divider.append(knob);
+
+  let pct = 50;
+  const apply = next => {
+    pct = Math.max(5, Math.min(95, Math.round(next)));
+    topWrap.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    divider.style.left = `${pct}%`;
+    knob.setAttribute('aria-valuenow', String(pct));
+  };
+  apply(50);
+
+  const updateAt = cx => {
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    apply(((cx - rect.left) / rect.width) * 100);
+  };
+  let dragging = false;
+  stage.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+    dragging = true;
+    stage.setPointerCapture?.(ev.pointerId);
+    updateAt(ev.clientX);
+  });
+  stage.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    updateAt(ev.clientX);
+  });
+  const endDrag = ev => {
+    if (!dragging) return;
+    dragging = false;
+    stage.releasePointerCapture?.(ev.pointerId);
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  knob.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); apply(pct - 5); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); apply(pct + 5); }
+  });
+
+  stage.append(baseImg, topWrap, leftTag, rightTag, divider);
+  return stage;
+}
+
+function renderCommentMedia(box, c) {
   const pair = {
     url: c.guide_url || c.image_url,
     caption: c.guide_url ? (c.guide_caption || '下一步注水方向图') : '冲煮后粉层原图',
     altUrl: c.guide_url && c.image_url ? c.image_url : null,
-    altCaption: '上传原图', toAlt: '看原图', toMain: '看方向图',
+    altCaption: '粉床原图', toAlt: '看原图', toMain: '看方向图',
+    leftLabel: '粉床原图', rightLabel: '注水导图',
   };
-  if (c.image_url || c.image_thumb_url) {
+  const hasBothBedAndGuide = Boolean((c.image_url || c.image_thumb_url) && (c.guide_url || c.guide_thumb_url));
+  if (!hasBothBedAndGuide && (c.image_url || c.image_thumb_url)) {
     const img = element('img', 'comment-photo');
     img.src = c.image_thumb_url || c.image_url; img.alt = '品鉴照片'; img.loading = 'lazy'; img.decoding = 'async';
     img.addEventListener('click', () => openPairLightbox(pair, Boolean(c.guide_url)));
@@ -610,18 +687,23 @@ function appendCommentBody(box, c, replyCount = 0) {
       rp.append(gp);
     } else if (c.guide_url || c.guide_thumb_url) {
       const fig = element('div', 'comment-guide');
-      const gimg = document.createElement('img');
-      gimg.src = c.guide_thumb_url || c.guide_url; gimg.alt = c.guide_caption || '注水方向图'; gimg.loading = 'lazy'; gimg.decoding = 'async';
-      gimg.addEventListener('click', () => openPairLightbox(pair, false));
+      if (hasBothBedAndGuide) {
+        fig.append(buildBedWipeComparator(c.image_thumb_url || c.image_url, c.guide_thumb_url || c.guide_url, pair));
+      } else {
+        const gimg = document.createElement('img');
+        gimg.src = c.guide_thumb_url || c.guide_url; gimg.alt = c.guide_caption || '注水方向图'; gimg.loading = 'lazy'; gimg.decoding = 'async';
+        gimg.addEventListener('click', () => openPairLightbox(pair, false));
+        fig.append(gimg);
+      }
       const foot = element('div', 'comment-guide-foot');
-      foot.append(element('span', '', c.guide_caption || '下一步注水方向示意'));
+      foot.append(element('span', '', c.guide_caption || '左右拖动拉帘对比粉床与注水方向'));
       if (c.image_url) {
-        const cmp = element('button', 'quiet-btn copy-btn', '原图');
+        const cmp = element('button', 'quiet-btn copy-btn', '全屏对照');
         cmp.type = 'button';
-        cmp.addEventListener('click', () => openPairLightbox(pair, true));
+        cmp.addEventListener('click', () => openPairLightbox(pair, false, true));
         foot.append(cmp);
       }
-      fig.append(gimg, foot);
+      fig.append(foot);
       rp.append(fig);
     } else if (c.guide_status === 'error') {
       rp.append(element('p', 'muted-sm', '方向图暂时未能生成，文字建议已就绪。'));
@@ -857,6 +939,7 @@ function setDetail(data, reset) {
     $('temp').value = data.temp_c ?? 92;
     if (typeof setTempWheelValue === 'function') setTempWheelValue(data.temp_c, {smooth: false, notify: false});
     if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
+    if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval || '');
     if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
     $('notes').value = data.notes || '';
     if (typeof syncNotesFoldUI === 'function') syncNotesFoldUI(data.notes || '', false);

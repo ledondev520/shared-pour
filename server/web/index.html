@@ -164,6 +164,18 @@
     <section class="content">
       <div id="network-error" class="notice" role="alert" hidden></div>
 
+      <div id="ble-dock-bar" class="ble-dock-bar" hidden>
+        <div class="ble-dock-left">
+          <span class="active-dot"></span>
+          <strong id="ble-dock-name">BOOKOO 蓝牙秤</strong>
+          <span id="ble-dock-metrics" class="ble-dock-metrics">0.0g · 0.0g/s · 0:00</span>
+        </div>
+        <div class="ble-dock-acts">
+          <button id="ble-dock-tare" class="quiet-btn copy-btn" type="button">去皮</button>
+          <button id="ble-dock-open" class="quiet-btn copy-btn" type="button">展开曲线</button>
+        </div>
+      </div>
+
       <section id="records-view">
         <div class="mobile-bar">
           <button id="brew-picker-btn" class="pill-btn picker-pill" type="button">
@@ -235,10 +247,19 @@
               </div>
 
               <div class="params-row-2">
-                <label class="param-grind">
-                  <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
-                  <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动填入，也可手填">
-                </label>
+                <div class="param-grind">
+                  <label class="param-grind-lbl-wrap">
+                    <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
+                    <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动填入，也可手填或点下方档位">
+                  </label>
+                  <div id="grind-rail" class="grind-rail" role="radiogroup" aria-label="快捷研磨度档位">
+                    <button class="grind-step-btn" type="button" data-grind="极细" aria-pressed="false">极细</button>
+                    <button class="grind-step-btn" type="button" data-grind="偏细" aria-pressed="false">偏细</button>
+                    <button class="grind-step-btn" type="button" data-grind="中细" aria-pressed="false">中细</button>
+                    <button class="grind-step-btn" type="button" data-grind="偏粗" aria-pressed="false">偏粗</button>
+                    <button class="grind-step-btn" type="button" data-grind="粗" aria-pressed="false">粗</button>
+                  </div>
+                </div>
                 <div class="temp-dial-field">
                   <span class="param-lbl">水温</span>
                   <div class="temp-dial-capsule">
@@ -745,7 +766,20 @@
             <div><span>冲煮计时</span><strong id="ble-timer-val">0:00</strong></div>
           </div>
           <span id="ble-dose-pill" class="space-quota-pill" hidden></span>
-          <svg id="ble-live-svg" class="ble-live-svg" viewBox="0 0 320 92" role="img" aria-label="蓝牙电子秤实时冲煮曲线"></svg>
+          <div class="ble-chart-shell">
+            <div class="ble-chart-head">
+              <span class="tm-stage-lbl">双通道实时曲线（绿重 / 焦糖流速 / 虚线配方）</span>
+              <span id="ble-scrub-readout" class="tm-curve-meta"></span>
+            </div>
+            <svg id="ble-live-svg" class="ble-live-svg" viewBox="0 0 560 176" role="img" aria-label="蓝牙电子秤双通道实时冲煮曲线"></svg>
+            <div id="ble-trim-bar" class="ble-trim-bar" hidden>
+              <span id="ble-trim-info" class="ble-trim-info"></span>
+              <div class="ble-trim-acts">
+                <button id="ble-trim-auto-btn" class="tm-tweak-btn" type="button">自动去移杯</button>
+                <button id="ble-trim-reset-btn" class="tm-tweak-btn" type="button">保留全段</button>
+              </div>
+            </div>
+          </div>
           <label class="tm-note-label">短备注（选填）<input id="ble-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨"></label>
           <div class="tm-action-row">
             <button id="ble-rec-btn" class="quiet-btn tm-main-btn" type="button" hidden>手动开始录制</button>
@@ -900,9 +934,24 @@
 
 <div id="lightbox" class="lightbox" hidden>
   <img id="lightbox-img" alt="大图预览" decoding="async">
+  <div id="lightbox-wipe" class="lightbox-wipe" hidden>
+    <img id="lightbox-wipe-base" class="lightbox-wipe-img" alt="对照底图" decoding="async">
+    <div id="lightbox-wipe-top-wrap" class="lightbox-wipe-top-wrap">
+      <img id="lightbox-wipe-top" class="lightbox-wipe-img" alt="对照叠图" decoding="async">
+    </div>
+    <span id="lightbox-wipe-lbl-l" class="latte-score-badge latte-curtain-tag-l">原图</span>
+    <span id="lightbox-wipe-lbl-r" class="latte-score-badge latte-curtain-tag-r">导图</span>
+    <div id="lightbox-wipe-divider" class="latte-curtain-divider">
+      <button id="lightbox-wipe-knob" class="latte-curtain-knob" type="button" role="slider" aria-label="拖动拉帘对比原图与注水导图" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50">◂▸</button>
+    </div>
+  </div>
   <div id="lightbox-bar" class="lightbox-bar" hidden>
     <span id="lightbox-caption"></span>
+    <div id="lightbox-blend-wrap" class="lightbox-blend-wrap" hidden>
+      <label class="lightbox-blend-lbl">叠层透明度 <input id="lightbox-blend" type="range" min="0" max="100" value="100" aria-label="叠层透明度"></label>
+    </div>
     <div class="lightbox-btns">
+      <button id="lightbox-compare-btn" class="lightbox-switch" type="button" hidden>拉帘对照</button>
       <button id="lightbox-switch" class="lightbox-switch" type="button" hidden></button>
       <div id="lightbox-actions" class="lightbox-actions" hidden></div>
     </div>

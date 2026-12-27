@@ -21,7 +21,12 @@ const bleState = {
   lastRxAt: 0,
   recording: false,
   manualRecStartAt: 0,
+  rawPoints: [],
   points: [],
+  trimStartIdx: 0,
+  trimEndIdx: -1,
+  scrubIdx: -1,
+  trimDrag: null,
   peakWeightCg: 0,
   dropSinceAt: 0,
   settled: false,
@@ -111,17 +116,38 @@ function _trackBlePrebrewDose(wCg, fCgps, now) {
   }
 }
 
-function _trimBleLiftoff(pts) {
-  if (pts.length < 3) return pts;
+function _computeAutoLiftoffEndIdx(pts) {
+  if (pts.length < 3) return Math.max(0, pts.length - 1);
   const post = pts.filter(p => p[0] >= 5000);
-  if (!post.length) return pts;
+  if (!post.length) return pts.length - 1;
   const peak = Math.max(...post.map(p => p[1]));
-  if (peak < 3000) return pts;
+  if (peak < 3000) return pts.length - 1;
   const thresh = peak - 5000;
-  if (pts[pts.length - 1][1] > thresh) return pts;
+  if (pts[pts.length - 1][1] > thresh) return pts.length - 1;
   let cut = pts.length - 1;
   while (cut > 0 && (pts[cut][0] < 5000 || pts[cut][1] < thresh)) cut--;
-  return pts.slice(0, cut + 1);
+  return Math.max(1, cut);
+}
+
+function _trimBleLiftoff(pts) {
+  if (pts.length < 3) return pts;
+  return pts.slice(0, _computeAutoLiftoffEndIdx(pts) + 1);
+}
+
+function _getBleTrimmedPoints() {
+  const raw = bleState.rawPoints;
+  if (!raw.length) return [];
+  if (bleState.recording) return raw;
+  const lo = Math.max(0, Math.min(raw.length - 1, bleState.trimStartIdx || 0));
+  const hi = bleState.trimEndIdx >= lo ? Math.min(raw.length - 1, bleState.trimEndIdx) : raw.length - 1;
+  const slice = raw.slice(lo, hi + 1);
+  if (slice.length < 2) return slice;
+  const t0 = slice[0][0];
+  return t0 > 0 ? slice.map(p => [Math.max(0, p[0] - t0), p[1], p[2]]) : slice;
+}
+
+function _syncBleTrimSlice() {
+  bleState.points = _getBleTrimmedPoints();
 }
 
 function _handleDecodedFrame(frame) {
@@ -173,10 +199,13 @@ function _handleDecodedFrame(frame) {
   if (bleState.recording) {
     const recT = bleState.manualRecStartAt ? Math.max(0, now - bleState.manualRecStartAt) : t;
     bleState.timerMs = recT;
-    const lastPt = bleState.points[bleState.points.length - 1];
+    const lastPt = bleState.rawPoints[bleState.rawPoints.length - 1];
     if (!lastPt || recT > lastPt[0] || (recT === lastPt[0] && frame.weight_cg !== lastPt[1])) {
-      bleState.points.push([recT, frame.weight_cg, frame.flow_cgps]);
-      if (bleState.points.length > 3600) bleState.points.shift();
+      bleState.rawPoints.push([recT, frame.weight_cg, frame.flow_cgps]);
+      if (bleState.rawPoints.length > 3600) bleState.rawPoints.shift();
+      bleState.trimStartIdx = 0;
+      bleState.trimEndIdx = bleState.rawPoints.length - 1;
+      _syncBleTrimSlice();
     }
     if (recT >= 5000) {
       if (frame.weight_cg > bleState.peakWeightCg) {
@@ -201,7 +230,11 @@ function _startBleRecording(manual) {
   bleState.recording = true;
   bleState.settled = false;
   bleState.manualRecStartAt = manual ? Date.now() : 0;
-  bleState.points = [[0, Math.max(0, bleState.weightCg), 0]];
+  bleState.rawPoints = [[0, Math.max(0, bleState.weightCg), 0]];
+  bleState.trimStartIdx = 0;
+  bleState.trimEndIdx = 0;
+  bleState.scrubIdx = -1;
+  _syncBleTrimSlice();
   bleState.peakWeightCg = Math.max(0, bleState.weightCg);
   bleState.dropSinceAt = 0;
   renderBleUI();
@@ -212,11 +245,14 @@ function _finishBleRecording(autoLiftoff) {
   bleState.recording = false;
   bleState.manualRecStartAt = 0;
   bleState.settled = true;
-  bleState.points = _trimBleLiftoff(bleState.points);
+  bleState.trimStartIdx = 0;
+  bleState.trimEndIdx = _computeAutoLiftoffEndIdx(bleState.rawPoints);
+  bleState.scrubIdx = -1;
+  _syncBleTrimSlice();
   renderBleUI();
   const last = bleState.points[bleState.points.length - 1];
   if (autoLiftoff && last && last[0] >= 15000 && last[1] >= 3000) {
-    toast('检测到移杯收尾，已锁定本杯曲线，点「保存这杯」入库');
+    toast('检测到移杯收尾，可拖动起止手柄微调裁剪后再点「保存这杯」');
   }
 }
 
@@ -224,43 +260,256 @@ function _resetBleRecording() {
   bleState.recording = false;
   bleState.manualRecStartAt = 0;
   bleState.settled = false;
+  bleState.rawPoints = [];
   bleState.points = [];
+  bleState.trimStartIdx = 0;
+  bleState.trimEndIdx = -1;
+  bleState.scrubIdx = -1;
   bleState.peakWeightCg = 0;
   bleState.dropSinceAt = 0;
   bleState.timerMs = 0;
   renderBleUI();
 }
 
+function _bleFmtSec(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 function _renderBleSparkline() {
   const svg = $('ble-live-svg');
   if (!svg) return;
-  const pts = bleState.points;
-  const w = 320, h = 92, px = 8, py = 10;
+  const pts = bleState.rawPoints;
+  const W = 560, H = 176, padL = 36, padR = 32, padT = 18, padB = 24;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const recipeMarks = typeof _getTimerRecipeMarks === 'function' ? _getTimerRecipeMarks() : [];
+  const targetDurMs = (typeof _targetDurationSec === 'function' ? _targetDurationSec() : 150) * 1000;
+  const targetWaterCg = (typeof _targetTotalWater === 'function' ? _targetTotalWater() : 240) * 100;
+
   if (pts.length < 2) {
     svg.innerHTML =
-      `<line x1="${px}" y1="${h - py}" x2="${w - px}" y2="${h - py}" stroke="#d8dad0" stroke-dasharray="3 4"/>`
-      + `<text x="${w / 2}" y="${h / 2 + 4}" text-anchor="middle" fill="#8b8e83" font-size="11">开秤计时或点下方「开始录制」后实时出曲线</text>`;
+      `<line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#d8dad0" stroke-dasharray="3 4"/>`
+      + `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" fill="#8b8e83" font-size="12">开秤计时或点下方「开始录制」后实时绘制重量 / 流速双通道曲线</text>`;
+    if ($('ble-scrub-readout')) $('ble-scrub-readout').textContent = recipeMarks.length ? `参考配方 ${(targetWaterCg / 100).toFixed(0)}g` : '';
+    if ($('ble-trim-bar')) $('ble-trim-bar').hidden = true;
     return;
   }
-  const maxT = Math.max(15000, pts[pts.length - 1][0]);
-  const maxW = Math.max(5000, ...pts.map(p => p[1])) * 1.1;
-  const sx = t => px + ((w - px * 2) * t) / maxT;
-  const sy = wg => h - py - ((h - py * 2) * Math.max(0, wg)) / maxW;
-  let d = '';
-  const step = Math.max(1, Math.ceil(pts.length / 160));
+
+  const maxT = Math.max(15000, pts[pts.length - 1][0], bleState.recording ? targetDurMs : pts[pts.length - 1][0]);
+  const maxWeightCg = Math.max(5000, ...pts.map(p => p[1]), recipeMarks.length ? targetWaterCg : 0) * 1.1;
+  const maxFlowCgps = Math.max(600, ...pts.map(p => Math.max(0, p[2]))) * 1.15;
+
+  const sx = t => padL + (Math.max(0, Math.min(maxT, t)) / maxT) * plotW;
+  const syW = wcg => padT + plotH - (Math.max(0, Math.min(maxWeightCg, wcg)) / maxWeightCg) * plotH;
+  const syF = fcg => padT + plotH - (Math.max(0, Math.min(maxFlowCgps, fcg)) / maxFlowCgps) * plotH;
+
+  let html = `<defs><linearGradient id="ble-area-g" x1="0" y1="0" x2="0" y2="1">`
+    + `<stop offset="0%" stop-color="#385b43" stop-opacity="0.22"/>`
+    + `<stop offset="100%" stop-color="#385b43" stop-opacity="0.01"/>`
+    + `</linearGradient></defs>`;
+
+  // Grid & axes
+  const maxG = Math.round(maxWeightCg / 100);
+  const yStep = maxG > 450 ? 150 : (maxG > 260 ? 100 : 60);
+  for (let g = 0; g <= maxG; g += yStep) {
+    const yy = syW(g * 100).toFixed(1);
+    html += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#e7e5db" stroke-dasharray="${g === 0 ? '' : '3 3'}"/>`;
+    html += `<text x="${padL - 5}" y="${(Number(yy) + 3.5).toFixed(1)}" text-anchor="end" fill="#8b8e82" font-size="9.5" font-family="Georgia,serif">${g}</text>`;
+  }
+  const topFlowGps = (maxFlowCgps / 100).toFixed(0);
+  html += `<text x="${W - padR + 5}" y="${padT + 4}" text-anchor="start" fill="#c27d38" font-size="9" font-family="Georgia,serif">${topFlowGps}g/s</text>`;
+  for (const frac of [0, 0.33, 0.66, 1]) {
+    const ms = Math.round(maxT * frac);
+    const xx = sx(ms).toFixed(1);
+    html += `<text x="${xx}" y="${H - 6}" text-anchor="${frac === 0 ? 'start' : (frac === 1 ? 'end' : 'middle')}" fill="#8b8e82" font-size="9.5" font-family="Georgia,serif">${_bleFmtSec(ms)}</text>`;
+  }
+
+  // Recipe target ghost curve overlay
+  if (recipeMarks.length) {
+    const ghostDur = Math.max(30000, targetDurMs * 0.78);
+    const segSpan = ghostDur / recipeMarks.length;
+    let gd = `M${sx(0).toFixed(1)} ${syW(0).toFixed(1)}`;
+    let prevG = 0;
+    recipeMarks.forEach((mg, i) => {
+      const t0 = i * segSpan;
+      const t1 = Math.min(ghostDur, t0 + Math.max(5000, segSpan * 0.55));
+      gd += ` L${sx(t0).toFixed(1)} ${syW(prevG * 100).toFixed(1)} L${sx(t1).toFixed(1)} ${syW(mg * 100).toFixed(1)}`;
+      prevG = mg;
+    });
+    gd += ` L${sx(Math.min(maxT, targetDurMs)).toFixed(1)} ${syW(prevG * 100).toFixed(1)}`;
+    html += `<path d="${gd}" fill="none" stroke="#9aa896" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  }
+
+  // Weight & Flow paths
+  let dW = '', dF = '';
+  const step = Math.max(1, Math.ceil(pts.length / 220));
   for (let i = 0; i < pts.length; i += step) {
     const p = pts[i];
-    d += (i === 0 ? 'M' : 'L') + sx(p[0]).toFixed(1) + ' ' + sy(p[1]).toFixed(1) + ' ';
+    const px = sx(p[0]).toFixed(1);
+    dW += (i === 0 ? 'M' : 'L') + px + ' ' + syW(p[1]).toFixed(1) + ' ';
+    dF += (i === 0 ? 'M' : 'L') + px + ' ' + syF(Math.max(0, p[2])).toFixed(1) + ' ';
   }
   const last = pts[pts.length - 1];
-  const lx = sx(last[0]).toFixed(1), ly = sy(last[1]).toFixed(1);
-  d += `L${lx} ${ly}`;
-  const area = `${d} L${lx} ${(h - py).toFixed(1)} L${sx(pts[0][0]).toFixed(1)} ${(h - py).toFixed(1)} Z`;
-  svg.innerHTML =
-    `<defs><linearGradient id="ble-area-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#385b43" stop-opacity="0.24"/><stop offset="100%" stop-color="#385b43" stop-opacity="0.02"/></linearGradient></defs>`
-    + `<path d="${area}" fill="url(#ble-area-g)"/>`
-    + `<path d="${d}" fill="none" stroke="#385b43" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
-    + `<circle cx="${lx}" cy="${ly}" r="3.6" fill="#385b43" stroke="#fffef9" stroke-width="1.5"/>`;
+  const lx = sx(last[0]).toFixed(1), ly = syW(last[1]).toFixed(1);
+  dW += `L${lx} ${ly}`;
+  dF += `L${lx} ${syF(Math.max(0, last[2])).toFixed(1)}`;
+  const area = `${dW} L${lx} ${(padT + plotH).toFixed(1)} L${sx(pts[0][0]).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+  html += `<path d="${area}" fill="url(#ble-area-g)"/>`;
+  html += `<path d="${dF}" fill="none" stroke="#c27d38" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.82"/>`;
+  html += `<path d="${dW}" fill="none" stroke="#385b43" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  html += `<circle cx="${lx}" cy="${ly}" r="3.8" fill="#385b43" stroke="#fffef9" stroke-width="1.5"/>`;
+
+  // Trim regions & draggable handles when recording stopped
+  const showTrim = !bleState.recording && pts.length >= 2;
+  const lo = Math.max(0, Math.min(pts.length - 2, bleState.trimStartIdx || 0));
+  const hi = bleState.trimEndIdx > lo ? Math.min(pts.length - 1, bleState.trimEndIdx) : pts.length - 1;
+  if (showTrim) {
+    const xLo = sx(pts[lo][0]);
+    const xHi = sx(pts[hi][0]);
+    if (xLo > padL + 1) {
+      html += `<rect x="${padL}" y="${padT}" width="${(xLo - padL).toFixed(1)}" height="${plotH}" fill="#292e25" opacity="0.1"/>`;
+    }
+    if (xHi < W - padR - 1) {
+      html += `<rect x="${xHi.toFixed(1)}" y="${padT}" width="${(W - padR - xHi).toFixed(1)}" height="${plotH}" fill="#292e25" opacity="0.1"/>`;
+    }
+    html += `<g class="ble-trim-handle" data-trim="start">`
+      + `<line x1="${xLo.toFixed(1)}" y1="${padT}" x2="${xLo.toFixed(1)}" y2="${padT + plotH}" stroke="#385b43" stroke-width="2"/>`
+      + `<rect x="${(xLo - 11).toFixed(1)}" y="${padT - 13}" width="22" height="15" rx="7.5" fill="#385b43"/>`
+      + `<text x="${xLo.toFixed(1)}" y="${padT - 2.5}" text-anchor="middle" fill="#fffef9" font-size="9" font-weight="700">起</text>`
+      + `<rect x="${(xLo - 14).toFixed(1)}" y="${padT - 14}" width="28" height="${plotH + 16}" fill="transparent"/>`
+      + `</g>`;
+    html += `<g class="ble-trim-handle" data-trim="end">`
+      + `<line x1="${xHi.toFixed(1)}" y1="${padT}" x2="${xHi.toFixed(1)}" y2="${padT + plotH}" stroke="#c27d38" stroke-width="2"/>`
+      + `<rect x="${(xHi - 11).toFixed(1)}" y="${padT - 13}" width="22" height="15" rx="7.5" fill="#c27d38"/>`
+      + `<text x="${xHi.toFixed(1)}" y="${padT - 2.5}" text-anchor="middle" fill="#fffef9" font-size="9" font-weight="700">止</text>`
+      + `<rect x="${(xHi - 14).toFixed(1)}" y="${padT - 14}" width="28" height="${plotH + 16}" fill="transparent"/>`
+      + `</g>`;
+  }
+
+  // Interactive scrub marker
+  const sIdx = bleState.scrubIdx >= 0 && bleState.scrubIdx < pts.length ? bleState.scrubIdx : -1;
+  if (sIdx >= 0) {
+    const sp = pts[sIdx];
+    const xS = sx(sp[0]).toFixed(1);
+    html += `<line x1="${xS}" y1="${padT}" x2="${xS}" y2="${padT + plotH}" stroke="#292e25" stroke-width="1.1" stroke-dasharray="2.5 2.5" opacity="0.55"/>`;
+    html += `<circle cx="${xS}" cy="${syW(sp[1]).toFixed(1)}" r="4.6" fill="#385b43" stroke="#fffef9" stroke-width="1.8"/>`;
+    html += `<circle cx="${xS}" cy="${syF(Math.max(0, sp[2])).toFixed(1)}" r="3.6" fill="#c27d38" stroke="#fffef9" stroke-width="1.4"/>`;
+  }
+
+  svg.innerHTML = html;
+  svg._bounds = {W, H, padL, padR, padT, padB, plotW, plotH, maxT};
+
+  const readout = $('ble-scrub-readout');
+  if (readout) {
+    const p = sIdx >= 0 ? pts[sIdx] : pts[hi];
+    if (p) {
+      readout.textContent = `${_bleFmtSec(p[0])} · ${(p[1] / 100).toFixed(1)}g · ${(Math.max(0, p[2]) / 100).toFixed(1)}g/s`;
+    }
+  }
+
+  const trimBar = $('ble-trim-bar');
+  if (trimBar) {
+    trimBar.hidden = !showTrim;
+    if (showTrim && $('ble-trim-info')) {
+      const tSpan = Math.max(0, pts[hi][0] - pts[lo][0]);
+      const wEnd = (pts[hi][1] / 100).toFixed(1);
+      $('ble-trim-info').textContent = `裁剪区间 ${_bleFmtSec(pts[lo][0])} → ${_bleFmtSec(pts[hi][0])}（时长 ${_bleFmtSec(tSpan)} · ${wEnd}g）`;
+    }
+  }
+}
+
+function _nearestBleIdxByClientX(svg, clientX) {
+  const b = svg._bounds;
+  const pts = bleState.rawPoints;
+  if (!b || pts.length < 2) return 0;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return 0;
+  const vx = ((clientX - rect.left) / rect.width) * b.W;
+  const t = Math.max(0, Math.min(b.maxT, ((vx - b.padL) / b.plotW) * b.maxT));
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const d = Math.abs(pts[i][0] - t);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+function _initBleSvgEvents() {
+  const svg = $('ble-live-svg');
+  if (!svg || svg._bleBound) return;
+  svg._bleBound = true;
+
+  svg.addEventListener('pointerdown', ev => {
+    const h = ev.target.closest?.('.ble-trim-handle');
+    if (h && !bleState.recording && bleState.rawPoints.length >= 2) {
+      ev.preventDefault();
+      bleState.trimDrag = {side: h.dataset.trim, pointerId: ev.pointerId};
+      svg.setPointerCapture?.(ev.pointerId);
+      svg.classList.add('dragging');
+      return;
+    }
+    if (bleState.rawPoints.length >= 2) {
+      bleState.scrubIdx = _nearestBleIdxByClientX(svg, ev.clientX);
+      _renderBleSparkline();
+    }
+  });
+
+  svg.addEventListener('pointermove', ev => {
+    if (bleState.trimDrag && bleState.trimDrag.pointerId === ev.pointerId) {
+      const idx = _nearestBleIdxByClientX(svg, ev.clientX);
+      const maxI = bleState.rawPoints.length - 1;
+      if (bleState.trimDrag.side === 'start') {
+        bleState.trimStartIdx = Math.max(0, Math.min((bleState.trimEndIdx > 0 ? bleState.trimEndIdx : maxI) - 1, idx));
+      } else {
+        bleState.trimEndIdx = Math.max((bleState.trimStartIdx || 0) + 1, Math.min(maxI, idx));
+      }
+      _syncBleTrimSlice();
+      renderBleUI();
+      return;
+    }
+    if (bleState.rawPoints.length >= 2) {
+      bleState.scrubIdx = _nearestBleIdxByClientX(svg, ev.clientX);
+      _renderBleSparkline();
+    }
+  });
+
+  const endDrag = ev => {
+    if (!bleState.trimDrag || (ev && bleState.trimDrag.pointerId !== ev.pointerId)) return;
+    svg.releasePointerCapture?.(bleState.trimDrag.pointerId);
+    bleState.trimDrag = null;
+    svg.classList.remove('dragging');
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+  svg.addEventListener('pointerleave', () => {
+    if (!bleState.trimDrag && bleState.scrubIdx >= 0) {
+      bleState.scrubIdx = -1;
+      _renderBleSparkline();
+    }
+  });
+}
+
+function updateBleDockBar() {
+  const dock = $('ble-dock-bar');
+  if (!dock) return;
+  const modalOpen = $('timer-sheet-backdrop') && !$('timer-sheet-backdrop').hidden;
+  const showDock = (bleState.connected || bleState.rawPoints.length > 1) && !modalOpen;
+  dock.hidden = !showDock;
+  if (!showDock) return;
+  const name = $('ble-dock-name');
+  const met = $('ble-dock-metrics');
+  if (name) {
+    const bat = bleState.batteryPct != null ? ` · ${bleState.batteryPct}%` : '';
+    name.textContent = `${bleState.deviceName || 'BOOKOO 蓝牙秤'}${bat}`;
+  }
+  if (met) {
+    const status = bleState.recording ? '录制中 · ' : (bleState.rawPoints.length > 1 ? '待保存 · ' : '');
+    met.textContent = `${status}${(bleState.weightCg / 100).toFixed(1)}g · ${(Math.max(0, bleState.flowCgps) / 100).toFixed(1)}g/s · ${_bleFmtSec(bleState.timerMs)}`;
+  }
+  if ($('ble-dock-tare')) $('ble-dock-tare').hidden = !bleState.connected;
 }
 
 function renderBleUI() {
@@ -288,7 +537,7 @@ function renderBleUI() {
   if ($('ble-disconnect-btn')) $('ble-disconnect-btn').hidden = !bleState.connected;
   if ($('ble-tare-btn')) $('ble-tare-btn').hidden = !bleState.connected;
 
-  if ($('ble-telemetry')) $('ble-telemetry').hidden = !bleState.connected && !bleState.points.length;
+  if ($('ble-telemetry')) $('ble-telemetry').hidden = !bleState.connected && !bleState.rawPoints.length;
   if ($('ble-weight-val')) $('ble-weight-val').textContent = (bleState.weightCg / 100).toFixed(1);
   if ($('ble-flow-val')) $('ble-flow-val').textContent = (bleState.flowCgps / 100).toFixed(1);
   if ($('ble-timer-val')) $('ble-timer-val').textContent = duration(bleState.timerMs);
@@ -297,20 +546,21 @@ function renderBleUI() {
     if (bleState.detectedDoseG != null) $('ble-dose-pill').textContent = `已自动识粉 ${bleState.detectedDoseG}g`;
   }
 
-  const hasSaveable = bleState.points.length >= 2 && bleState.points[bleState.points.length - 1][0] >= 15000 && bleState.points[bleState.points.length - 1][1] >= 3000;
+  _syncBleTrimSlice();
+  const pts = bleState.points;
+  const hasSaveable = pts.length >= 2 && pts[pts.length - 1][0] >= 15000 && pts[pts.length - 1][1] >= 3000;
   if ($('ble-rec-btn')) {
     $('ble-rec-btn').hidden = !bleState.connected || bleState.recording;
-    $('ble-rec-btn').textContent = bleState.points.length > 1 ? '重新录制' : '手动开始录制';
+    $('ble-rec-btn').textContent = bleState.rawPoints.length > 1 ? '重新录制' : '手动开始录制';
   }
   if ($('ble-stop-btn')) $('ble-stop-btn').hidden = !bleState.recording;
   if ($('ble-save-btn')) {
     $('ble-save-btn').hidden = !hasSaveable || bleState.recording;
     $('ble-save-btn').disabled = bleState.saving;
-    const last = bleState.points[bleState.points.length - 1];
+    const last = pts[pts.length - 1];
     if (last) $('ble-save-btn').textContent = bleState.saving ? '正在保存...' : `保存这杯 (${(last[1] / 100).toFixed(1)}g · ${duration(last[0])})`;
   }
 
-  // Mirror BLE connection into header connection pill (especially helpful on personal spaces!)
   const conn = $('connection');
   const connTxt = $('connection-text');
   if (bleState.connected && conn && connTxt) {
@@ -318,6 +568,7 @@ function renderBleUI() {
     conn.classList.add('online');
     connTxt.textContent = bleState.batteryPct != null ? `蓝牙秤 · ${bleState.batteryPct}%` : '蓝牙秤在线';
   }
+  updateBleDockBar();
   _renderBleSparkline();
 }
 
@@ -391,7 +642,8 @@ async function tareBleScale() {
 
 async function saveBleBrew() {
   if (bleState.saving) return;
-  const pts = _trimBleLiftoff(bleState.points);
+  _syncBleTrimSlice();
+  const pts = bleState.points;
   if (pts.length < 2) { toast('还没有录到完整冲煮曲线'); return; }
   const last = pts[pts.length - 1];
   const durS = Math.round(last[0] / 100) / 10;
@@ -429,14 +681,29 @@ function initBleScaleUI() {
   $('ble-connect-btn')?.addEventListener('click', connectBleScale);
   $('ble-disconnect-btn')?.addEventListener('click', disconnectBleScale);
   $('ble-tare-btn')?.addEventListener('click', tareBleScale);
+  $('ble-dock-tare')?.addEventListener('click', tareBleScale);
+  $('ble-dock-open')?.addEventListener('click', () => openBrewTimerSheet('ble'));
   $('ble-rec-btn')?.addEventListener('click', () => _startBleRecording(true));
   $('ble-stop-btn')?.addEventListener('click', () => _finishBleRecording(false));
   $('ble-save-btn')?.addEventListener('click', saveBleBrew);
+  $('ble-trim-auto-btn')?.addEventListener('click', () => {
+    if (bleState.rawPoints.length < 2) return;
+    bleState.trimStartIdx = 0;
+    bleState.trimEndIdx = _computeAutoLiftoffEndIdx(bleState.rawPoints);
+    renderBleUI();
+  });
+  $('ble-trim-reset-btn')?.addEventListener('click', () => {
+    if (bleState.rawPoints.length < 2) return;
+    bleState.trimStartIdx = 0;
+    bleState.trimEndIdx = bleState.rawPoints.length - 1;
+    renderBleUI();
+  });
   $('desk-ble-btn')?.addEventListener('click', () => openBrewTimerSheet('ble'));
   $('sp-ble-open-btn')?.addEventListener('click', () => {
     if (typeof closeSpaceManageSheet === 'function') closeSpaceManageSheet();
     openBrewTimerSheet('ble');
   });
+  _initBleSvgEvents();
   renderBleUI();
 }
 
@@ -447,10 +714,14 @@ window.__sharedPourBle = {
     bleState.deviceName = 'BOOKOO_SC_U (测试)';
     _handleDecodedFrame(decodeBookooFrame(raw));
   },
+  stopForTest: () => _finishBleRecording(false),
   getState: () => ({
     connected: bleState.connected,
     recording: bleState.recording,
+    rawCount: bleState.rawPoints.length,
     pointsCount: bleState.points.length,
+    trimStartIdx: bleState.trimStartIdx,
+    trimEndIdx: bleState.trimEndIdx,
     detectedDoseG: bleState.detectedDoseG,
     weightCg: bleState.weightCg,
   }),

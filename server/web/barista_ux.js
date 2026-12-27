@@ -364,9 +364,61 @@ function initBeanSearchUI() {
   }
 }
 
+const GRIND_STEPS = ['极细', '偏细', '中细', '偏粗', '粗'];
+
+function _matchGrindStep(text) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  if (s.includes('极细') || s.includes('过细')) return '极细';
+  if (s.includes('偏细') || s.includes('略细') || s.includes('稍细')) return '偏细';
+  if (s.includes('中细') || s.includes('适中') || s.includes('均匀') || s.includes('常规')) return '中细';
+  if (s.includes('偏粗') || s.includes('中粗') || s.includes('略粗') || s.includes('稍粗')) return '偏粗';
+  if (s.includes('粗')) return '粗';
+  return '';
+}
+
+function syncGrindRailUI(val) {
+  const rail = $('grind-rail');
+  if (!rail) return;
+  const matched = _matchGrindStep(val);
+  rail.querySelectorAll('.grind-step-btn').forEach(btn => {
+    const on = btn.dataset.grind === matched;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function initGrindRailUI() {
+  const inp = $('grind-eval');
+  const rail = $('grind-rail');
+  if (inp && !inp.dataset.grindWired) {
+    inp.dataset.grindWired = '1';
+    inp.addEventListener('input', () => {
+      syncGrindRailUI(inp.value);
+      updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
+      if (typeof onQuickParamChanged === 'function') onQuickParamChanged('grind');
+    });
+  }
+  if (rail && !rail.dataset.grindWired) {
+    rail.dataset.grindWired = '1';
+    rail.querySelectorAll('.grind-step-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!inp) return;
+        const g = btn.dataset.grind || '';
+        inp.value = g;
+        if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
+        syncGrindRailUI(g);
+        updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
+        if (typeof onQuickParamChanged === 'function') onQuickParamChanged('grind');
+      });
+    });
+  }
+}
+
 function initBaristaUx() {
   initTempWheel();
   initBeanSearchUI();
+  initGrindRailUI();
   $('station-mode-btn')?.addEventListener('click', toggleStationMode);
   $('params-fold-btn')?.addEventListener('click', () => {
     const card = $('brew-params-card');

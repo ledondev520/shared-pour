@@ -171,6 +171,17 @@ function _renderTimerBeanSelect(forceBeanId = null) {
   _syncBeanDefaultsToTimer(Boolean(forceBeanId) || (!prev && !timerRunning && !timerStages.length));
 }
 
+function _activeTimerGrindHint() {
+  const b = _selectedTimerBean();
+  const sameBrew = typeof current !== 'undefined' && current && (!b || current.bean_id === b.id);
+  const liveInput = sameBrew ? String($('grind-eval')?.value || '').trim() : '';
+  if (liveInput) return liveInput.slice(0, 12);
+  const curGrind = sameBrew ? String(current.grind_eval || '').trim() : '';
+  if (curGrind) return curGrind.slice(0, 12);
+  const recGrind = String(b?.recipe?.grind || '').trim();
+  return recGrind ? recGrind.slice(0, 12) : '';
+}
+
 function _updateTimerParamSummary() {
   const el = $('tm-param-summary-text');
   if (!el) return;
@@ -178,11 +189,13 @@ function _updateTimerParamSummary() {
   const dose = ($('tm-dose')?.value || '').trim();
   const temp = ($('tm-temp')?.value || '').trim();
   const notes = ($('tm-notes')?.value || '').trim();
+  const grind = _activeTimerGrindHint();
   const parts = [];
   if (b) parts.push((b.active ? '在喝 · ' : '') + b.name);
   else parts.push('自由记杯');
   if (dose) parts.push(`${dose}g粉`);
   if (temp) parts.push(`${temp}°C`);
+  if (grind) parts.push(grind);
   if (notes) parts.push('有备注');
   el.textContent = parts.join(' · ');
 }
@@ -691,7 +704,7 @@ function setTimerMode(nextMode) {
   if ($('tm-sticky-footer')) $('tm-sticky-footer').hidden = timerMode !== 'live';
   const sheet = document.querySelector('.timer-sheet');
   if (sheet) {
-    sheet.classList.toggle('has-curve', timerMode !== 'ble');
+    sheet.classList.add('has-curve');
     sheet.dataset.mode = timerMode;
   }
   if (timerMode === 'quick') {
@@ -734,6 +747,7 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   }
   bd.hidden = false;
   bd.setAttribute('aria-hidden', 'false');
+  if (typeof updateBleDockBar === 'function') updateBleDockBar();
 }
 
 function closeBrewTimerSheet(force = false) {
@@ -743,6 +757,7 @@ function closeBrewTimerSheet(force = false) {
   if (timerRunning) _resetTimerState();
   bd.hidden = true;
   bd.setAttribute('aria-hidden', 'true');
+  if (typeof updateBleDockBar === 'function') updateBleDockBar();
 }
 
 async function _submitManualBrew(payload, btn) {

@@ -195,15 +195,97 @@ function renderAdvisor(adv) {
   if (st) st.textContent = adv.updated_ms ? `自动同步 · ${date(adv.updated_ms)}` : '自动同步';
 }
 
-function openPairLightbox(pair, showAlt) {
-  lightboxState = {pair, showAlt: Boolean(showAlt && pair.altUrl)};
+let _lbWipePct = 50;
+let _lbWipeBound = false;
+
+function _applyLightboxWipe(pct) {
+  _lbWipePct = Math.max(5, Math.min(95, Math.round(pct)));
+  const topWrap = $('lightbox-wipe-top-wrap');
+  const div = $('lightbox-wipe-divider');
+  const knob = $('lightbox-wipe-knob');
+  if (topWrap) topWrap.style.clipPath = `inset(0 ${100 - _lbWipePct}% 0 0)`;
+  if (div) div.style.left = `${_lbWipePct}%`;
+  if (knob) knob.setAttribute('aria-valuenow', String(_lbWipePct));
+}
+
+function _initLightboxWipeEvents() {
+  if (_lbWipeBound) return;
+  const stage = $('lightbox-wipe');
+  const knob = $('lightbox-wipe-knob');
+  const blend = $('lightbox-blend');
+  if (!stage) return;
+  _lbWipeBound = true;
+  stage.addEventListener('click', e => e.stopPropagation());
+  const updateFromX = cx => {
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    _applyLightboxWipe(((cx - rect.left) / rect.width) * 100);
+  };
+  let dragging = false;
+  stage.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+    dragging = true;
+    stage.setPointerCapture?.(ev.pointerId);
+    updateFromX(ev.clientX);
+  });
+  stage.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    updateFromX(ev.clientX);
+  });
+  const endDrag = ev => {
+    if (!dragging) return;
+    dragging = false;
+    stage.releasePointerCapture?.(ev.pointerId);
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  knob?.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); _applyLightboxWipe(_lbWipePct - 5); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); _applyLightboxWipe(_lbWipePct + 5); }
+  });
+  blend?.addEventListener('input', () => {
+    const base = $('lightbox-wipe-base');
+    if (base) base.style.opacity = String(Math.max(0, Math.min(1, Number(blend.value || 100) / 100)));
+  });
+}
+
+function openPairLightbox(pair, showAlt, compareMode = false) {
+  _initLightboxWipeEvents();
+  const both = Boolean(pair.url && pair.altUrl);
+  const inCompare = Boolean(compareMode && both);
+  lightboxState = {pair, showAlt: Boolean(showAlt && pair.altUrl), compareMode: inCompare};
   const showingAlt = lightboxState.showAlt;
   const activeUrl = showingAlt ? pair.altUrl : pair.url;
   const otherUrl = showingAlt ? pair.url : pair.altUrl;
-  $('lightbox-img').src = activeUrl;
-  $('lightbox-caption').textContent = showingAlt ? pair.altCaption : pair.caption;
-  const both = Boolean(pair.url && pair.altUrl);
-  $('lightbox-switch').hidden = !both;
+
+  const singleImg = $('lightbox-img');
+  const wipe = $('lightbox-wipe');
+  if (inCompare && wipe) {
+    singleImg.hidden = true;
+    wipe.hidden = false;
+    if ($('lightbox-wipe-base')) {
+      $('lightbox-wipe-base').src = pair.url;
+      $('lightbox-wipe-base').style.opacity = '1';
+    }
+    if ($('lightbox-wipe-top')) $('lightbox-wipe-top').src = pair.altUrl;
+    if ($('lightbox-wipe-lbl-l')) $('lightbox-wipe-lbl-l').textContent = pair.leftLabel || pair.altCaption || '原图';
+    if ($('lightbox-wipe-lbl-r')) $('lightbox-wipe-lbl-r').textContent = pair.rightLabel || '导图';
+    if ($('lightbox-blend')) $('lightbox-blend').value = '100';
+    _applyLightboxWipe(50);
+    $('lightbox-caption').textContent = pair.caption || '左右拖动拉帘对照';
+  } else {
+    if (wipe) wipe.hidden = true;
+    singleImg.hidden = false;
+    singleImg.src = activeUrl;
+    $('lightbox-caption').textContent = showingAlt ? pair.altCaption : pair.caption;
+  }
+
+  if ($('lightbox-blend-wrap')) $('lightbox-blend-wrap').hidden = !inCompare;
+  if ($('lightbox-compare-btn')) {
+    $('lightbox-compare-btn').hidden = !both;
+    $('lightbox-compare-btn').textContent = inCompare ? '退出拉帘' : '拉帘对照';
+  }
+  $('lightbox-switch').hidden = !both || inCompare;
   if (both) {
     $('lightbox-switch').textContent = showingAlt ? pair.toMain : pair.toAlt;
     if (otherUrl) warmImageUrl(otherUrl);
@@ -264,6 +346,8 @@ function openLightbox(bean, mode) {
     altCaption: '豆卡原图',
     toAlt: '看原图',
     toMain: '看插画',
+    leftLabel: '豆卡原图',
+    rightLabel: '风味插画',
     actions,
   }, mode === 'orig' && bean.art_url && bean.image_url);
 }
@@ -271,7 +355,11 @@ $('lightbox').addEventListener('click', () => { $('lightbox').hidden = true; });
 $('lightbox-bar').addEventListener('click', e => e.stopPropagation());
 $('lightbox-switch').addEventListener('click', () => {
   if (!lightboxState) return;
-  openPairLightbox(lightboxState.pair, !lightboxState.showAlt);
+  openPairLightbox(lightboxState.pair, !lightboxState.showAlt, false);
+});
+$('lightbox-compare-btn')?.addEventListener('click', () => {
+  if (!lightboxState) return;
+  openPairLightbox(lightboxState.pair, lightboxState.showAlt, !lightboxState.compareMode);
 });
 
 let editingBean = null;

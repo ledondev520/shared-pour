@@ -177,6 +177,7 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 'id="ble-connect-btn"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
                 'id="tm-sticky-footer"', 'id="params-fold-btn"',
                 'id="tm-curve-svg"', 'id="tm-curve-pane"',
+                'id="grind-rail"', 'id="ble-dock-bar"', 'id="lightbox-wipe"',
             ):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
@@ -190,7 +191,8 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 b"renderHeroCoaching", b"updateOnboardStrip", b"_updateTimerParamSummary",
                 b"updateParamsFoldSummary", b"_getTimerRecipeMarks", b"focusBrewPhase",
                 b"scrubChartByClientX", b"_renderTimerCurve", b"quickSaveBeanWeight",
-                b"openLatteCompareWith",
+                b"openLatteCompareWith", b"buildBedWipeComparator", b"syncGrindRailUI",
+                b"updateBleDockBar",
             ):
                 self.assertIn(sym, bjs)
             self.assertNotIn(b"renderTriageBars", bjs)
