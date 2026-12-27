@@ -40,6 +40,18 @@ def require_owner(space_id: int, is_owner: bool, msg: str = "仅吧主可以进�
         raise SpaceForbiddenError(msg)
 
 
+def can_operate(space_id: int, is_owner: bool) -> bool:
+    """Main bar (space_id == 0) keeps daily brewing/tuning/latte practice open without passcode;
+    only bean catalog/stock management, destructive deletes, and space settings require owner unlock.
+    Personal sub-spaces (/s/<slug>/) still keep strict owner-only isolation."""
+    return bool(is_owner or int(space_id) == 0)
+
+
+def require_operator(space_id: int, is_owner: bool, msg: str = "仅吧主可以进行此项操作") -> None:
+    if not can_operate(space_id, is_owner):
+        raise SpaceForbiddenError(msg)
+
+
 def resolve_request_space(store, raw_route: str, client_id: str, cookie_header: str, secret: str):
     """Resolve URL prefix to (space_dict, inner_route, is_owner, redirect_slug). Raises LookupError if unknown slug."""
     slug, inner, needs_redir = parse_space_prefix(raw_route)

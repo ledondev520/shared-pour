@@ -439,7 +439,7 @@ function buildLatteCritiqueBody(a) {
     return wrap;
   }
   if (a.ai_status === 'error') {
-    wrap.append(element('p', 'ai-error', '点评暂时失败：' + (a.ai_error || '请点重试')));
+    wrap.append(element('p', 'muted-sm', '点评暂未就绪'));
     return wrap;
   }
   const c = a.critique;
@@ -573,7 +573,7 @@ function buildLatteCard(a, isFeatured, inModal = false) {
     acts.append(reBtn);
   }
   if (a.is_mine || a.author === guestInfo.name || a.author === guestName) {
-    const delBtn = element('button', 'icon-btn latte-act-btn danger owner-only');
+    const delBtn = element('button', 'icon-btn latte-act-btn danger owner-only admin-only');
     delBtn.type = 'button';
     delBtn.setAttribute('aria-label', '删除拉花作品');
     delBtn.title = '删除';

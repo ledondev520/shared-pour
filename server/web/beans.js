@@ -369,6 +369,7 @@ function closeBeanSheet() {
   editingBean = null;
 }
 function openBeanSheet(bean, field) {
+  if (typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
   const isDate = field === 'roast_date';
   const input = $(isDate ? 'roast-date-input' : 'weight-input');
   const other = $(isDate ? 'weight-input' : 'roast-date-input');
@@ -700,14 +701,14 @@ function renderBeans(force = false) {
       p.append(element('span', 'ai-spinner'), element('span', '', '正在识别豆卡并生成专属冲煮配方...'));
       card.append(p);
     } else if (b.ai_status === 'error') {
-      card.append(element('p', 'ai-error', '识别失败：' + (b.ai_error || '请重试')));
+      card.append(element('p', 'muted-sm', '豆卡识别暂未完成'));
     }
     if (b.art_status === 'pending') {
       const p = element('div', 'ai-pending');
       p.append(element('span', 'ai-spinner'), element('span', '', '正在绘制手绘风味插画（约 25 秒）...'));
       card.append(p);
     } else if (b.art_status === 'error') {
-      card.append(element('p', 'ai-error', '插画绘制失败：' + (b.art_error || '请点大图重试')));
+      card.append(element('p', 'muted-sm', '插画暂未生成'));
     }
     if (b.ai_status !== 'pending' && b.recipe) {
       const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');

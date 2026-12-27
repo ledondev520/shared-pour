@@ -1040,7 +1040,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
 def annotate(db, brew_id, patch, *, space_id: int = 0, is_owner: bool = True):
     if not isinstance(patch, dict) or not patch or set(patch) - {'liked','notes','bean','dose_g','temp_c','bean_id','taste_feedback','grind_eval'}:
         raise ValueError('invalid annotation fields')
-    if not is_owner and (set(patch) - {'liked', 'taste_feedback'}):
+    if not spaces.can_operate(space_id, is_owner) and (set(patch) - {'liked', 'taste_feedback'}):
         raise spaces.SpaceForbiddenError('仅吧主可以编辑冲煮参数与备注')
     patch = dict(patch)
     for key, value in list(patch.items()):

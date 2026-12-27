@@ -764,7 +764,58 @@ class AIReviewTests(unittest.TestCase):
             )
         self.assertEqual(len(calls), 2)
         self.assertGreaterEqual(calls[0]["generationConfig"]["maxOutputTokens"], 8192)
+        self.assertEqual(calls[0]["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MEDIUM")
+        self.assertEqual(calls[1]["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW")
         self.assertEqual(res["grind_assessment"], "中粗 · 颗粒略散")
+
+    def test_comment_coach_auto_requeues_transient_failure_silently(self):
+        from server import comment_coach, notebook
+        store = Store(self.path)
+        for p in [self.make_sample(1000, 3000, 1000, boot="r1"), self.make_sample(20000, 18000, 20000, boot="r1"), self.make_sample(0, 0, 22000, boot="r1")]:
+            store.save(p, "bookoo-s3-01")
+        with closing(store.connect()) as db:
+            c1 = notebook.add_comment(db, 1, {"author": "Stans", "content": "偏淡"}, db_path=self.path)
+
+        attempts = []
+
+        def flaky_caller(api_key, payload, image_bytes=None, image_mime=None, model=None):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("temporary upstream blip")
+            return {
+                "reply": "自动重试后给出的建议：下一杯调细半格。",
+                "is_coffee_bed": False,
+                "grind_assessment": "",
+                "guide_caption": "",
+                "guide_edit_prompt": "",
+                "should_update_bean_recipe": False,
+                "evolution_note": "",
+                "evolved_recipe": {
+                    "dose_g": 15, "water_g": 240, "ratio": "1:16", "temp_c": "92°C",
+                    "grind": "中细", "target_time": "2:15", "steps": [], "tip": "",
+                },
+            }
+
+        coach = comment_coach.CommentCoach(
+            store, api_key="sk-test", model="gpt-6.2-sol",
+            triage_caller=lambda *a, **k: {"is_spam": False, "taste_tag": "sour_weak", "has_taste_feedback": True, "needs_pour_guide": False},
+            caller=flaky_caller,
+        )
+        coach.retry_delays = (0.05,)
+        coach.schedule(1, c1["id"])
+        deadline = time.time() + 4.0
+        status = ""
+        reply = ""
+        while time.time() < deadline:
+            with closing(store.connect()) as db:
+                row = db.execute("SELECT ai_reply_status, ai_reply FROM brew_comments WHERE id=?", (c1["id"],)).fetchone()
+                status, reply = row["ai_reply_status"], row["ai_reply"]
+            if status == "ready":
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(status, "ready")
+        self.assertIn("自动重试后给出的建议", reply)
 
 
 if __name__ == "__main__":

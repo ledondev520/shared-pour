@@ -1396,7 +1396,7 @@ function renderReview(data) {
     return;
   }
   if (rv.status === 'error') {
-    body.append(element('p', 'ai-error', '点评暂时失败：' + (rv.error || '请稍后重试')));
+    body.append(element('p', 'muted-sm', '复盘暂未就绪，可稍后刷新查看。'));
     renderHeroCoaching(data);
     return;
   }

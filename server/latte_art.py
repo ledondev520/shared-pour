@@ -256,7 +256,7 @@ def update_latte_art(db, art_id: int, patch: dict, *, client_id: str = "", db_pa
     if not isinstance(patch, dict) or not patch or set(patch) - {"liked", "title", "pattern", "note"}:
         raise ValueError("invalid latte art patch")
     sid = int(space_id)
-    if not is_owner and (set(patch) - {"liked"}):
+    if not spaces.can_operate(sid, is_owner) and (set(patch) - {"liked"}):
         raise spaces.SpaceForbiddenError("仅吧主可以编辑拉花作品信息")
     updates: dict = {}
     if "liked" in patch:
@@ -590,7 +590,7 @@ def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict,
     """Dispatch POST /api/latte* routes; returns JSON payload or None if unmatched."""
     sid = int(space_id)
     if route == "/api/latte":
-        spaces.require_owner(sid, is_owner, "仅吧主可以在此吧台上传拉花作品")
+        spaces.require_operator(sid, is_owner, "仅吧主可以在此吧台上传拉花作品")
         if not isinstance(body, dict):
             raise ValueError("内容格式不正确")
         payload = dict(body)
@@ -624,7 +624,7 @@ def handle_post(store, route: str, body, *, client_id: str, guest_profile: dict,
 
     m = RE_LATTE_REVIEW.fullmatch(route)
     if m:
-        spaces.require_owner(sid, is_owner, "仅吧主可以触发拉花点评")
+        spaces.require_operator(sid, is_owner, "仅吧主可以触发拉花点评")
         art_id = int(m.group(1))
         if not latte_coach or not latte_coach.enabled:
             raise RuntimeError("拉花点评尚未启用")

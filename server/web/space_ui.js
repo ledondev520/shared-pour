@@ -3,8 +3,12 @@
 let currentSpace = null;
 let myOwnedSpace = null;
 
-function isCurrentSpaceReadOnly() {
+function isOwnerLocked() {
   return Boolean(currentSpace && !currentSpace.is_owner);
+}
+
+function isCurrentSpaceReadOnly() {
+  return Boolean(currentSpace && !currentSpace.is_owner && !currentSpace.is_main);
 }
 
 function _spaceAbsoluteUrl(slug) {
@@ -51,9 +55,11 @@ function applySpaceStatus(status) {
   myOwnedSpace = mine;
 
   const isPersonal = Boolean(sp && !sp.is_main);
-  const readOnly = Boolean(sp && !sp.is_owner);
+  const ownerLocked = Boolean(sp && !sp.is_owner);
+  const readOnly = Boolean(sp && !sp.is_owner && !sp.is_main);
   document.body.classList.toggle('space-personal', isPersonal);
   document.body.classList.toggle('space-readonly', readOnly);
+  document.body.classList.toggle('owner-locked', ownerLocked);
   if ($('role-tab-barista')) {
     $('role-tab-barista').textContent = readOnly ? '冲煮复盘' : '调参复盘';
   }

@@ -463,39 +463,67 @@ def call_gemini_review(api_key: str, context: dict, model: str = DEFAULT_GEMINI_
     base_url = endpoint_tpl.format(model=urllib.parse.quote(model, safe=""))
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
-    try:
-        data = cache_media.https_post_json(
-            url,
-            payload,
-            headers={"Content-Type": "application/json"},
-            timeout=timeout,
-            ensure_ascii=False,
-        )
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"Gemini HTTP {e.code}: {detail}") from None
-    except Exception as e:
-        raise RuntimeError(f"Gemini request failed: {type(e).__name__}") from None
+    last_err: Exception | None = None
+    for attempt in range(3):
+        cur_level = "MEDIUM" if (attempt >= 1 and level == "HIGH") else ("LOW" if attempt == 2 else level)
+        req_payload = payload if cur_level == level else {
+            **payload,
+            "generationConfig": {**payload["generationConfig"], "thinkingConfig": {"thinkingLevel": cur_level}},
+        }
+        try:
+            data = cache_media.https_post_json(
+                url,
+                req_payload,
+                headers={"Content-Type": "application/json"},
+                timeout=timeout,
+                ensure_ascii=False,
+            )
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")[:300]
+            last_err = RuntimeError(f"Gemini HTTP {e.code}: {detail}")
+            if e.code in (408, 429, 500, 502, 503, 504) and attempt < 2:
+                logging.warning("Gemini review transient HTTP %d (attempt %d); auto-retrying", e.code, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
+        except Exception as e:
+            last_err = RuntimeError(f"Gemini request failed: {type(e).__name__}")
+            if attempt < 2:
+                logging.warning("Gemini review network error (%s, attempt %d); auto-retrying", type(e).__name__, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
 
-    cands = data.get("candidates") or []
-    if not cands:
-        raise RuntimeError("Gemini returned no candidates")
-    parts = (cands[0].get("content") or {}).get("parts") or []
-    raw_text = "".join(
-        str(p.get("text") or "")
-        for p in parts
-        if isinstance(p, dict) and not p.get("thought") and p.get("text")
-    ).strip()
-    if raw_text.startswith("```"):
-        raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-    if not raw_text:
-        raise RuntimeError("Gemini returned empty response text")
-    return _normalize_review_payload(
-        json.loads(raw_text),
-        model_used=str(data.get("modelVersion") or model),
-        effort=effort,
-        usage=usage_ledger.parse_gemini_usage(data),
-    )
+        cands = data.get("candidates") or []
+        parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+        raw_text = "".join(
+            str(p.get("text") or "")
+            for p in parts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ).strip()
+        if raw_text.startswith("```"):
+            raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        if not raw_text:
+            last_err = RuntimeError("Gemini returned empty response text")
+            if attempt < 2:
+                logging.warning("Gemini review empty text (attempt %d); auto-retrying", attempt + 1)
+                continue
+            raise last_err
+        try:
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            if attempt < 2:
+                logging.warning("Gemini review invalid JSON (%s, attempt %d); auto-retrying", exc, attempt + 1)
+                continue
+            raise
+        return _normalize_review_payload(
+            parsed,
+            model_used=str(data.get("modelVersion") or model),
+            effort=cur_level.lower(),
+            usage=usage_ledger.parse_gemini_usage(data),
+        )
+    raise last_err or RuntimeError("Gemini returned empty response text")
 
 
 def read_review(db, brew_id: int) -> dict | None:
@@ -687,7 +715,14 @@ class Reviewer:
                     )
 
             active_key = self.gemini_api_key if self.uses_gemini else self.api_key
-            result = self.caller(active_key, context, model=self.model, effort=self.effort)
+            try:
+                result = self.caller(active_key, context, model=self.model, effort=self.effort)
+            except Exception as primary_err:
+                if self.caller is call_gemini_review and self.api_key:
+                    logging.warning("Gemini review failed after retries for brew %d (%s); auto-failing over to OpenAI", brew_id, primary_err)
+                    result = call_openai_review(self.api_key, context, model=DEFAULT_MODEL, effort=self.effort)
+                else:
+                    raise
             if triage_fut is not None:
                 try:
                     triage_result = triage_fut.result(timeout=15)

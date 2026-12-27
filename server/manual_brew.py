@@ -234,7 +234,7 @@ def handle_manual_post(
 ) -> dict | None:
     """Dispatch POST /api/brews/manual and POST /api/brews/<id>/delete."""
     if route == "/api/brews/manual":
-        spaces.require_owner(space_id, is_owner, "仅吧主可以在此吧台记录冲煮")
+        spaces.require_operator(space_id, is_owner, "仅吧主可以在此吧台记录冲煮")
         with closing(store.connect()) as db:
             brew_id = create_manual_brew(db, body, space_id=space_id)
         store.bump()

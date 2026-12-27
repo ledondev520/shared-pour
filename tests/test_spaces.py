@@ -295,22 +295,33 @@ class MultiSpaceTests(unittest.TestCase):
                 with closing(collector.Store(db_path).connect()) as db:
                     spaces.set_main_passcode(db, "9876")
 
-                # Visitor is now read-only on main bar
+                # Visitor is locked for bean stock & destructive deletes, but CAN tune brew params & log cups!
                 st, st_v, _ = self._req(port, "GET", "/api/status", headers=guest)
                 self.assertEqual(st, 200)
                 self.assertTrue(st_v["space"]["is_main"])
                 self.assertTrue(st_v["space"]["has_lock"])
                 self.assertFalse(st_v["space"]["is_owner"])
 
-                # Visitor CANNOT mutate bean stock, edit brew params, or upload latte art (403)
+                # Visitor CANNOT mutate bean stock/catalog or delete brews/latte (403)
                 st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}", {"weight_g": 999}, headers=guest)
                 self.assertEqual(st, 403)
-                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"dose_g": 99}, headers=guest)
+                st, _, _ = self._req(port, "POST", "/api/beans", {"name": "偷加豆"}, headers=guest)
                 self.assertEqual(st, 403)
-                st, _, _ = self._req(port, "POST", "/api/latte", {"image_data": TINY_PNG, "pattern": "爱心"}, headers=guest)
+                st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}/activate", {}, headers=guest)
+                self.assertEqual(st, 403)
+                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/delete", {}, headers=guest)
                 self.assertEqual(st, 403)
 
-                # Visitor CAN still like, submit taste feedback, and post sensory comments (200)
+                # Visitor CAN tune brew params, log manual cups, upload latte art, like, and comment (200)
+                st, tuned, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"dose_g": 16, "temp_c": 93, "grind_eval": "中细"}, headers=guest)
+                self.assertEqual(st, 200)
+                self.assertEqual(tuned["dose_g"], 16)
+                st, lat0, _ = self._req(port, "POST", "/api/latte", {"image_data": TINY_PNG, "pattern": "爱心", "analyze": False}, headers=guest)
+                self.assertEqual(st, 200)
+                # Deleting latte art still requires owner passcode (403)
+                st, _, _ = self._req(port, "POST", f"/api/latte/{lat0['id']}/delete", {}, headers=guest)
+                self.assertEqual(st, 403)
+
                 st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"liked": True, "taste_feedback": "balanced"}, headers=guest)
                 self.assertEqual(st, 200)
                 st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/comments", {

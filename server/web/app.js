@@ -11,6 +11,7 @@ function rememberMyComment(id) {
 function canDeleteComment(c) {
   if (!c || c._optimistic) return false;
   if (c.is_mine || myCommentIds.has(c.id)) return true;
+  if (typeof isOwnerLocked === 'function' && isOwnerLocked()) return false;
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return false;
   const saved = (localStorage.getItem(AUTHOR_KEY) || '').trim();
   const mine = new Set([guestInfo.name, saved, guestName].filter(Boolean));
@@ -317,10 +318,23 @@ function renderBeanSelect(selectedId, fallbackName = '') {
   sel.value = selectedId ? String(selectedId) : '';
 }
 
-let _quickSaveTimer = 0;
+let _quickSaveTimer = 0, _paramRetryTimer = 0, _paramRetryAttempt = 0;
+function _scheduleAutoSaveRetry(expectedId) {
+  clearTimeout(_paramRetryTimer);
+  const delays = [1500, 3500, 8000, 15000, 25000];
+  if (_paramRetryAttempt >= delays.length) return;
+  const waitMs = delays[_paramRetryAttempt++];
+  _paramRetryTimer = setTimeout(() => {
+    if (dirty && current && !current._partial && current.id === expectedId) {
+      saveCurrentBrewParams(true);
+    }
+  }, waitMs);
+}
 function onQuickParamChanged(field) {
   if (!current || current._partial) return;
   dirty = true;
+  _paramRetryAttempt = 0;
+  clearTimeout(_paramRetryTimer);
   if ($('save-state')) $('save-state').textContent = '保存中...';
   if (field === 'bean') {
     const id = Number($('bean-select')?.value || 0);
@@ -708,13 +722,7 @@ function renderCommentMedia(box, c) {
       }
       fig.append(foot);
       rp.append(fig);
-    } else if (c.guide_status === 'error') {
-      rp.append(element('p', 'muted-sm', '方向图暂时未能生成，文字建议已就绪。'));
     }
-    box.append(rp);
-  } else if (c.ai_reply_status === 'error') {
-    const rp = element('div', 'comment-reply');
-    rp.append(element('p', 'muted-sm', '此次判研暂时中断，可重新拍图或稍后重试。'));
     box.append(rp);
   }
 }
@@ -1053,6 +1061,7 @@ $('comment-form').addEventListener('submit', async e => {
 async function saveCurrentBrewParams(isAuto = false) {
   if (!current || current._partial) return;
   clearTimeout(_quickSaveTimer);
+  clearTimeout(_paramRetryTimer);
   const button = $('save'), id = current.id;
   const beanIdVal = $('bean-select').value ? Number($('bean-select').value) : null;
   const picked = beanIdVal ? beanList.find(b => b.id === beanIdVal) : null;
@@ -1074,7 +1083,7 @@ async function saveCurrentBrewParams(isAuto = false) {
     temp_c: nextTemp, grind_eval: nextGrind, bean_card: picked || null,
   });
   dirty = false;
-  if ($('save-state')) $('save-state').textContent = '保存中...';
+  if ($('save-state')) $('save-state').textContent = _paramRetryAttempt > 0 ? '同步中...' : '保存中...';
   updateDetailHeader(current);
   brews = brews.map(b => b.id === id ? {...b, bean: beanName, bean_id: beanIdVal, dose_g: nextDose, temp_c: nextTemp, grind_eval: nextGrind, notes: nextNotes} : b);
   renderList();
@@ -1083,6 +1092,7 @@ async function saveCurrentBrewParams(isAuto = false) {
   let syncAfter = false;
   try {
     const data = normalizeDetail(await api(`/api/brews/${id}?compact=1&no_bean_card=1`, patch));
+    _paramRetryAttempt = 0;
     if (data._versions) applyReturnedVersions(data._versions);
     cacheDetail(data, true);
     if (current && current.id === id) {
@@ -1103,13 +1113,22 @@ async function saveCurrentBrewParams(isAuto = false) {
     if (!isAuto) toast('参数已保存');
     if (stockChanged) { lastVersions.beans = ''; syncAfter = true; }
   } catch (error) {
-    if (current && current.id === id) {
-      Object.assign(current, prev); dirty = true; updateDetailHeader(current);
-      if ($('save-state')) $('save-state').textContent = '保存失败';
-      if (button) { button.textContent = '重试保存'; button.hidden = false; }
+    const isClientErr = Boolean(error && error.status >= 400 && error.status < 500);
+    if (isClientErr) {
+      _paramRetryAttempt = 0;
+      if (current && current.id === id) {
+        Object.assign(current, prev); dirty = false; updateDetailHeader(current);
+        if ($('save-state')) $('save-state').textContent = '';
+      }
+      brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);
+      renderList();
+      if (error.message) toast(error.message);
+    } else if (current && current.id === id) {
+      // Transient network/server hiccup: keep edits intact and auto-retry silently in background
+      dirty = true;
+      if ($('save-state')) $('save-state').textContent = '同步中...';
+      _scheduleAutoSaveRetry(id);
     }
-    brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);
-    renderList(); toast(error.message);
   } finally {
     if (button) button.disabled = false;
     endMutation();
@@ -1199,10 +1218,16 @@ $('like').addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('online', () => {
+  if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { pause(); abortActivePoll(); clearTimeout(pollTimer); }
-  else if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
-  else schedulePoll();
+  else {
+    if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
+    if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
+    else schedulePoll();
+  }
 });
 window.addEventListener('resize', () => {
   if (!current || _resizeRaf) return;

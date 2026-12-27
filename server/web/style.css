@@ -1021,19 +1021,25 @@ body:has(.sheet-backdrop:not([hidden])) .toast{bottom:auto;top:16px}
 .lightbox-blend-wrap{display:inline-flex;align-items:center}
 .lightbox-blend-lbl{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#e7eae2;white-space:nowrap}
 .lightbox-blend-lbl input[type=range]{width:92px;accent-color:#8cb096}
+body.owner-locked .admin-only,
+body.owner-locked #bean-scan-btn,
+body.owner-locked .bean-set-active-btn,
+body.owner-locked .bean-wt-edit,
+body.owner-locked .bean-wt-nudge,
+body.owner-locked .bean-stock-right,
+body.owner-locked .recipe-rerun-btn,
+body.owner-locked .bean-thumb-empty,
+body.owner-locked .active-bean-bar.empty-bean,
+body.owner-locked .lightbox-actions,
+body.owner-locked #brew-delete-btn,
+body.owner-locked #onboard-bean-btn,
+body.owner-locked #empty-scan-btn{display:none!important}
+body.owner-locked .roast-date{pointer-events:none;cursor:default}
 body.space-readonly .owner-only,
 body.space-readonly #notes-fold,
 body.space-readonly #ai-rerun,
-body.space-readonly #bean-scan-btn,
 body.space-readonly #latte-upload-btn,
-body.space-readonly #latte-empty-btn,
-body.space-readonly .bean-set-active-btn,
-body.space-readonly .bean-wt-edit,
-body.space-readonly .recipe-rerun-btn,
-body.space-readonly .bean-thumb-empty,
-body.space-readonly .active-bean-bar.empty-bean,
-body.space-readonly .lightbox-actions{display:none!important}
-body.space-readonly .roast-date{pointer-events:none;cursor:default}
+body.space-readonly #latte-empty-btn{display:none!important}
 @media(max-width:1100px){
   .onboard-strip{flex-wrap:wrap;gap:9px}
   .hero-grid{grid-template-columns:1fr;gap:14px}

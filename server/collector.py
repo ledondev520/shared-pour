@@ -885,7 +885,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
             m = RE_BREW_REVIEW.fullmatch(route)
             if m:
-                spaces.require_owner(sid, is_owner, '仅吧主可以触发冲煮复盘')
+                spaces.require_operator(sid, is_owner, '仅吧主可以触发冲煮复盘')
                 brew_id = int(m.group(1))
                 if not reviewer or not reviewer.enabled:
                     self.reply(503, {'error': 'AI 点评尚未启用'})
@@ -908,7 +908,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     return
                 force = ('force=1' in query) or (isinstance(body, dict) and bool(body.get('force')))
                 if force:
-                    spaces.require_owner(sid, is_owner, '仅吧主可以强制刷新共饮风味卡')
+                    spaces.require_operator(sid, is_owner, '仅吧主可以强制刷新共饮风味卡')
                 want_async = 'async=1' in query
                 with closing(store.connect()) as db:
                     if not db.execute('SELECT 1 FROM brews WHERE id=? AND space_id=?', (brew_id, sid)).fetchone():

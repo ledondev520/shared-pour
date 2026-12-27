@@ -230,19 +230,35 @@ def call_gemini_comment_diagnosis(
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
     last_err: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(3):
+        cur_level = "LOW" if (attempt >= 1 and level == "MEDIUM") else level
+        req_body = body if cur_level == level else {
+            **body,
+            "generationConfig": {**body["generationConfig"], "thinkingConfig": {"thinkingLevel": cur_level}},
+        }
         try:
             data = cache_media.https_post_json(
                 url,
-                body,
+                req_body,
                 headers={"Content-Type": "application/json"},
                 timeout=timeout,
                 ensure_ascii=False,
             )
         except urllib.error.HTTPError as e:
-            raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
+            detail = e.read().decode("utf-8", errors="replace")[:220]
+            last_err = RuntimeError(f"Gemini HTTP {e.code}: {detail}")
+            if e.code in (408, 429, 500, 502, 503, 504) and attempt < 2:
+                logging.warning("Gemini comment coach transient HTTP %d (attempt %d); auto-retrying", e.code, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
         except Exception as e:
-            raise RuntimeError(f"Leon 回复请求失败: {type(e).__name__}") from None
+            last_err = RuntimeError(f"Leon 回复请求失败: {type(e).__name__}")
+            if attempt < 2:
+                logging.warning("Gemini comment coach network error (%s, attempt %d); auto-retrying", type(e).__name__, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
         if usage_out is not None:
             usage_out.update(usage_ledger.parse_gemini_usage(data))
             usage_out["_model"] = str(data.get("modelVersion") or model)
@@ -257,16 +273,16 @@ def call_gemini_comment_diagnosis(
             raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
         if not raw:
             last_err = RuntimeError("Leon 回复为空")
-            if attempt == 0:
-                logging.warning("Gemini comment coach returned empty text; retrying once")
+            if attempt < 2:
+                logging.warning("Gemini comment coach returned empty text (attempt %d); auto-retrying", attempt + 1)
                 continue
             raise last_err
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
             last_err = exc
-            if attempt == 0:
-                logging.warning("Gemini comment coach returned invalid JSON (%s); retrying once", exc)
+            if attempt < 2:
+                logging.warning("Gemini comment coach returned invalid JSON (%s, attempt %d); auto-retrying", exc, attempt + 1)
                 continue
             raise
     raise last_err or RuntimeError("Leon 回复为空")
@@ -352,6 +368,8 @@ class CommentCoach:
         self.max_per_day = max_per_day
         self._lock = threading.Lock()
         self._inflight: set[int] = set()
+        self._retry_counts: dict[int, int] = {}
+        self.retry_delays = (8.0, 20.0)
 
     @property
     def uses_gemini(self) -> bool:
@@ -537,12 +555,28 @@ class CommentCoach:
             u_rep: dict = {}
             reply_key = self.gemini_api_key if self.uses_gemini else self.api_key
             if self.caller in (call_openai_comment_diagnosis, call_gemini_comment_diagnosis):
-                res = self.caller(
-                    reply_key, payload,
-                    image_bytes=img_bytes if has_img else None,
-                    image_mime=img_mime if has_img else None,
-                    model=self.model, usage_out=u_rep,
-                )
+                try:
+                    res = self.caller(
+                        reply_key, payload,
+                        image_bytes=img_bytes if has_img else None,
+                        image_mime=img_mime if has_img else None,
+                        model=self.model, usage_out=u_rep,
+                    )
+                except Exception as primary_err:
+                    if self.caller is call_gemini_comment_diagnosis and self.api_key:
+                        logging.warning(
+                            "Gemini comment coach failed after retries for comment %d (%s); auto-failing over to OpenAI",
+                            comment_id, primary_err,
+                        )
+                        u_rep.clear()
+                        res = call_openai_comment_diagnosis(
+                            self.api_key, payload,
+                            image_bytes=img_bytes if has_img else None,
+                            image_mime=img_mime if has_img else None,
+                            model=DEFAULT_SOL_MODEL, usage_out=u_rep,
+                        )
+                    else:
+                        raise
             else:
                 res = self.caller(
                     reply_key, payload,
@@ -617,15 +651,28 @@ class CommentCoach:
                 u_draw: dict = {}
                 draw_usages: list[dict] = []
                 try:
-                    if self.edit_caller is call_openai_edit_pour_guide:
-                        raw_guide, g_ext = self.edit_caller(
-                            self.api_key, img_bytes, img_mime, edit_prompt,
-                            model=self.image_model, usage_out=u_draw,
-                        )
-                    else:
-                        raw_guide, g_ext = self.edit_caller(
-                            self.api_key, img_bytes, img_mime, edit_prompt, model=self.image_model,
-                        )
+                    last_draw_err: Exception | None = None
+                    for draw_try in range(2):
+                        try:
+                            u_draw = {}
+                            if self.edit_caller is call_openai_edit_pour_guide:
+                                raw_guide, g_ext = self.edit_caller(
+                                    self.api_key, img_bytes, img_mime, edit_prompt,
+                                    model=self.image_model, usage_out=u_draw,
+                                )
+                            else:
+                                raw_guide, g_ext = self.edit_caller(
+                                    self.api_key, img_bytes, img_mime, edit_prompt, model=self.image_model,
+                                )
+                            last_draw_err = None
+                            break
+                        except Exception as de:
+                            last_draw_err = de
+                            if draw_try == 0:
+                                logging.warning("Pour guide draw attempt 1 failed for comment %d (%s); auto-retrying", comment_id, de)
+                                time.sleep(1.0)
+                    if last_draw_err is not None:
+                        raise last_draw_err
                     draw_usages.append({
                         "model": u_draw.get("_model", self.image_model),
                         "usage": u_draw, "latency_ms": int((time.perf_counter() - t_draw) * 1000),
@@ -696,20 +743,52 @@ class CommentCoach:
                     freshness_fut.result(timeout=15)
                 except Exception:
                     pass
+            with self._lock:
+                self._retry_counts.pop(comment_id, None)
         except Exception as e:
             logging.exception("Comment coach failed for brew %d comment %d", brew_id, comment_id)
-            now = time.time_ns() // 1_000_000
-            with closing(self.store.connect()) as db:
-                with db:
-                    db.execute("UPDATE brew_comments SET ai_reply_status='error', ai_reply_ms=? WHERE id=?",
-                               (now, comment_id))
-            if hasattr(self.store, "bump"):
-                self.store.bump()
             usage_ledger.record_usage(
                 self.store, feature="comment_reply", model=self.model,
                 ref_type="comment", ref_id=comment_id,
                 latency_ms=int((time.perf_counter() - t_reply) * 1000), status="error", error=str(e),
             )
+            requeue_delay = None
+            with self._lock:
+                prev_retries = self._retry_counts.get(comment_id, 0)
+                if prev_retries < len(self.retry_delays):
+                    self._retry_counts[comment_id] = prev_retries + 1
+                    requeue_delay = self.retry_delays[prev_retries]
+                else:
+                    self._retry_counts.pop(comment_id, None)
+            if requeue_delay is not None:
+                logging.info("Scheduling automatic background retry #%d for comment %d in %.1fs",
+                             prev_retries + 1, comment_id, requeue_delay)
+                with self._lock:
+                    self._inflight.discard(comment_id)
+                def _requeue(bid=brew_id, cid=comment_id):
+                    try:
+                        with closing(self.store.connect()) as db:
+                            r = db.execute("SELECT ai_reply_status FROM brew_comments WHERE id=?", (cid,)).fetchone()
+                            if not r or r["ai_reply_status"] != "pending":
+                                return
+                        with self._lock:
+                            if cid in self._inflight:
+                                return
+                            self._inflight.add(cid)
+                        cache_media.AI_EXECUTOR.submit(self._run, bid, cid)
+                    except Exception:
+                        logging.exception("Auto-retry requeue failed for comment %d", cid)
+                t = threading.Timer(requeue_delay, _requeue)
+                t.daemon = True
+                t.start()
+            else:
+                now = time.time_ns() // 1_000_000
+                with closing(self.store.connect()) as db:
+                    with db:
+                        db.execute("UPDATE brew_comments SET ai_reply_status='error', ai_reply_ms=? WHERE id=?",
+                                   (now, comment_id))
+                if hasattr(self.store, "bump"):
+                    self.store.bump()
         finally:
             with self._lock:
                 self._inflight.discard(comment_id)
