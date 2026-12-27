@@ -153,13 +153,10 @@ body.is-empty-brews #desk-live #desk-bean-bar,
 .brew-role-tab.selected{background:var(--surface);color:var(--green);font-weight:600;box-shadow:0 1px 3px rgba(41,46,37,.08)}
 .detail.role-barista #tasting-section,
 .detail.role-taster #brew-params-card,
-.detail.role-taster #ai-section,
-.detail.role-taster #hero-tasting-btn{display:none!important}
+.detail.role-taster .hero-card,
+.detail.role-taster #ai-section{display:none!important}
 .detail.role-barista .below-hero-grid,
 .detail.role-taster .below-hero-grid{grid-template-columns:1fr}
-.detail.role-taster #brew-role-bar{order:1}
-.detail.role-taster #below-hero-grid{order:2}
-.detail.role-taster .hero-card{order:3}
 .params-card{padding:11px 14px;background:#fcfbf6;border-color:#dce0d3}
 .params-fold-bar{display:none}
 .params-form{display:grid;gap:8px}
@@ -208,8 +205,8 @@ body.is-empty-brews #desk-live #desk-bean-bar,
 .sc-clear-btn{font-size:11px;color:var(--muted);padding:2px 7px;border-radius:6px;background:var(--surface);border:1px solid var(--line)}
 .sc-swatch-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .sc-swatch{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 2px;border-radius:9px;border:1px solid #e4e2d7;background:var(--surface);transition:border-color .14s ease,background .14s ease}
-.sc-swatch.focused{border-color:#b8cab2;background:#f3f6f0}
-.sc-swatch.picked{border-color:var(--sc-c,var(--green));box-shadow:0 0 0 1.5px var(--sc-c,var(--green)) inset}
+.sc-swatch.focused:not(.picked){border-color:#c6cabd;background:#faf9f4}
+.sc-swatch.picked{border-color:var(--sc-c,var(--green));background:var(--sc-bg,#f3f6f0);box-shadow:0 0 0 1.5px var(--sc-c,var(--green)) inset}
 .sc-dot{width:18px;height:18px;border-radius:50%;background:var(--sc-c,#385b43);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55)}
 .sc-swatch-lbl{font-size:11px;font-weight:600;color:#4a5144;line-height:1}
 .sc-fruit-row,.sc-picked-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center}

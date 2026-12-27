@@ -163,7 +163,7 @@ function setMobileParamsOpen(open) {
 /* --- Barista / Taster Role Tab inside Brew Detail --- */
 function applyBrewRole(nextRole, persist = true) {
   const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
-  const role = readOnly ? 'taster' : (nextRole === 'taster' ? 'taster' : 'barista');
+  const role = nextRole === 'taster' ? 'taster' : 'barista';
   brewRole = role;
   if (persist && !readOnly) {
     try { localStorage.setItem(BREW_ROLE_KEY, role); } catch {}
@@ -181,8 +181,10 @@ function applyBrewRole(nextRole, persist = true) {
       el.setAttribute('aria-pressed', String(role === key));
     }
   }
-  if ($('brew-role-bar')) $('brew-role-bar').hidden = readOnly;
-  if (role === 'barista') _paintTempDial(_tempWheelVal);
+  if (role === 'barista') {
+    _paintTempDial(_tempWheelVal);
+    requestAnimationFrame(() => { if (typeof drawChart === 'function' && typeof current !== 'undefined' && current) drawChart(false); });
+  }
 }
 
 /* --- 80–100°C Compact Rotary Temperature Dial (Default 92°C) --- */
