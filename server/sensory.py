@@ -64,7 +64,7 @@ def clean_sensory(raw) -> dict | None:
             ck = c.strip().lower()
             if ck in COLOR_KEYS and ck not in colors:
                 colors.append(ck)
-                if len(colors) >= 3:
+                if len(colors) >= 6:
                     break
 
     notes: list[str] = []

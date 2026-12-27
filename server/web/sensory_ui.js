@@ -18,7 +18,7 @@ const SENSORY_COLORS = [
 ];
 const SENSORY_COLOR_MAP = Object.fromEntries(SENSORY_COLORS.map(c => [c.key, c]));
 
-const _sensDraft = {radar: {}, colors: [], notes: [], activeColor: 'orange'};
+const _sensDraft = {radar: {}, colors: [], notes: [], activeColor: ''};
 
 function _svgEl(tag, attrs = {}) {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -134,6 +134,7 @@ function resetSensoryComposer() {
   _sensDraft.radar = {};
   _sensDraft.colors = [];
   _sensDraft.notes = [];
+  _sensDraft.activeColor = '';
   _renderSensoryComposer();
 }
 
@@ -143,12 +144,13 @@ function _fruitColorKey(fruitName) {
 }
 
 function _toggleColorKey(key) {
-  _sensDraft.activeColor = key;
   const idx = _sensDraft.colors.indexOf(key);
-  if (idx >= 0) _sensDraft.colors.splice(idx, 1);
-  else {
-    if (_sensDraft.colors.length >= 3) _sensDraft.colors.shift();
+  if (idx >= 0) {
+    _sensDraft.colors.splice(idx, 1);
+    _sensDraft.activeColor = _sensDraft.colors[_sensDraft.colors.length - 1] || '';
+  } else {
     _sensDraft.colors.push(key);
+    _sensDraft.activeColor = key;
   }
   _renderSensoryComposer();
 }
@@ -161,7 +163,6 @@ function _toggleFruitNote(name, colorKey) {
     if (_sensDraft.notes.length >= 8) { toast('最多选 8 个风味词'); return; }
     _sensDraft.notes.push(name);
     if (colorKey && !_sensDraft.colors.includes(colorKey)) {
-      if (_sensDraft.colors.length >= 3) _sensDraft.colors.shift();
       _sensDraft.colors.push(colorKey);
     }
   }
@@ -172,20 +173,20 @@ function _renderSensoryComposer() {
   const host = $('sensory-composer');
   if (!host) return;
   const hasAny = Boolean(getDraftSensory());
-  const activeCol = SENSORY_COLOR_MAP[_sensDraft.activeColor] || SENSORY_COLORS[1];
+  const activeCol = _sensDraft.activeColor ? SENSORY_COLOR_MAP[_sensDraft.activeColor] : null;
 
   const head = element('div', 'sc-head');
-  head.append(element('span', 'sc-title', '风味色彩与五维品鉴'));
+  head.append(element('span', 'sc-title', '你喝到什么颜色？'));
   if (hasAny) {
     const clr = element('button', 'sc-clear-btn', '清空');
     clr.type = 'button';
     clr.addEventListener('click', resetSensoryComposer);
     head.append(clr);
   } else {
-    head.append(element('span', 'sc-sub', '选颜色、点果香与五维，可直接发送'));
+    head.append(element('span', 'sc-sub', '每人自由点选色系、果香与五维'));
   }
 
-  // Step 1: 6 flavor color circles
+  // Step 1: 6 flavor color circles (each person freely selects any color(s) they perceive)
   const swRow = element('div', 'sc-swatch-row');
   for (const c of SENSORY_COLORS) {
     const picked = _sensDraft.colors.includes(c.key);
@@ -199,16 +200,20 @@ function _renderSensoryComposer() {
     swRow.append(btn);
   }
 
-  // Matching fruits for focused color
+  // Matching fruits for active color (expands when a color is tapped)
   const fruitBox = element('div', 'sc-fruit-row');
-  fruitBox.append(element('span', `sc-fruit-hint sc-${activeCol.key}`, activeCol.tag));
-  for (const f of activeCol.fruits) {
-    const on = _sensDraft.notes.includes(f);
-    const fb = element('button', `sc-fruit-btn sc-${activeCol.key}` + (on ? ' picked' : ''), f);
-    fb.type = 'button';
-    fb.setAttribute('aria-pressed', String(on));
-    fb.addEventListener('click', () => _toggleFruitNote(f, activeCol.key));
-    fruitBox.append(fb);
+  if (activeCol) {
+    fruitBox.append(element('span', `sc-fruit-hint sc-${activeCol.key}`, activeCol.tag));
+    for (const f of activeCol.fruits) {
+      const on = _sensDraft.notes.includes(f);
+      const fb = element('button', `sc-fruit-btn sc-${activeCol.key}` + (on ? ' picked' : ''), f);
+      fb.type = 'button';
+      fb.setAttribute('aria-pressed', String(on));
+      fb.addEventListener('click', () => _toggleFruitNote(f, activeCol.key));
+      fruitBox.append(fb);
+    }
+  } else {
+    fruitBox.append(element('span', 'sc-sub', '点上面任意颜色，挑对应的水果风味（可多选）'));
   }
 
   // Selected fruit chips (when fruits span multiple colors)
