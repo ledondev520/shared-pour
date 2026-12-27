@@ -453,7 +453,7 @@ function _buildInteractiveRadarSvg(accentHex, onDragAxis) {
     const [px, py] = clientToSvg(ev);
     if (Math.hypot(px - cx, py - cy) > maxR + 26) return;
     dragIdx = pickAxisIdx(px, py, ev.target);
-    svg.setPointerCapture?.(ev.pointerId);
+    try { svg.setPointerCapture?.(ev.pointerId); } catch {}
     svg.classList.add('dragging');
     onDragAxis(SENSORY_AXES[dragIdx].key, projectAxisVal(dragIdx, px, py), dragIdx);
   });
@@ -466,7 +466,7 @@ function _buildInteractiveRadarSvg(accentHex, onDragAxis) {
     if (dragIdx < 0) return;
     dragIdx = -1;
     svg.classList.remove('dragging');
-    svg.releasePointerCapture?.(ev.pointerId);
+    try { svg.releasePointerCapture?.(ev.pointerId); } catch {}
     onDragAxis(null, null, -1);
   };
   svg.addEventListener('pointerup', endDrag);
@@ -610,7 +610,7 @@ function _renderSensoryComposer() {
       if (ev.button !== 0 && ev.pointerType === 'mouse') return;
       dragging = true;
       track.classList.add('dragging');
-      track.setPointerCapture?.(ev.pointerId);
+      try { track.setPointerCapture?.(ev.pointerId); } catch {}
       setAxisValue(ax.key, valFromX(ev.clientX), axIdx);
     });
     track.addEventListener('pointermove', ev => {
@@ -622,7 +622,7 @@ function _renderSensoryComposer() {
       if (!dragging) return;
       dragging = false;
       track.classList.remove('dragging');
-      track.releasePointerCapture?.(ev.pointerId);
+      try { track.releasePointerCapture?.(ev.pointerId); } catch {}
       syncAllAxes(-1);
     };
     track.addEventListener('pointerup', endTrackDrag);
