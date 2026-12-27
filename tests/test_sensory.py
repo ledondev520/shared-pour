@@ -94,6 +94,31 @@ class SensoryRadarTests(unittest.TestCase):
         self.assertEqual(s1["radar"], {"aroma": 4.0, "acidity": 4.0, "sweetness": 4.0, "body": 4.0, "aftertaste": 4.0})
         self.assertEqual(s1["colors"][0], {"key": "orange", "count": 2})
         self.assertEqual(s1["notes"][0], {"name": "水蜜桃", "count": 2})
+        # Multi-person overlaid radar layers preserve each individual taster on the bean!
+        self.assertEqual(len(s1["layers"]), 2)
+        by_taster = {l["label"]: l for l in s1["layers"]}
+        self.assertEqual(by_taster["朋友A"]["radar"]["aroma"], 5.0)
+        self.assertEqual(by_taster["朋友A"]["radar"]["body"], 3.0)
+        self.assertEqual(by_taster["朋友A"]["color_key"], "orange")
+        self.assertEqual(by_taster["朋友B"]["radar"]["aroma"], 3.0)
+        self.assertEqual(by_taster["朋友B"]["radar"]["body"], 5.0)
+        self.assertEqual(by_taster["朋友B"]["count"], 1)
+
+        # Same taster (朋友A) rating brew2 again merges into 朋友A's layer without duplicating them!
+        st, _ = self._req("POST", f"/api/brews/{brew2['id']}/comments?compact=1&lite=1", {
+            "author": "朋友A",
+            "content": "",
+            "sensory": {"radar": {"aroma": 3, "acidity": 4, "sweetness": 5, "body": 3, "aftertaste": 4}},
+        })
+        self.assertEqual(st, 200)
+        st, beans_resp2 = self._req("GET", "/api/beans")
+        self.assertEqual(st, 200)
+        s1_after = {x["id"]: x for x in beans_resp2}[b1["id"]]["sensory_summary"]
+        self.assertEqual(len(s1_after["layers"]), 2)
+        layer_a = {l["label"]: l for l in s1_after["layers"]}["朋友A"]
+        self.assertEqual(layer_a["count"], 2)
+        self.assertEqual(layer_a["radar"]["aroma"], 4.0)
+
         # Bean b2 has no tastings -> sensory_summary MUST remain None so UI hides radar
         self.assertIsNone(by_id[b2["id"]]["sensory_summary"])
 

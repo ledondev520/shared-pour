@@ -452,9 +452,13 @@ function warmBeanThumbs() {
 
 function computeBeansSig() {
   const fSig = typeof getBeanFilterSig === 'function' ? getBeanFilterSig() : '';
-  return fSig + '|' + beanList.map(b =>
-    `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${b.sensory_summary ? b.sensory_summary.count : 0}`
-  ).join(';');
+  return fSig + '|' + beanList.map(b => {
+    const ss = b.sensory_summary;
+    const sSig = ss
+      ? `${ss.count}:${ss.radar_count || 0}:${(ss.layers || []).map(l => `${l.label}/${l.count}/${l.color_key || ''}/${Object.values(l.radar || {}).join('.')}`).join(',')}`
+      : '0';
+    return `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${sSig}`;
+  }).join(';');
 }
 
 const foldedBeans = new Map();
@@ -738,7 +742,8 @@ function renderBeans(force = false) {
     card.append(head);
 
     if (b.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
-      const sBlock = buildSensorySummaryBlock(b.sensory_summary, {compact: true, title: '综合五维风味'});
+      const hasMulti = Array.isArray(b.sensory_summary.layers) && b.sensory_summary.layers.length >= 2;
+      const sBlock = buildSensorySummaryBlock(b.sensory_summary, {compact: true, title: hasMulti ? '多人风味雷达' : '综合五维风味'});
       if (sBlock) card.append(sBlock);
     }
 

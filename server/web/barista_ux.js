@@ -500,10 +500,41 @@ function initGrindRailUI() {
     jumpBtn.dataset.grindWired = '1';
     jumpBtn.addEventListener('click', () => {
       applyBrewRole('taster', false);
-      requestAnimationFrame(() => {
-        const target = document.querySelector('#tasting-section .bed-wipe-stage, #tasting-section .comment-photo, #tasting-section');
-        target?.scrollIntoView({behavior: 'smooth', block: 'center'});
-      });
+      const scrollToBed = () => {
+        // Explicit priority order (avoid comma selector matching ancestor #tasting-section first!)
+        const stage = document.querySelector('#tasting-section .bed-wipe-stage')
+          || document.querySelector('#tasting-section .comment-guide')
+          || document.querySelector('#tasting-section .comment-photo');
+        const card = stage?.closest('.comment-card') || $('tasting-section');
+        if (!card) return;
+        const fig = stage?.closest('.comment-guide') || stage || card;
+        const topEl = document.querySelector('.top');
+        const topSafe = (topEl ? topEl.getBoundingClientRect().height : 48) + 10;
+        const tabsEl = document.querySelector('.tabs');
+        const tabsFixed = tabsEl && getComputedStyle(tabsEl).position === 'fixed';
+        const bottomSafe = tabsFixed ? (tabsEl.getBoundingClientRect().height + 16) : 20;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+        const availH = Math.max(220, vh - topSafe - bottomSafe);
+        const cardRect = card.getBoundingClientRect();
+        const figRect = fig.getBoundingClientRect();
+        let targetY;
+        if (cardRect.height <= availH) {
+          targetY = window.scrollY + cardRect.top - topSafe;
+        } else {
+          // Ensure the entire bed photo + split-wipe guide sits cleanly above bottom tabs
+          targetY = window.scrollY + figRect.bottom - (vh - bottomSafe);
+          const figTopY = window.scrollY + figRect.top - topSafe;
+          if (figRect.height > availH) targetY = figTopY;
+          else targetY = Math.min(targetY, figTopY);
+        }
+        window.scrollTo({top: Math.max(0, Math.round(targetY)), behavior: 'smooth'});
+        fig.classList.remove('bed-jump-focus');
+        void fig.offsetWidth;
+        fig.classList.add('bed-jump-focus');
+        clearTimeout(fig._bedFocusTimer);
+        fig._bedFocusTimer = setTimeout(() => fig.classList.remove('bed-jump-focus'), 1800);
+      };
+      requestAnimationFrame(() => requestAnimationFrame(scrollToBed));
     });
   }
 }

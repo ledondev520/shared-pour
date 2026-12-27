@@ -18,6 +18,45 @@ const SENSORY_COLORS = [
 ];
 const SENSORY_COLOR_MAP = Object.fromEntries(SENSORY_COLORS.map(c => [c.key, c]));
 
+const RADAR_LAYER_PALETTE = [
+  '#385b43', '#df7a35', '#7a4e94', '#c94646',
+  '#2e7d8c', '#c7921e', '#8b5a3c', '#5b6ec4',
+];
+
+function _resolveLayerColors(layers, fallbackHex = '#385b43') {
+  const used = new Set();
+  return (layers || []).map((layer, idx) => {
+    const pref = layer && layer.color_key && SENSORY_COLOR_MAP[layer.color_key]
+      ? SENSORY_COLOR_MAP[layer.color_key].hex
+      : (idx === 0 ? fallbackHex : '');
+    let chosen = '';
+    if (pref && !used.has(pref.toLowerCase())) {
+      chosen = pref;
+    } else {
+      for (const c of RADAR_LAYER_PALETTE) {
+        if (!used.has(c.toLowerCase())) { chosen = c; break; }
+      }
+      if (!chosen) chosen = RADAR_LAYER_PALETTE[idx % RADAR_LAYER_PALETTE.length];
+    }
+    used.add(chosen.toLowerCase());
+    return chosen;
+  });
+}
+
+function _radarSig(r) {
+  return SENSORY_AXES.map(a => (r && Number(r[a.key]) > 0 ? Number(r[a.key]).toFixed(1) : '0')).join(',');
+}
+
+function _legendDotSvg(hex, dashed = false) {
+  const s = _svgEl('svg', {class: 'radar-legend-dot', viewBox: '0 0 10 10', width: '9', height: '9', 'aria-hidden': 'true'});
+  if (dashed) {
+    s.append(_svgEl('circle', {cx: '5', cy: '5', r: '3.6', fill: hex, 'fill-opacity': '0.35', stroke: hex, 'stroke-width': '1.6', 'stroke-dasharray': '2.4 1.5'}));
+  } else {
+    s.append(_svgEl('circle', {cx: '5', cy: '5', r: '4', fill: hex}));
+  }
+  return s;
+}
+
 const _sensDraft = {radar: {}, colors: [], notes: [], activeColor: ''};
 
 function _svgEl(tag, attrs = {}) {
@@ -33,17 +72,28 @@ function _radarPt(cx, cy, r, idx) {
 
 function buildSensoryRadarSvg(radar, opts = {}) {
   const compact = Boolean(opts.compact);
-  const w = compact ? 174 : 204;
-  const h = compact ? 148 : 172;
+  const w = compact ? 182 : 208;
+  const h = compact ? 156 : 176;
   const cx = w / 2;
-  const cy = compact ? 76 : 88;
-  const maxR = compact ? 41 : 51;
+  const cy = compact ? 80 : 90;
+  const maxR = compact ? 44 : 52;
   const accent = opts.accentHex || '#385b43';
+  const rawLayers = Array.isArray(opts.layers)
+    ? opts.layers.filter(l => l && l.radar && SENSORY_AXES.some(a => Number(l.radar[a.key]) > 0))
+    : [];
+  const multi = rawLayers.length >= 2;
+  const focusIdx = (typeof opts.focusIdx === 'number' && opts.focusIdx >= 0 && opts.focusIdx < rawLayers.length)
+    ? opts.focusIdx
+    : null;
+  const layerColors = Array.isArray(opts.layerColors) && opts.layerColors.length === rawLayers.length
+    ? opts.layerColors
+    : _resolveLayerColors(rawLayers, accent);
+
   const svg = _svgEl('svg', {
     class: compact ? 'radar-svg compact' : 'radar-svg',
     viewBox: `0 0 ${w} ${h}`,
     role: 'img',
-    'aria-label': '咖啡五维风味雷达图',
+    'aria-label': multi ? `多人叠加五维风味雷达图（${rawLayers.length}人）` : '咖啡五维风味雷达图',
   });
 
   // Concentric pentagon guide webs (levels 1..5)
@@ -66,33 +116,110 @@ function buildSensoryRadarSvg(radar, opts = {}) {
     }));
   }
 
-  // Data polygon
-  const hasAny = radar && SENSORY_AXES.some(a => Number(radar[a.key]) > 0);
-  if (hasAny) {
+  const drawLayerPoly = (rData, color, {fillOp, strokeOp, strokeW, dash, dotR, ringOnly, showDots}) => {
     const verts = SENSORY_AXES.map((a, i) => {
-      const v = Math.max(0.25, Math.min(5, Number(radar[a.key]) || 0.25));
+      const v = Math.max(0.25, Math.min(5, Number(rData[a.key]) || 0.25));
       return _radarPt(cx, cy, (maxR * v) / 5, i);
     });
-    svg.append(_svgEl('polygon', {
+    const polyAttrs = {
       points: verts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' '),
-      fill: accent, 'fill-opacity': '0.22',
-      stroke: accent, 'stroke-width': '2', 'stroke-linejoin': 'round',
-    }));
-    verts.forEach(([vx, vy], i) => {
-      if (Number(radar[SENSORY_AXES[i].key]) > 0) {
-        svg.append(_svgEl('circle', {
-          cx: vx.toFixed(1), cy: vy.toFixed(1), r: compact ? '2.6' : '3.1',
-          fill: accent, stroke: '#fffef9', 'stroke-width': '1.2',
-        }));
+      fill: fillOp > 0 ? color : 'none',
+      stroke: color,
+      'stroke-width': String(strokeW),
+      'stroke-linejoin': 'round',
+    };
+    if (fillOp > 0) polyAttrs['fill-opacity'] = String(fillOp);
+    if (strokeOp != null && strokeOp < 1) polyAttrs['stroke-opacity'] = String(strokeOp);
+    if (dash) polyAttrs['stroke-dasharray'] = dash;
+    svg.append(_svgEl('polygon', polyAttrs));
+
+    if (showDots) {
+      verts.forEach(([vx, vy], i) => {
+        if (Number(rData[SENSORY_AXES[i].key]) > 0) {
+          if (ringOnly) {
+            svg.append(_svgEl('circle', {
+              cx: vx.toFixed(1), cy: vy.toFixed(1), r: (dotR + 1.6).toFixed(1),
+              fill: 'none', stroke: color, 'stroke-width': '1.4',
+            }));
+          } else {
+            svg.append(_svgEl('circle', {
+              cx: vx.toFixed(1), cy: vy.toFixed(1), r: dotR.toFixed(1),
+              fill: color, stroke: '#fffef9', 'stroke-width': '1.1',
+            }));
+          }
+        }
+      });
+    }
+  };
+
+  if (rawLayers.length > 0) {
+    // Track identical profiles so overlapping identical polygons still visibly show both colors!
+    const seenSigs = new Map();
+    const order = rawLayers.map((_, i) => i);
+    if (focusIdx != null) {
+      order.sort((a, b) => (a === focusIdx ? 1 : (b === focusIdx ? -1 : a - b)));
+    }
+    const distinctSigs = new Set(rawLayers.map(l => _radarSig(l.radar)));
+    for (const i of order) {
+      const layer = rawLayers[i];
+      const color = layerColors[i];
+      const sig = _radarSig(layer.radar);
+      const dupRank = seenSigs.get(sig) || 0;
+      seenSigs.set(sig, dupRank + 1);
+
+      if (focusIdx != null) {
+        const isFocus = i === focusIdx;
+        drawLayerPoly(layer.radar, color, {
+          fillOp: isFocus ? 0.28 : 0.04,
+          strokeOp: isFocus ? 1 : 0.28,
+          strokeW: isFocus ? 2.3 : 1.15,
+          dash: '',
+          dotR: compact ? 3.0 : 3.4,
+          ringOnly: false,
+          showDots: isFocus,
+        });
+      } else {
+        const isDup = multi && dupRank > 0;
+        drawLayerPoly(layer.radar, color, {
+          fillOp: multi ? (isDup ? 0.12 : 0.16) : 0.22,
+          strokeOp: 0.94,
+          strokeW: multi ? 1.9 : 2.0,
+          dash: isDup ? '5 3.2' : '',
+          dotR: compact ? 2.5 : 2.9,
+          ringOnly: isDup,
+          showDots: true,
+        });
       }
-    });
+    }
+    // When multiple tasters have distinct shapes, draw a subtle consensus mean contour in overlay mode
+    if (multi && focusIdx == null && distinctSigs.size >= 2 && radar && SENSORY_AXES.some(a => Number(radar[a.key]) > 0)) {
+      drawLayerPoly(radar, '#292e25', {
+        fillOp: 0,
+        strokeOp: 0.36,
+        strokeW: 1.1,
+        dash: '2.5 2.5',
+        dotR: 0,
+        ringOnly: false,
+        showDots: false,
+      });
+    }
+  } else {
+    // Fallback single data polygon (composer preview or legacy summary without layers)
+    const hasAny = radar && SENSORY_AXES.some(a => Number(radar[a.key]) > 0);
+    if (hasAny) {
+      drawLayerPoly(radar, accent, {
+        fillOp: 0.22, strokeOp: 1, strokeW: 2.0, dash: '',
+        dotR: compact ? 2.6 : 3.1, ringOnly: false, showDots: true,
+      });
+    }
   }
 
-  // Axis labels + numeric values
+  // Axis labels + numeric values (shows focused taster's scores when spotlighted, otherwise group mean)
+  const displayRadar = focusIdx != null ? rawLayers[focusIdx].radar : radar;
   const lblR = maxR + (compact ? 17 : 20);
   SENSORY_AXES.forEach((a, i) => {
     const [lx, ly] = _radarPt(cx, cy, lblR, i);
-    const val = radar && Number(radar[a.key]) > 0 ? Number(radar[a.key]) : null;
+    const val = displayRadar && Number(displayRadar[a.key]) > 0 ? Number(displayRadar[a.key]) : null;
     const anchor = i === 0 ? 'middle' : (i === 1 || i === 2 ? 'start' : 'end');
     const ox = i === 1 || i === 2 ? lx - 4 : (i === 3 || i === 4 ? lx + 4 : lx);
     const oy = i === 0 ? ly + 3 : (i === 2 || i === 3 ? ly + 6 : ly + 3);
@@ -267,20 +394,92 @@ function buildSensorySummaryBlock(summary, opts = {}) {
   const box = element('div', compact ? 'bean-sensory-box' : 'brew-sensory-box');
   const leadKey = summary.colors && summary.colors[0] ? summary.colors[0].key : '';
   const leadHex = (SENSORY_COLOR_MAP[leadKey] && SENSORY_COLOR_MAP[leadKey].hex) || '#385b43';
+  const layers = Array.isArray(summary.layers)
+    ? summary.layers.filter(l => l && l.radar && SENSORY_AXES.some(a => Number(l.radar[a.key]) > 0))
+    : [];
+  const multi = layers.length >= 2;
+  const layerColors = _resolveLayerColors(layers, leadHex);
 
-  if (summary.radar) {
-    const rWrap = element('div', 'sensory-radar-slot');
-    rWrap.append(buildSensoryRadarSvg(summary.radar, {compact, accentHex: leadHex}));
+  let focusIdx = null;
+  const rWrap = summary.radar ? element('div', 'sensory-radar-slot') : null;
+  const statsEl = (summary.radar && !compact) ? element('div', 'sensory-axis-pills') : null;
+  let legendBtns = [];
+  let resetBtn = null;
+
+  const paintStats = () => {
+    if (!statsEl) return;
+    const r = focusIdx != null ? layers[focusIdx].radar : summary.radar;
+    statsEl.replaceChildren();
+    for (const a of SENSORY_AXES) {
+      const v = r ? r[a.key] : null;
+      if (v != null) statsEl.append(element('span', 'sensory-axis-pill', `${a.label} ${v}`));
+    }
+  };
+
+  const paintRadar = () => {
+    if (rWrap) {
+      rWrap.replaceChildren(buildSensoryRadarSvg(summary.radar, {
+        compact, accentHex: leadHex, layers, layerColors, focusIdx,
+      }));
+    }
+    paintStats();
+    legendBtns.forEach((btn, idx) => {
+      const isAct = focusIdx === idx;
+      const isDim = focusIdx != null && focusIdx !== idx;
+      btn.classList.toggle('active', isAct);
+      btn.classList.toggle('dim', isDim);
+      btn.setAttribute('aria-pressed', String(isAct));
+    });
+    if (resetBtn) resetBtn.hidden = focusIdx == null;
+  };
+
+  if (rWrap) {
     box.append(rWrap);
   }
 
   const info = element('div', 'sensory-summary-info');
   const head = element('div', 'sensory-summary-head');
+  const badgeText = multi
+    ? `${layers.length} 人叠加 · ${summary.count} 次品鉴`
+    : (layers.length === 1 && layers[0].label
+      ? `${layers[0].label} · ${summary.count} 次品鉴`
+      : `${summary.count} 次品鉴`);
   head.append(
-    element('strong', '', opts.title || (compact ? '综合风味雷达' : '这杯五维风味')),
-    element('span', 'sensory-cnt-badge', `${summary.count} 次品鉴`),
+    element('strong', '', opts.title || (compact ? '多人风味雷达' : '这杯五维风味')),
+    element('span', 'sensory-cnt-badge' + (multi ? ' is-multi' : ''), badgeText),
   );
   info.append(head);
+
+  if (multi) {
+    const legend = element('div', 'radar-legend');
+    const seenSig = new Map();
+    legendBtns = layers.map((layer, idx) => {
+      const sig = _radarSig(layer.radar);
+      const isDup = (seenSig.get(sig) || 0) > 0;
+      seenSig.set(sig, (seenSig.get(sig) || 0) + 1);
+      const btn = element('button', 'radar-legend-chip');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', 'false');
+      btn.title = `点按单独高亮「${layer.label}」的五维雷达，再点恢复多人叠加`;
+      const lbl = layer.count > 1 ? `${layer.label} ×${layer.count}` : layer.label;
+      btn.append(_legendDotSvg(layerColors[idx], isDup), document.createTextNode(lbl));
+      btn.addEventListener('click', () => {
+        focusIdx = focusIdx === idx ? null : idx;
+        paintRadar();
+      });
+      legend.append(btn);
+      return btn;
+    });
+    resetBtn = element('button', 'radar-legend-reset', '全部叠加');
+    resetBtn.type = 'button';
+    resetBtn.hidden = true;
+    resetBtn.addEventListener('click', () => {
+      focusIdx = null;
+      paintRadar();
+    });
+    legend.append(resetBtn);
+    info.append(legend);
+  }
 
   if (summary.colors && summary.colors.length) {
     const cRow = element('div', 'sensory-tag-row');
@@ -303,15 +502,9 @@ function buildSensorySummaryBlock(summary, opts = {}) {
     info.append(nRow);
   }
 
-  if (summary.radar && !compact) {
-    const stats = element('div', 'sensory-axis-pills');
-    for (const a of SENSORY_AXES) {
-      const v = summary.radar[a.key];
-      if (v != null) stats.append(element('span', 'sensory-axis-pill', `${a.label} ${v}`));
-    }
-    info.append(stats);
-  }
+  if (statsEl) info.append(statsEl);
 
+  paintRadar();
   box.append(info);
   return box;
 }
@@ -388,15 +581,41 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py);
     ctx.strokeStyle = '#dfe2d7'; ctx.lineWidth = 1; ctx.stroke();
   }
-  ctx.beginPath();
-  SENSORY_AXES.forEach((a, i) => {
-    const v = Math.max(0.25, Math.min(5, Number(summary.radar[a.key]) || 0.25));
-    const [px, py] = _radarPt(cx, cy, (maxR * v) / 5, i);
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  });
-  ctx.closePath();
-  ctx.fillStyle = accent + '38'; ctx.fill();
-  ctx.strokeStyle = accent; ctx.lineWidth = 2.4; ctx.stroke();
+  const layers = Array.isArray(summary.layers)
+    ? summary.layers.filter(l => l && l.radar && SENSORY_AXES.some(a => Number(l.radar[a.key]) > 0))
+    : [];
+  if (layers.length >= 2) {
+    const lColors = _resolveLayerColors(layers, accent);
+    const seen = new Set();
+    layers.forEach((layer, idx) => {
+      const sig = _radarSig(layer.radar);
+      const isDup = seen.has(sig);
+      seen.add(sig);
+      ctx.save();
+      ctx.beginPath();
+      SENSORY_AXES.forEach((a, i) => {
+        const v = Math.max(0.25, Math.min(5, Number(layer.radar[a.key]) || 0.25));
+        const [px, py] = _radarPt(cx, cy, (maxR * v) / 5, i);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fillStyle = lColors[idx] + '26'; ctx.fill();
+      ctx.strokeStyle = lColors[idx]; ctx.lineWidth = 2.1;
+      if (isDup) ctx.setLineDash([5, 3]);
+      ctx.stroke();
+      ctx.restore();
+    });
+  } else {
+    ctx.beginPath();
+    SENSORY_AXES.forEach((a, i) => {
+      const v = Math.max(0.25, Math.min(5, Number(summary.radar[a.key]) || 0.25));
+      const [px, py] = _radarPt(cx, cy, (maxR * v) / 5, i);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fillStyle = accent + '38'; ctx.fill();
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.4; ctx.stroke();
+  }
 
   ctx.font = `600 12px ${font}`;
   ctx.fillStyle = '#4e5548';
@@ -415,7 +634,10 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
   ctx.textBaseline = 'top';
   ctx.font = `700 15px ${font}`;
   ctx.fillStyle = '#292e25';
-  ctx.fillText(`五维风味雷达 · ${summary.count} 次共饮品鉴`, rx, ry);
+  const hdrTitle = layers.length >= 2
+    ? `五维风味雷达 · ${layers.length} 人叠加（${summary.count} 次品鉴）`
+    : `五维风味雷达 · ${summary.count} 次共饮品鉴`;
+  ctx.fillText(hdrTitle, rx, ry);
   ry += 28;
 
   if (summary.colors && summary.colors.length) {

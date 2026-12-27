@@ -112,8 +112,24 @@ def parse_sensory(raw_str: str | None) -> dict | None:
         return None
 
 
+def _person_identity(author: str | None, client_id: str | None, fallback_id, anon_seq: dict[str, int]) -> tuple[str, str]:
+    name = (author or "").strip()
+    if name:
+        return f"name:{name.lower()}", name
+    cid = (client_id or "").strip()
+    if cid:
+        key = f"cid:{cid}"
+        if key not in anon_seq:
+            anon_seq[key] = len(anon_seq) + 1
+        return key, f"咖友 {anon_seq[key]}"
+    key = f"anon:{fallback_id}"
+    if key not in anon_seq:
+        anon_seq[key] = len(anon_seq) + 1
+    return key, f"咖友 {anon_seq[key]}"
+
+
 def aggregate_sensory(entries: list[dict]) -> dict | None:
-    """Aggregate multiple sensory records into a 5D radar summary + top colors & notes."""
+    """Aggregate multiple sensory records into a 5D radar summary + per-person overlay layers."""
     valid = [e for e in entries if isinstance(e, dict) and (e.get("radar") or e.get("colors") or e.get("notes"))]
     if not valid:
         return None
@@ -122,36 +138,103 @@ def aggregate_sensory(entries: list[dict]) -> dict | None:
     radar_count = 0
     color_counts: Counter[str] = Counter()
     note_counts: Counter[str] = Counter()
-    for e in valid:
+
+    # Per-person radar buckets (for multi-person overlaid radar polygons)
+    person_order: list[str] = []
+    person_buckets: dict[str, dict] = {}
+    anon_seq: dict[str, int] = {}
+
+    for idx, e in enumerate(valid):
         r = e.get("radar")
-        if isinstance(r, dict) and any(k in r for k in RADAR_KEYS):
+        has_r = isinstance(r, dict) and any(k in r and isinstance(r[k], (int, float)) for k in RADAR_KEYS)
+        e_colors = [ck for ck in (e.get("colors") or []) if ck in COLOR_KEYS]
+        e_notes = [nt.strip() for nt in (e.get("notes") or []) if isinstance(nt, str) and nt.strip()]
+        if has_r:
             radar_count += 1
             for k in RADAR_KEYS:
                 if k in r and isinstance(r[k], (int, float)):
                     axis_sums[k] += float(r[k])
                     axis_cnts[k] += 1
-        for ck in (e.get("colors") or []):
-            if ck in COLOR_KEYS:
-                color_counts[ck] += 1
-        for nt in (e.get("notes") or []):
-            if isinstance(nt, str) and nt.strip():
-                note_counts[nt.strip()] += 1
+            pkey, plabel = _person_identity(
+                e.get("_author") if "_author" in e else e.get("author"),
+                e.get("_client_id") if "_client_id" in e else e.get("client_id"),
+                e.get("_id", idx),
+                anon_seq,
+            )
+            bucket = person_buckets.get(pkey)
+            if bucket is None:
+                person_order.append(pkey)
+                bucket = {
+                    "label": plabel,
+                    "count": 0,
+                    "sums": {k: 0.0 for k in RADAR_KEYS},
+                    "cnts": {k: 0 for k in RADAR_KEYS},
+                    "colors": Counter(),
+                    "notes": Counter(),
+                }
+                person_buckets[pkey] = bucket
+            else:
+                if plabel and not plabel.startswith("咖友 "):
+                    bucket["label"] = plabel
+            bucket["count"] += 1
+            for k in RADAR_KEYS:
+                if k in r and isinstance(r[k], (int, float)):
+                    bucket["sums"][k] += float(r[k])
+                    bucket["cnts"][k] += 1
+            for ck in e_colors:
+                bucket["colors"][ck] += 1
+            for nt in e_notes:
+                bucket["notes"][nt] += 1
+        for ck in e_colors:
+            color_counts[ck] += 1
+        for nt in e_notes:
+            note_counts[nt] += 1
+
     radar_avg = {
         k: (round(axis_sums[k] / axis_cnts[k], 1) if axis_cnts[k] > 0 else None)
         for k in RADAR_KEYS
     }
     has_radar = any(v is not None for v in radar_avg.values())
+
+    layers: list[dict] = []
+    for pkey in person_order[-10:]:
+        b = person_buckets[pkey]
+        pradar = {
+            k: (round(b["sums"][k] / b["cnts"][k], 1) if b["cnts"][k] > 0 else None)
+            for k in RADAR_KEYS
+        }
+        if not any(v is not None for v in pradar.values()):
+            continue
+        top_color = b["colors"].most_common(1)[0][0] if b["colors"] else ""
+        top_notes = [n for n, _ in b["notes"].most_common(3)]
+        layers.append({
+            "label": b["label"],
+            "count": b["count"],
+            "color_key": top_color,
+            "radar": pradar,
+            "notes": top_notes,
+        })
+
     return {
         "count": len(valid),
         "radar_count": radar_count,
         "radar": radar_avg if has_radar else None,
+        "layers": layers,
         "colors": [{"key": k, "count": n} for k, n in color_counts.most_common(4)],
         "notes": [{"name": k, "count": n} for k, n in note_counts.most_common(6)],
     }
 
 
 def aggregate_comments(comments: list[dict]) -> dict | None:
-    return aggregate_sensory([c["sensory"] for c in comments if isinstance(c, dict) and c.get("sensory")])
+    entries: list[dict] = []
+    for idx, c in enumerate(comments):
+        if isinstance(c, dict) and isinstance(c.get("sensory"), dict):
+            entries.append({
+                **c["sensory"],
+                "_author": c.get("author") or "",
+                "_id": c.get("id", idx),
+            })
+    return aggregate_sensory(entries)
 
 
 def bean_sensory_map(db, bean_id: int | None = None, *, space_id: int | None = None) -> dict[int, dict]:
@@ -164,7 +247,7 @@ def bean_sensory_map(db, bean_id: int | None = None, *, space_id: int | None = N
         cond, params = "b.bean_id IS NOT NULL", ()
     by_bean: dict[int, list[dict]] = {}
     rows = db.execute(
-        f"SELECT b.bean_id, c.sensory_json FROM brew_comments c "
+        f"SELECT b.bean_id, c.id, c.author, c.client_id, c.sensory_json FROM brew_comments c "
         f"JOIN brews b ON b.id = c.brew_id "
         f"WHERE {cond} AND c.sensory_json != '' ORDER BY c.id ASC",
         params,
@@ -172,7 +255,12 @@ def bean_sensory_map(db, bean_id: int | None = None, *, space_id: int | None = N
     for r in rows:
         parsed = parse_sensory(r["sensory_json"])
         if parsed:
-            by_bean.setdefault(int(r["bean_id"]), []).append(parsed)
+            by_bean.setdefault(int(r["bean_id"]), []).append({
+                **parsed,
+                "_id": r["id"],
+                "_author": r["author"] or "",
+                "_client_id": r["client_id"] or "",
+            })
     out: dict[int, dict] = {}
     for bid, entries in by_bean.items():
         agg = aggregate_sensory(entries)

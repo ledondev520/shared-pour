@@ -1095,7 +1095,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 
                COALESCE(ROUND(SUM(COALESCE(dose_g, 0) + COALESCE(temp_c, 0)), 1), 0) AS param_sig
         FROM brews WHERE space_id=?
     ''', (sid,)).fetchone()
-    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(c.id), 0) AS mx, COALESCE(MAX(c.ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(c.author) + LENGTH(c.sensory_json)), 0) AS asig, COALESCE(SUM(CASE WHEN c.ai_reply_status='pending' OR c.guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=?", (sid,)).fetchone()
+    c_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(c.id), 0) AS mx, COALESCE(MAX(c.ai_reply_ms), 0) AS rmx, COALESCE(SUM(LENGTH(c.author) + LENGTH(c.sensory_json)), 0) AS asig, COALESCE(SUM(CASE WHEN c.sensory_json != '' THEN LENGTH(c.sensory_json) + LENGTH(c.author) + 1 ELSE 0 END), 0) AS ssig, COALESCE(SUM(CASE WHEN c.ai_reply_status='pending' OR c.guide_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_comments c JOIN brews b ON b.id=c.brew_id WHERE b.space_id=?", (sid,)).fetchone()
     r_agg = db.execute("SELECT COALESCE(MAX(r.updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN r.status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM brew_reviews r JOIN brews b ON b.id=r.brew_id WHERE b.space_id=?", (sid,)).fetchone()
     b_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(CASE WHEN ai_status='pending' OR art_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM beans WHERE space_id=?", (sid,)).fetchone()
     l_agg = db.execute("SELECT count(*) AS c, COALESCE(MAX(updated_ms), 0) AS mx, COALESCE(SUM(liked), 0) AS lk, COALESCE(SUM(CASE WHEN ai_status='pending' THEN 1 ELSE 0 END), 0) AS pend FROM latte_arts WHERE space_id=?", (sid,)).fetchone()
@@ -1110,7 +1110,7 @@ def overview(db, *, db_path: str | None = None, bean_list=None, space_id: int = 
     stock = [(b['id'], b['brew_count'], b['used_g']) for b in bean_list]
     stock_ver = hashlib.sha256(str(stock).encode()).hexdigest()[:16]
     brews_ver = f"{agg['all_total']}:{agg['max_brew_id'] or 0}:{agg['max_brew_ms'] or 0}:{agg['liked']}:{agg['meta_sig']}:{agg['param_sig']}:{c_agg['c']}:{c_agg['mx']}:{c_agg['rmx']}:{c_agg['asig']}:{r_agg['mx']}:{sc_ms}"
-    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{stock_ver}:{adv_ms}"
+    beans_ver = f"{b_agg['c']}:{b_agg['mx']}:{active_bean['id'] if active_bean else 0}:{stock_ver}:{adv_ms}:{c_agg['ssig']}"
     latte_ver = f"{l_agg['c']}:{l_agg['mx']}:{l_agg['lk']}:{l_agg['pend']}"
     now_ms = int(time.time() * 1000)
     pending_dose = None
