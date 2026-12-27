@@ -256,7 +256,7 @@ def update_latte_art(db, art_id: int, patch: dict, *, client_id: str = "", db_pa
     if not isinstance(patch, dict) or not patch or set(patch) - {"liked", "title", "pattern", "note"}:
         raise ValueError("invalid latte art patch")
     sid = int(space_id)
-    if sid > 0 and not is_owner and (set(patch) - {"liked"}):
+    if not is_owner and (set(patch) - {"liked"}):
         raise spaces.SpaceForbiddenError("仅吧主可以编辑拉花作品信息")
     updates: dict = {}
     if "liked" in patch:

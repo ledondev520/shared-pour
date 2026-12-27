@@ -924,6 +924,30 @@
   </div>
 </div>
 
+<div id="main-lock-backdrop" class="sheet-backdrop modal-backdrop" hidden aria-hidden="true">
+  <div class="sheet guest-sheet main-lock-sheet" role="dialog" aria-modal="true" aria-labelledby="main-lock-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3 id="main-lock-title">输入口令</h3>
+      <button id="main-lock-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form id="main-lock-form" class="guest-form">
+      <input id="main-lock-pass" type="password" inputmode="numeric" maxlength="40" autocomplete="one-time-code" placeholder="口令" required>
+      <p id="main-lock-error" class="form-error" role="alert"></p>
+      <div class="guest-actions">
+        <button id="main-lock-submit" class="primary" type="submit">确认</button>
+      </div>
+    </form>
+    <div id="main-lock-active" class="guest-form" hidden>
+      <div class="guest-actions">
+        <button id="main-lock-exit" class="quiet-btn" type="button">退出管理</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="lightbox" class="lightbox" hidden>
   <img id="lightbox-img" alt="大图预览" decoding="async">
   <div id="lightbox-wipe" class="lightbox-wipe" hidden>

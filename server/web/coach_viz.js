@@ -134,7 +134,7 @@ function drawChart(fast = false) {
   const lastPt = points.length ? points[points.length - 1] : null;
   const bandKey = _activePhaseBand ? `${_activePhaseBand.startMs}-${_activePhaseBand.endMs}` : '';
   const tlKey = _timelineSig(tl);
-  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tlKey}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}:${bandKey}`;
+  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly() ? 1 : 0}:${points.length}:${current.duration_ms}:${tlKey}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}:${bandKey}`;
   if (_chartScene && _chartScene.key === sceneKey) {
     updateChartCursor(limit);
     return;
@@ -180,6 +180,7 @@ function drawChart(fast = false) {
     const t = xmax * i / 4;
     markup += `<text x="${x(t).toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#777e70" font-size="11">${Math.round(t / 1000)}s</text>`;
   }
+  const ro = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
   const ghostHandles = [];
   if (ghost.length) {
     let gpath = '';
@@ -192,7 +193,7 @@ function drawChart(fast = false) {
     let lastLblX = -999, lastLblY = -999;
     marks.forEach((g, idx) => {
       const gx = x(g.t * 1000), gy = y(g.v);
-      if (metric === 'w' && g.segIdx != null) {
+      if (!ro && metric === 'w' && g.segIdx != null) {
         ghostHandles.push({segIdx: g.segIdx, cx: gx, cy: gy});
         markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 6.2 : 7.5}" fill="#c27d38" opacity="0.16" class="ghost-node-halo" data-ghost-idx="${g.segIdx}"/>`
           + `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 3.8 : 4.5}" fill="#fffef9" stroke="#c27d38" stroke-width="2.1" class="ghost-node-dot" data-ghost-idx="${g.segIdx}"/>`

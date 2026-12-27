@@ -4,7 +4,7 @@ let currentSpace = null;
 let myOwnedSpace = null;
 
 function isCurrentSpaceReadOnly() {
-  return Boolean(currentSpace && !currentSpace.is_main && !currentSpace.is_owner);
+  return Boolean(currentSpace && !currentSpace.is_owner);
 }
 
 function _spaceAbsoluteUrl(slug) {
@@ -51,10 +51,15 @@ function applySpaceStatus(status) {
   myOwnedSpace = mine;
 
   const isPersonal = Boolean(sp && !sp.is_main);
-  const readOnly = Boolean(isPersonal && !sp.is_owner);
+  const readOnly = Boolean(sp && !sp.is_owner);
   document.body.classList.toggle('space-personal', isPersonal);
   document.body.classList.toggle('space-readonly', readOnly);
-  if (typeof applyBrewRole === 'function') applyBrewRole(readOnly ? 'taster' : brewRole, false);
+  if ($('role-tab-barista')) {
+    $('role-tab-barista').textContent = readOnly ? '冲煮复盘' : '调参复盘';
+  }
+  if (typeof applyBrewRole === 'function') {
+    applyBrewRole((isPersonal && readOnly) ? 'taster' : brewRole, false);
+  }
 
   const brandName = $('brand-name');
   const brandSub = $('brand-sub');
@@ -269,7 +274,119 @@ async function _submitSpaceSettings(e) {
   }
 }
 
+function openMainLockSheet() {
+  const bd = $('main-lock-backdrop');
+  if (!bd || !currentSpace) return;
+  if (!currentSpace.is_main) {
+    openSpaceManageSheet();
+    return;
+  }
+  if (!currentSpace.has_lock) return;
+  const unlocked = Boolean(currentSpace.is_owner);
+  if ($('main-lock-title')) $('main-lock-title').textContent = unlocked ? '管理已开启' : '输入口令';
+  if ($('main-lock-form')) $('main-lock-form').hidden = unlocked;
+  if ($('main-lock-active')) $('main-lock-active').hidden = !unlocked;
+  if ($('main-lock-error')) $('main-lock-error').textContent = '';
+  if ($('main-lock-pass')) $('main-lock-pass').value = '';
+  bd.hidden = false;
+  bd.setAttribute('aria-hidden', 'false');
+  if (!unlocked) setTimeout(() => $('main-lock-pass')?.focus(), 40);
+}
+
+function closeMainLockSheet() {
+  const bd = $('main-lock-backdrop');
+  if (!bd) return;
+  bd.hidden = true;
+  bd.setAttribute('aria-hidden', 'true');
+}
+
+async function _submitMainLock(e) {
+  e.preventDefault();
+  const passcode = ($('main-lock-pass')?.value || '').trim();
+  const errEl = $('main-lock-error');
+  const btn = $('main-lock-submit');
+  if (!passcode) return;
+  if (errEl) errEl.textContent = '';
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/space/unlock', {passcode});
+    if (res.space && lastStatus) {
+      lastStatus.space = res.space;
+      applySpaceStatus(lastStatus);
+    }
+    closeMainLockSheet();
+    toast('已开启管理');
+    if (typeof drawChart === 'function') drawChart(false);
+    if (typeof renderBeans === 'function') renderBeans(true);
+    if (typeof renderLatteWall === 'function') renderLatteWall(true);
+    await forceRefresh();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message || '口令不正确';
+    $('main-lock-pass')?.select?.();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function _exitMainLock() {
+  const btn = $('main-lock-exit');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/space/lock', {});
+    if (res.space && lastStatus) {
+      lastStatus.space = res.space;
+      applySpaceStatus(lastStatus);
+    }
+    closeMainLockSheet();
+    toast('已退出管理');
+    if (typeof drawChart === 'function') drawChart(false);
+    if (typeof renderBeans === 'function') renderBeans(true);
+    if (typeof renderLatteWall === 'function') renderLatteWall(true);
+    await forceRefresh();
+  } catch (err) {
+    toast(err.message || '操作失败');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function _wireBrandTripleTap() {
+  const brand = document.querySelector('header.top .brand');
+  if (!brand || brand.dataset.lockWired === '1') return;
+  brand.dataset.lockWired = '1';
+  let taps = [];
+  let singleTimer = 0;
+  brand.addEventListener('click', e => {
+    e.preventDefault();
+    const now = Date.now();
+    taps = taps.filter(t => now - t <= 750);
+    taps.push(now);
+    clearTimeout(singleTimer);
+    if (taps.length >= 3) {
+      taps = [];
+      openMainLockSheet();
+      return;
+    }
+    if (taps.length === 1) {
+      singleTimer = setTimeout(() => {
+        if (taps.length === 1) {
+          taps = [];
+          if (typeof setView === 'function') setView('all');
+          window.scrollTo({top: 0, behavior: 'smooth'});
+        }
+      }, 300);
+    }
+  });
+}
+
 function initSpaceUI() {
+  _wireBrandTripleTap();
+  $('main-lock-close')?.addEventListener('click', closeMainLockSheet);
+  $('main-lock-backdrop')?.addEventListener('click', e => {
+    if (e.target === $('main-lock-backdrop')) closeMainLockSheet();
+  });
+  $('main-lock-form')?.addEventListener('submit', _submitMainLock);
+  $('main-lock-exit')?.addEventListener('click', _exitMainLock);
   $('space-btn')?.addEventListener('click', _handleSpaceButtonClick);
   $('space-strip-copy')?.addEventListener('click', () => {
     if (!currentSpace) return;
@@ -300,6 +417,7 @@ function initSpaceUI() {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if ($('timer-sheet-backdrop') && !$('timer-sheet-backdrop').hidden) closeBrewTimerSheet(false);
+    else if ($('main-lock-backdrop') && !$('main-lock-backdrop').hidden) closeMainLockSheet();
     else if ($('space-claim-backdrop') && !$('space-claim-backdrop').hidden) closeSpaceClaimSheet();
     else if ($('space-manage-backdrop') && !$('space-manage-backdrop').hidden) closeSpaceManageSheet();
   });

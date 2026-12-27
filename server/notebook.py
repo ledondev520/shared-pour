@@ -851,7 +851,7 @@ def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, 
     row = db.execute('SELECT id, parent_id, client_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
     if not row:
         raise LookupError('comment not found')
-    if int(space_id) > 0 and not is_owner and (not client_id or row['client_id'] != client_id):
+    if not is_owner and (not client_id or row['client_id'] != client_id):
         raise spaces.SpaceForbiddenError('仅吧主或留言本人可以删除')
     ids = [int(row['id'])]
     if row['parent_id'] is None:
@@ -1040,7 +1040,7 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
 def annotate(db, brew_id, patch, *, space_id: int = 0, is_owner: bool = True):
     if not isinstance(patch, dict) or not patch or set(patch) - {'liked','notes','bean','dose_g','temp_c','bean_id','taste_feedback','grind_eval'}:
         raise ValueError('invalid annotation fields')
-    if int(space_id) > 0 and not is_owner and (set(patch) - {'liked', 'taste_feedback'}):
+    if not is_owner and (set(patch) - {'liked', 'taste_feedback'}):
         raise spaces.SpaceForbiddenError('仅吧主可以编辑冲煮参数与备注')
     patch = dict(patch)
     for key, value in list(patch.items()):

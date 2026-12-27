@@ -272,6 +272,82 @@ class MultiSpaceTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_main_bar_optional_passcode_lock_and_unlock_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "mainlock.sqlite3")
+            srv = collector.make_server(
+                ("127.0.0.1", 0), db_path, "t" * 40, "bookoo-s3-01",
+                public_notebook=True,
+            )
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                guest = {"X-Client-Id": "aaaa1111aaaa1111aaaa1111aaaa1111"}
+                # Seed a bean & brew while unlocked (default fresh DB has no main passcode)
+                st, b0, _ = self._req(port, "POST", "/api/beans", {"name": "格兰纳", "weight_g": 150}, headers=guest)
+                self.assertEqual(st, 200)
+                st, brew0, _ = self._req(port, "POST", "/api/brews/manual", {
+                    "source": "manual", "duration_s": 140, "final_g": 240, "dose_g": 15, "bean_id": b0["id"], "analyze": False,
+                }, headers=guest)
+                self.assertEqual(st, 200)
+
+                # Enable main-bar passcode lock directly via spaces.set_main_passcode
+                with closing(collector.Store(db_path).connect()) as db:
+                    spaces.set_main_passcode(db, "9876")
+
+                # Visitor is now read-only on main bar
+                st, st_v, _ = self._req(port, "GET", "/api/status", headers=guest)
+                self.assertEqual(st, 200)
+                self.assertTrue(st_v["space"]["is_main"])
+                self.assertTrue(st_v["space"]["has_lock"])
+                self.assertFalse(st_v["space"]["is_owner"])
+
+                # Visitor CANNOT mutate bean stock, edit brew params, or upload latte art (403)
+                st, _, _ = self._req(port, "POST", f"/api/beans/{b0['id']}", {"weight_g": 999}, headers=guest)
+                self.assertEqual(st, 403)
+                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"dose_g": 99}, headers=guest)
+                self.assertEqual(st, 403)
+                st, _, _ = self._req(port, "POST", "/api/latte", {"image_data": TINY_PNG, "pattern": "爱心"}, headers=guest)
+                self.assertEqual(st, 403)
+
+                # Visitor CAN still like, submit taste feedback, and post sensory comments (200)
+                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}", {"liked": True, "taste_feedback": "balanced"}, headers=guest)
+                self.assertEqual(st, 200)
+                st, _, _ = self._req(port, "POST", f"/api/brews/{brew0['id']}/comments", {
+                    "author": "朋友", "content": "好喝", "sensory": {"radar": {"aroma": 5}},
+                }, headers=guest)
+                self.assertEqual(st, 200)
+
+                # Wrong passcode rejected with 403
+                st, _, _ = self._req(port, "POST", "/api/space/unlock", {"passcode": "0000"}, headers=guest)
+                self.assertEqual(st, 403)
+
+                # Right passcode unlocks main bar via HttpOnly cookie and does NOT pollute my_space
+                st, unl, hdrs = self._req(port, "POST", "/api/space/unlock", {"passcode": "9876"}, headers=guest)
+                self.assertEqual(st, 200)
+                self.assertTrue(unl["space"]["is_owner"])
+                cookie_val = "; ".join(v.split(";", 1)[0] for v in hdrs.get_all("Set-Cookie", []) if "bookoo_space_owner=" in v)
+                self.assertIn("bookoo_space_owner=", cookie_val)
+
+                owner_hdrs = {**guest, "Cookie": cookie_val}
+                st, st_o, _ = self._req(port, "GET", "/api/status", headers=owner_hdrs)
+                self.assertTrue(st_o["space"]["is_owner"])
+                self.assertIsNone(st_o["my_space"])
+
+                # Unlocked owner can edit bean stock again
+                st, b_upd, _ = self._req(port, "POST", f"/api/beans/{b0['id']}", {"weight_g": 150}, headers=owner_hdrs)
+                self.assertEqual(st, 200)
+                self.assertEqual(b_upd["weight_g"], 150.0)
+
+                # Locking back revokes owner cookie cleanly
+                st, lkd, lhdrs = self._req(port, "POST", "/api/space/lock", {}, headers=owner_hdrs)
+                self.assertEqual(st, 200)
+                self.assertFalse(lkd["space"]["is_owner"])
+                self.assertTrue(any("Max-Age=0" in v for v in lhdrs.get_all("Set-Cookie", [])))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

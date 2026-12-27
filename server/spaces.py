@@ -36,7 +36,7 @@ def rewrite_space_html(prefix: str, suffix: str) -> tuple[str, str]:
 
 
 def require_owner(space_id: int, is_owner: bool, msg: str = "仅吧主可以进行此项操作") -> None:
-    if int(space_id) > 0 and not is_owner:
+    if not is_owner:
         raise SpaceForbiddenError(msg)
 
 
@@ -170,15 +170,35 @@ def make_owner_cookie(space_id: int, owner_hash: str, secret: str, existing_cook
     return f"{OWNER_COOKIE_NAME}={val}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
 
 
+def make_clear_owner_cookie(space_id: int, existing_cookie_header: str = "") -> str:
+    tokens = _parse_owner_cookie(existing_cookie_header)
+    tokens.pop(int(space_id), None)
+    if not tokens:
+        return f"{OWNER_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+    items = list(tokens.items())[-4:]
+    val = ",".join(f"{k}:{v}" for k, v in items)
+    return f"{OWNER_COOKIE_NAME}={val}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
+
+
+def set_main_passcode(db, passcode: str) -> None:
+    """Configure (or clear when empty) the owner passcode for main bar (space_id=0)."""
+    clean = str(passcode or "").strip()
+    pw_hash = hash_passcode(clean) if clean else ""
+    now = time.time_ns() // 1_000_000
+    with db:
+        db.execute("UPDATE spaces SET owner_hash=?, updated_ms=? WHERE id=0", (pw_hash, now))
+
+
 def is_space_owner(space: dict, client_id: str, cookie_header: str, secret: str) -> bool:
     sid = int(space["id"])
-    if sid == 0:
+    owner_hash = space.get("owner_hash") or ""
+    if sid == 0 and not owner_hash:
         return True
-    if client_id and space.get("owner_client_id") and hmac.compare_digest(client_id, space["owner_client_id"]):
+    if sid > 0 and client_id and space.get("owner_client_id") and hmac.compare_digest(client_id, space["owner_client_id"]):
         return True
-    if cookie_header and space.get("owner_hash"):
+    if cookie_header and owner_hash:
         tok = _parse_owner_cookie(cookie_header).get(sid)
-        if tok and hmac.compare_digest(tok, _sign_owner_token(sid, space["owner_hash"], secret)):
+        if tok and hmac.compare_digest(tok, _sign_owner_token(sid, owner_hash, secret)):
             return True
     return False
 
@@ -207,6 +227,8 @@ def get_my_space(db, client_id: str, cookie_header: str, secret: str) -> dict | 
     if sp:
         return {"id": int(sp["id"]), "slug": sp["slug"], "title": sp["title"]}
     for sid, tok in reversed(list(_parse_owner_cookie(cookie_header).items())):
+        if int(sid) == 0:
+            continue
         row = get_space_by_id(db, sid)
         if row and row.get("owner_hash") and hmac.compare_digest(tok, _sign_owner_token(sid, row["owner_hash"], secret)):
             return {"id": sid, "slug": row["slug"], "title": row["title"]}
@@ -259,6 +281,7 @@ def public_space(db, space: dict, *, is_owner: bool) -> dict:
         "owner_name": space["owner_name"] or "",
         "is_main": sid == 0,
         "is_owner": bool(is_owner),
+        "has_lock": bool(space.get("owner_hash")),
         "url": "./" if sid == 0 else f"./s/{space['slug']}/",
         "ai_quota": get_ai_quota(db, sid, limit_override=int(space.get("daily_ai_limit") or 0)),
         "created_ms": int(space["created_ms"]),
@@ -320,12 +343,20 @@ def create_space(db, body: dict, *, client_id: str, ip_raw: str, secret: str,
 
 def unlock_space(db, space: dict, passcode: str, *, secret: str, cookie_header: str = "") -> tuple[dict, str]:
     sid = int(space["id"])
-    if sid == 0:
+    owner_hash = space.get("owner_hash") or ""
+    if sid == 0 and not owner_hash:
         return public_space(db, space, is_owner=True), ""
-    if not verify_passcode(str(passcode or "").strip(), space.get("owner_hash") or ""):
-        raise SpaceForbiddenError("吧主口令不正确")
-    cookie = make_owner_cookie(sid, space["owner_hash"], secret, cookie_header)
+    if not verify_passcode(str(passcode or "").strip(), owner_hash):
+        raise SpaceForbiddenError("口令不正确")
+    cookie = make_owner_cookie(sid, owner_hash, secret, cookie_header)
     return public_space(db, space, is_owner=True), cookie
+
+
+def lock_space(db, space: dict, *, cookie_header: str = "") -> tuple[dict, str]:
+    sid = int(space["id"])
+    cookie = make_clear_owner_cookie(sid, cookie_header)
+    still_owner = (sid == 0 and not (space.get("owner_hash") or ""))
+    return public_space(db, space, is_owner=still_owner), cookie
 
 
 def update_space_settings(db, space_id: int, body: dict) -> dict:
@@ -383,6 +414,14 @@ def handle_space_post(
             if not sp:
                 raise LookupError("吧台不存在")
             pub, cookie = unlock_space(db, sp, body.get("passcode", ""), secret=secret, cookie_header=cookie_header)
+        return {"ok": True, "space": pub}, cookie or None
+
+    if route == "/api/space/lock":
+        with closing(store.connect()) as db:
+            sp = get_space_by_id(db, int(space["id"]))
+            if not sp:
+                raise LookupError("吧台不存在")
+            pub, cookie = lock_space(db, sp, cookie_header=cookie_header)
         return {"ok": True, "space": pub}, cookie or None
 
     if route == "/api/space/settings":
