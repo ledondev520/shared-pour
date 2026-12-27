@@ -905,13 +905,15 @@ function _computeClientPhaseFacts(data) {
 function _pickDiagnosisForPhase(diagList, key) {
   if (!Array.isArray(diagList) || !diagList.length) return '';
   const kws = key === 'bloom'
-    ? ['闷蒸', '第一段', '第1段', '首段', '起手', '前段', '排气']
+    ? ['闷蒸', '第一段', '第1段', '首段', '排气', '前段']
     : (key === 'flow'
-      ? ['水流', '流速', '峰值', '冲急', '节拍', '稳流', '细粉', '冲力', '每二十秒']
-      : ['收尾', '尾段', '尾韵', '滴完', '滴滤', '总时间', '后段', '时长']);
-  for (const line of diagList) {
-    const s = String(line || '').trim();
-    if (kws.some(k => s.includes(k))) return s;
+      ? ['冲急', '流速', '峰值', '水流', '稳流', '节拍', '冲力']
+      : ['收尾', '尾段', '滴完', '滴滤', '总时间', '尾韵', '后段']);
+  for (const k of kws) {
+    for (const line of diagList) {
+      const s = String(line || '').trim();
+      if (s.includes(k)) return s;
+    }
   }
   return '';
 }
