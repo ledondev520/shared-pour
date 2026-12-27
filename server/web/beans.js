@@ -668,62 +668,10 @@ function renderBeans(force = false) {
         }
       }
       row.append(leftStock, stockRight);
-      const bar = element('div', 'stock-bar' + (!finished ? ' interactive' : ''));
+      const bar = element('div', 'stock-bar');
       const fill = element('div', 'stock-fill' + (low ? ' low' : ''));
       fill.style.width = `${pct.toFixed(0)}%`;
       bar.append(fill);
-      if (!finished) {
-        bar.setAttribute('role', 'slider');
-        bar.setAttribute('tabindex', '0');
-        bar.setAttribute('aria-label', `${b.name} 剩余克重滑条`);
-        bar.setAttribute('aria-valuemin', '0');
-        bar.setAttribute('aria-valuemax', String(b.weight_g));
-        bar.setAttribute('aria-valuenow', String(b.remaining_g));
-        bar.title = '拖动或点击快捷修正余量';
-        let scrubVal = null;
-        const previewAt = clientX => {
-          const rect = bar.getBoundingClientRect();
-          if (!rect.width) return null;
-          const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-          const rem = Math.round((frac * b.weight_g) / 5) * 5;
-          fill.style.width = `${Math.round((rem / b.weight_g) * 100)}%`;
-          fill.classList.toggle('low', rem <= 35);
-          stockText.textContent = `剩 ${rem}g / ${b.weight_g}g · 松手保存`;
-          bar.setAttribute('aria-valuenow', String(rem));
-          return rem;
-        };
-        bar.addEventListener('pointerdown', ev => {
-          if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
-          if (ev.button !== 0 && ev.pointerType === 'mouse') return;
-          bar.setPointerCapture?.(ev.pointerId);
-          bar.classList.add('scrubbing');
-          scrubVal = previewAt(ev.clientX);
-        });
-        bar.addEventListener('pointermove', ev => {
-          if (!bar.classList.contains('scrubbing')) return;
-          scrubVal = previewAt(ev.clientX);
-        });
-        const finishScrub = () => {
-          if (!bar.classList.contains('scrubbing')) return;
-          bar.classList.remove('scrubbing');
-          if (scrubVal != null && Math.abs(scrubVal - Number(b.remaining_g || 0)) >= 1) {
-            quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + scrubVal));
-          } else {
-            renderBeans(true);
-          }
-          scrubVal = null;
-        };
-        bar.addEventListener('pointerup', finishScrub);
-        bar.addEventListener('pointercancel', finishScrub);
-        bar.addEventListener('keydown', ev => {
-          if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
-          if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-          ev.preventDefault();
-          const step = ev.key === 'ArrowRight' ? 5 : -5;
-          const nextRem = Math.max(0, Math.min(b.weight_g, Math.round((Number(b.remaining_g || 0) + step))));
-          quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + nextRem));
-        });
-      }
       stock.append(row, bar);
     } else {
       leftStock.append(element('span', 'muted-sm', '未记整袋克重'), editBtn);

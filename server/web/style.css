@@ -681,8 +681,6 @@ label input,label textarea,label select{margin-top:5px}
 .bean-wt-edit .ic{width:12px;height:12px}
 .bean-stock-low{color:var(--warn-ink);font-weight:600}
 .stock-bar{height:6px;border-radius:999px;background:var(--paper);overflow:hidden}
-.stock-bar.interactive{height:9px;cursor:ew-resize;touch-action:none;border:1px solid #e3e5db;transition:border-color .14s ease}
-.stock-bar.interactive:hover,.stock-bar.scrubbing{border-color:var(--green)}
 .stock-fill{height:100%;border-radius:999px;background:var(--green);transition:width .08s ease}
 .stock-fill.low{background:#b8763e}
 .bean-recipe{background:var(--soft);border-radius:10px;padding:11px 13px;display:grid;gap:7px}
