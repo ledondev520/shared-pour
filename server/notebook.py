@@ -946,6 +946,7 @@ def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
     else:
         b['points'] = pts
     b['comments'] = comments
+    b['sensory_summary'] = sensory.aggregate_comments(comments)
     b['ai_review'] = review
     if not no_bean_card:
         bid = b.get('bean_id')

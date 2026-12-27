@@ -119,6 +119,16 @@ class SensoryRadarTests(unittest.TestCase):
         self.assertEqual(layer_a["count"], 2)
         self.assertEqual(layer_a["radar"]["aroma"], 4.0)
 
+        # Per-brew detail endpoint & bootstrap MUST also include sensory_summary + layers!
+        st, d2 = self._req("GET", f"/api/brews/{brew2['id']}?compact=1")
+        self.assertEqual(st, 200)
+        self.assertIsNotNone(d2["sensory_summary"])
+        self.assertEqual(len(d2["sensory_summary"]["layers"]), 2)
+        st, boot = self._req("GET", f"/api/bootstrap?brew={brew2['id']}")
+        self.assertEqual(st, 200)
+        self.assertIsNotNone(boot["detail"]["sensory_summary"])
+        self.assertEqual(len(boot["detail"]["sensory_summary"]["layers"]), 2)
+
         # Bean b2 has no tastings -> sensory_summary MUST remain None so UI hides radar
         self.assertIsNone(by_id[b2["id"]]["sensory_summary"])
 
