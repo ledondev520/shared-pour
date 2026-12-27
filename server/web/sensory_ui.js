@@ -296,20 +296,200 @@ function _toggleFruitNote(name, colorKey) {
   _renderSensoryComposer();
 }
 
+function _buildInteractiveRadarSvg(accentHex, onDragAxis) {
+  const w = 194, h = 166, cx = 97, cy = 85, maxR = 46;
+  const svg = _svgEl('svg', {
+    class: 'radar-svg sc-radar-interactive',
+    viewBox: `0 0 ${w} ${h}`,
+    role: 'group',
+    'aria-label': '可拖拽五维风味雷达图',
+  });
+
+  // Concentric pentagon webs (1..5)
+  for (let lv = 1; lv <= 5; lv++) {
+    const r = (maxR * lv) / 5;
+    const pts = SENSORY_AXES.map((_, i) => _radarPt(cx, cy, r, i).map(n => n.toFixed(1)).join(',')).join(' ');
+    svg.append(_svgEl('polygon', {
+      points: pts,
+      fill: lv === 5 ? '#faf8f2' : 'none',
+      stroke: lv === 5 ? '#cfd4c6' : '#e4e5dc',
+      'stroke-width': lv === 5 ? '1.15' : '0.8',
+    }));
+  }
+
+  // Radial spokes + interactive level ticks
+  const spokeEls = [];
+  for (let i = 0; i < 5; i++) {
+    const [x2, y2] = _radarPt(cx, cy, maxR, i);
+    const sp = _svgEl('line', {
+      x1: cx.toFixed(1), y1: cy.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1),
+      stroke: '#dfe2d7', 'stroke-width': '1',
+      class: 'sc-ir-spoke',
+    });
+    svg.append(sp);
+    spokeEls.push(sp);
+  }
+
+  const dataPoly = _svgEl('polygon', {
+    points: '',
+    fill: accentHex, 'fill-opacity': '0.22',
+    stroke: accentHex, 'stroke-width': '2', 'stroke-linejoin': 'round',
+    class: 'sc-ir-poly',
+  });
+  svg.append(dataPoly);
+
+  // Draggable vertex handles + large invisible touch targets
+  const handleRings = [];
+  const handleDots = [];
+  const hitCircles = [];
+  const lblEls = [];
+  const lblR = maxR + 19;
+
+  SENSORY_AXES.forEach((a, i) => {
+    const ring = _svgEl('circle', {
+      cx: cx.toFixed(1), cy: cy.toFixed(1), r: '8.5',
+      fill: accentHex, 'fill-opacity': '0',
+      class: 'sc-ir-halo',
+    });
+    const dot = _svgEl('circle', {
+      cx: cx.toFixed(1), cy: cy.toFixed(1), r: '4.2',
+      fill: '#fffef9', stroke: '#b8bfb0', 'stroke-width': '1.6',
+      class: 'sc-ir-dot',
+    });
+    const hit = _svgEl('circle', {
+      cx: cx.toFixed(1), cy: cy.toFixed(1), r: '15',
+      fill: 'transparent',
+      class: 'sc-ir-hit',
+    });
+    hit.dataset.axisIdx = String(i);
+    svg.append(ring, dot, hit);
+    handleRings.push(ring);
+    handleDots.push(dot);
+    hitCircles.push(hit);
+
+    const [lx, ly] = _radarPt(cx, cy, lblR, i);
+    const anchor = i === 0 ? 'middle' : (i === 1 || i === 2 ? 'start' : 'end');
+    const ox = i === 1 || i === 2 ? lx - 4 : (i === 3 || i === 4 ? lx + 4 : lx);
+    const oy = i === 0 ? ly + 3 : (i === 2 || i === 3 ? ly + 6 : ly + 3);
+    const t = _svgEl('text', {
+      x: ox.toFixed(1), y: oy.toFixed(1),
+      'text-anchor': anchor,
+      class: 'radar-lbl sc-ir-lbl',
+    });
+    t.textContent = a.label;
+    svg.append(t);
+    lblEls.push(t);
+  });
+
+  let dragIdx = -1;
+  const clientToSvg = (ev) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return [cx, cy];
+    return [((ev.clientX - rect.left) / rect.width) * w, ((ev.clientY - rect.top) / rect.height) * h];
+  };
+  const pickAxisIdx = (px, py, evTarget) => {
+    const explicit = evTarget?.dataset?.axisIdx;
+    if (explicit != null && explicit !== '') return Number(explicit);
+    const ang = Math.atan2(py - cy, px - cx);
+    let best = 0, bestDiff = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+      let d = Math.abs(Math.atan2(Math.sin(ang - a), Math.cos(ang - a)));
+      if (d < bestDiff) { bestDiff = d; best = i; }
+    }
+    return best;
+  };
+  const projectAxisVal = (idx, px, py) => {
+    const a = -Math.PI / 2 + (idx * 2 * Math.PI) / 5;
+    const proj = (px - cx) * Math.cos(a) + (py - cy) * Math.sin(a);
+    return Math.max(1, Math.min(5, Math.round((proj / maxR) * 5)));
+  };
+
+  const sync = (radar, activeHex, activeIdx = -1) => {
+    const hex = activeHex || accentHex;
+    const hasAny = radar && SENSORY_AXES.some(a => Number(radar[a.key]) > 0);
+    if (hasAny) {
+      const verts = SENSORY_AXES.map((a, i) => {
+        const v = Math.max(0.25, Math.min(5, Number(radar[a.key]) || 0.25));
+        return _radarPt(cx, cy, (maxR * v) / 5, i);
+      });
+      dataPoly.setAttribute('points', verts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' '));
+      dataPoly.setAttribute('fill', hex);
+      dataPoly.setAttribute('stroke', hex);
+      dataPoly.setAttribute('fill-opacity', '0.22');
+      dataPoly.setAttribute('stroke-opacity', '0.96');
+    } else {
+      dataPoly.setAttribute('points', '');
+      dataPoly.setAttribute('fill-opacity', '0');
+      dataPoly.setAttribute('stroke-opacity', '0');
+    }
+
+    SENSORY_AXES.forEach((a, i) => {
+      const val = Number(radar?.[a.key]) || 0;
+      const isDrag = i === activeIdx;
+      const rPos = val > 0 ? (maxR * val) / 5 : (maxR * 0.48);
+      const [vx, vy] = _radarPt(cx, cy, rPos, i);
+      handleRings[i].setAttribute('cx', vx.toFixed(1));
+      handleRings[i].setAttribute('cy', vy.toFixed(1));
+      handleRings[i].setAttribute('fill', hex);
+      handleRings[i].setAttribute('fill-opacity', isDrag ? '0.24' : (val > 0 ? '0.12' : '0'));
+      handleDots[i].setAttribute('cx', vx.toFixed(1));
+      handleDots[i].setAttribute('cy', vy.toFixed(1));
+      handleDots[i].setAttribute('r', isDrag ? '5.4' : (val > 0 ? '4.2' : '3.2'));
+      handleDots[i].setAttribute('fill', val > 0 ? hex : '#fffef9');
+      handleDots[i].setAttribute('stroke', val > 0 ? '#fffef9' : '#b7beb0');
+      handleDots[i].setAttribute('stroke-width', val > 0 ? '1.5' : '1.4');
+      hitCircles[i].setAttribute('cx', vx.toFixed(1));
+      hitCircles[i].setAttribute('cy', vy.toFixed(1));
+      spokeEls[i].setAttribute('stroke', isDrag ? hex : '#dfe2d7');
+      spokeEls[i].setAttribute('stroke-width', isDrag ? '1.6' : '1');
+      lblEls[i].textContent = val > 0 ? `${a.label}${val}` : a.label;
+      lblEls[i].classList.toggle('active', isDrag);
+    });
+  };
+
+  svg.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+    const [px, py] = clientToSvg(ev);
+    if (Math.hypot(px - cx, py - cy) > maxR + 26) return;
+    dragIdx = pickAxisIdx(px, py, ev.target);
+    svg.setPointerCapture?.(ev.pointerId);
+    svg.classList.add('dragging');
+    onDragAxis(SENSORY_AXES[dragIdx].key, projectAxisVal(dragIdx, px, py), dragIdx);
+  });
+  svg.addEventListener('pointermove', ev => {
+    if (dragIdx < 0) return;
+    const [px, py] = clientToSvg(ev);
+    onDragAxis(SENSORY_AXES[dragIdx].key, projectAxisVal(dragIdx, px, py), dragIdx);
+  });
+  const endDrag = ev => {
+    if (dragIdx < 0) return;
+    dragIdx = -1;
+    svg.classList.remove('dragging');
+    svg.releasePointerCapture?.(ev.pointerId);
+    onDragAxis(null, null, -1);
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+
+  return {svg, sync};
+}
+
 function _renderSensoryComposer() {
   const host = $('sensory-composer');
   if (!host) return;
-  const hasAny = Boolean(getDraftSensory());
   const activeCol = _sensDraft.activeColor ? SENSORY_COLOR_MAP[_sensDraft.activeColor] : null;
+  const leadColor = _sensDraft.colors.length ? SENSORY_COLOR_MAP[_sensDraft.colors[0]] : null;
+  const accentHex = leadColor?.hex || '#385b43';
+  host.style.setProperty('--sc-accent', accentHex);
 
   const head = element('div', 'sc-head');
   head.append(element('span', 'sc-title', '你喝到什么颜色？'));
-  if (hasAny) {
-    const clr = element('button', 'sc-clear-btn', '清空');
-    clr.type = 'button';
-    clr.addEventListener('click', resetSensoryComposer);
-    head.append(clr);
-  }
+  const clr = element('button', 'sc-clear-btn', '清空');
+  clr.type = 'button';
+  clr.hidden = !getDraftSensory();
+  clr.addEventListener('click', resetSensoryComposer);
+  head.append(clr);
 
   // Step 1: 6 flavor color circles (each person freely selects any color(s) they perceive)
   const swRow = element('div', 'sc-swatch-row');
@@ -351,34 +531,131 @@ function _renderSensoryComposer() {
     }
   }
 
-  // Step 2: 5D radar dot-matrix + live preview radar
+  // Step 2: 5 tactile detent sliders + directly draggable 5D radar synced in real time
   const radarRow = element('div', 'sc-radar-row');
-  const matrix = element('div', 'sc-matrix');
-  for (const ax of SENSORY_AXES) {
-    const row = element('div', 'sc-axis-row');
-    row.append(element('span', 'sc-axis-lbl', ax.label));
-    const dots = element('div', 'sc-dots');
-    const curVal = Number(_sensDraft.radar[ax.key]) || 0;
-    for (let n = 1; n <= 5; n++) {
-      const db = element('button', 'sc-step' + (n <= curVal ? ' on' : '') + (n === curVal ? ' cur' : ''), String(n));
-      db.type = 'button';
-      db.setAttribute('aria-label', `${ax.label} ${n}分`);
-      db.setAttribute('aria-pressed', String(n === curVal));
-      db.addEventListener('click', () => {
-        if (_sensDraft.radar[ax.key] === n) delete _sensDraft.radar[ax.key];
-        else _sensDraft.radar[ax.key] = n;
-        _renderSensoryComposer();
-      });
-      dots.append(db);
-    }
-    row.append(dots);
-    matrix.append(row);
-  }
-  const leadColor = _sensDraft.colors.length ? SENSORY_COLOR_MAP[_sensDraft.colors[0]] : null;
-  const previewWrap = element('div', 'sc-radar-preview');
-  previewWrap.append(buildSensoryRadarSvg(_sensDraft.radar, {compact: true, accentHex: leadColor?.hex || '#385b43'}));
-  radarRow.append(matrix, previewWrap);
+  const slidersWrap = element('div', 'sc-sliders');
+  const sliderControllers = new Map();
+  let interactiveRadar = null;
 
+  const syncAllAxes = (activeRadarIdx = -1) => {
+    clr.hidden = !getDraftSensory();
+    for (const [key, ctrl] of sliderControllers.entries()) {
+      ctrl.paint(Number(_sensDraft.radar[key]) || 0);
+    }
+    if (interactiveRadar) interactiveRadar.sync(_sensDraft.radar, accentHex, activeRadarIdx);
+  };
+
+  const setAxisValue = (key, val, activeRadarIdx = -1) => {
+    if (key) {
+      if (!val || val < 1) delete _sensDraft.radar[key];
+      else _sensDraft.radar[key] = Math.max(1, Math.min(5, Math.round(val)));
+    }
+    syncAllAxes(activeRadarIdx);
+  };
+
+  SENSORY_AXES.forEach((ax, axIdx) => {
+    const row = element('div', 'sc-slider-row');
+    row.append(element('span', 'sc-axis-lbl', ax.label));
+
+    const track = element('div', 'sc-slider-track');
+    track.setAttribute('role', 'slider');
+    track.setAttribute('tabindex', '0');
+    track.setAttribute('aria-label', `${ax.label}评分`);
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '5');
+
+    const inner = element('div', 'sc-slider-inner');
+    const rail = element('div', 'sc-slider-rail');
+    const fill = element('div', 'sc-slider-fill');
+    rail.append(fill);
+
+    const ticks = element('div', 'sc-slider-ticks');
+    const tickEls = [];
+    for (let n = 1; n <= 5; n++) {
+      const tk = element('span', 'sc-slider-tick');
+      ticks.append(tk);
+      tickEls.push(tk);
+    }
+
+    const thumb = element('span', 'sc-slider-thumb');
+    inner.append(rail, ticks, thumb);
+    track.append(inner);
+
+    const valBtn = element('button', 'sc-val-btn', '—');
+    valBtn.type = 'button';
+    valBtn.setAttribute('aria-label', `清除${ax.label}评分`);
+
+    const paint = (val) => {
+      const rated = val >= 1 && val <= 5;
+      const pct = rated ? ((val - 1) / 4) * 100 : 0;
+      track.classList.toggle('rated', rated);
+      track.setAttribute('aria-valuenow', String(rated ? val : 0));
+      fill.style.width = rated ? `${pct}%` : '0%';
+      thumb.style.left = `${pct}%`;
+      tickEls.forEach((tk, ti) => tk.classList.toggle('passed', rated && (ti + 1) <= val));
+      valBtn.textContent = rated ? String(val) : '—';
+      valBtn.classList.toggle('rated', rated);
+      valBtn.title = rated ? `点按清除${ax.label}` : '';
+    };
+
+    const valFromX = (clientX) => {
+      const rect = inner.getBoundingClientRect();
+      if (!rect.width) return 3;
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return Math.round(frac * 4) + 1;
+    };
+
+    let dragging = false;
+    track.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      dragging = true;
+      track.classList.add('dragging');
+      track.setPointerCapture?.(ev.pointerId);
+      setAxisValue(ax.key, valFromX(ev.clientX), axIdx);
+    });
+    track.addEventListener('pointermove', ev => {
+      if (!dragging) return;
+      const next = valFromX(ev.clientX);
+      if (_sensDraft.radar[ax.key] !== next) setAxisValue(ax.key, next, axIdx);
+    });
+    const endTrackDrag = ev => {
+      if (!dragging) return;
+      dragging = false;
+      track.classList.remove('dragging');
+      track.releasePointerCapture?.(ev.pointerId);
+      syncAllAxes(-1);
+    };
+    track.addEventListener('pointerup', endTrackDrag);
+    track.addEventListener('pointercancel', endTrackDrag);
+    track.addEventListener('keydown', ev => {
+      const cur = Number(_sensDraft.radar[ax.key]) || 0;
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        setAxisValue(ax.key, Math.min(5, cur + 1));
+      } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        setAxisValue(ax.key, cur <= 1 ? 0 : cur - 1);
+      } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
+        ev.preventDefault();
+        setAxisValue(ax.key, 0);
+      }
+    });
+
+    valBtn.addEventListener('click', () => {
+      if (_sensDraft.radar[ax.key]) setAxisValue(ax.key, 0);
+    });
+
+    sliderControllers.set(ax.key, {paint});
+    row.append(track, valBtn);
+    slidersWrap.append(row);
+  });
+
+  const previewWrap = element('div', 'sc-radar-preview');
+  interactiveRadar = _buildInteractiveRadarSvg(accentHex, (key, val, idx) => setAxisValue(key, val, idx));
+  previewWrap.append(interactiveRadar.svg);
+  radarRow.append(slidersWrap, previewWrap);
+
+  syncAllAxes(-1);
   host.replaceChildren(head, swRow, ...(fruitBox ? [fruitBox] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);
 }
 
