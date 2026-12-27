@@ -100,8 +100,12 @@ class SensoryRadarTests(unittest.TestCase):
         self.assertEqual(by_taster["朋友A"]["radar"]["aroma"], 5.0)
         self.assertEqual(by_taster["朋友A"]["radar"]["body"], 3.0)
         self.assertEqual(by_taster["朋友A"]["color_key"], "orange")
+        self.assertEqual(by_taster["朋友A"]["brew"]["id"], brew1["id"])
+        self.assertEqual(by_taster["朋友A"]["brew"]["dose_g"], 15.0)
+        self.assertEqual(by_taster["朋友A"]["brew"]["temp_c"], 92.0)
         self.assertEqual(by_taster["朋友B"]["radar"]["aroma"], 3.0)
         self.assertEqual(by_taster["朋友B"]["radar"]["body"], 5.0)
+        self.assertEqual(by_taster["朋友B"]["brew"]["id"], brew2["id"])
         self.assertEqual(by_taster["朋友B"]["count"], 1)
 
         # Same taster (朋友A) rating brew2 again merges into 朋友A's layer without duplicating them!

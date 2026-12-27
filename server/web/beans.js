@@ -455,7 +455,7 @@ function computeBeansSig() {
   return fSig + '|' + beanList.map(b => {
     const ss = b.sensory_summary;
     const sSig = ss
-      ? `${ss.count}:${ss.radar_count || 0}:${(ss.layers || []).map(l => `${l.label}/${l.count}/${l.color_key || ''}/${Object.values(l.radar || {}).join('.')}`).join(',')}`
+      ? `${ss.count}:${ss.radar_count || 0}:${(ss.layers || []).map(l => `${l.label}/${l.count}/${l.color_key || ''}/${l.brew?.id || 0}/${l.brew?.grind_eval || ''}/${Object.values(l.radar || {}).join('.')}`).join(',')}`
       : '0';
     return `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${sSig}`;
   }).join(';');

@@ -22,6 +22,7 @@ let selectedCurveIdx = -1;
 let tmCurveDrag = null;
 let mobileLiveCurveOpen = false;
 let lastCurvePaintMs = 0;
+let timerCustomTimeline = null;
 
 function _fmtClock(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -34,6 +35,10 @@ function _selectedTimerBean() {
 }
 
 function _targetTotalWater() {
+  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
+    const lastG = Math.round(Number(timerCustomTimeline[timerCustomTimeline.length - 1].target_g) || 0);
+    if (lastG >= 50) return lastG;
+  }
   const b = _selectedTimerBean();
   const dose = Number($('tm-dose')?.value || 0);
   if (b && b.recipe && Number(b.recipe.water_g) >= 50) {
@@ -49,6 +54,11 @@ function _targetTotalWater() {
 }
 
 function _targetDurationSec() {
+  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
+    const last = timerCustomTimeline[timerCustomTimeline.length - 1];
+    const endS = Math.round(Number(last.hold_end_s || last.pour_end_s || 0));
+    if (endS >= 45) return Math.min(420, endS);
+  }
   const b = _selectedTimerBean();
   const txt = String(b?.recipe?.target_time || '');
   const m = txt.match(/(\d+):(\d{2})/);
@@ -57,6 +67,10 @@ function _targetDurationSec() {
 }
 
 function _getTimerRecipeMarks() {
+  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
+    const marks = timerCustomTimeline.map(s => Math.round(Number(s.target_g) || 0)).filter(g => g >= 10);
+    if (marks.length) return marks;
+  }
   const b = _selectedTimerBean();
   const steps = Array.isArray(b?.recipe?.steps) ? b.recipe.steps : [];
   const total = _targetTotalWater();
@@ -139,7 +153,15 @@ function _buildQuickStages(durationS, finalG, pourCount) {
 }
 
 function _reseedQuickStages() {
-  quickStages = _buildQuickStages(_quickDurationSec(), _quickWaterG(), quickPourCount);
+  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
+    quickStages = timerCustomTimeline.map(s => ({
+      start_s: Math.max(0, Math.round(Number(s.start_s) || 0)),
+      end_s: Math.max(4, Math.round(Number(s.pour_end_s) || 10)),
+      target_g: Math.max(10, Math.round(Number(s.target_g) || 40)),
+    }));
+  } else {
+    quickStages = _buildQuickStages(_quickDurationSec(), _quickWaterG(), quickPourCount);
+  }
   if (selectedCurveIdx >= quickStages.length) selectedCurveIdx = quickStages.length - 1;
   _renderTimerCurve();
 }
@@ -240,6 +262,19 @@ function _syncBeanDefaultsToTimer(forceOverride) {
 function _renderTimerGuide() {
   const box = $('tm-guide-box');
   if (!box) return;
+  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
+    const idx = Math.min(timerStages.length, timerCustomTimeline.length - 1);
+    const seg = timerCustomTimeline[idx];
+    box.hidden = false;
+    box.replaceChildren();
+    const spanTxt = `${_fmtClock((seg.start_s || 0) * 1000)}–${_fmtClock((seg.pour_end_s || 0) * 1000)}`;
+    const flowTxt = seg.flow_gps ? ` · ${seg.flow_gps}g/s` : '';
+    box.append(
+      element('span', 'tm-guide-tag', `已调第 ${idx + 1} 段`),
+      element('span', 'tm-guide-text', `${seg.label || `第${idx + 1}段`}（${spanTxt}）注至 ${Math.round(seg.target_g)}g${flowTxt}`),
+    );
+    return;
+  }
   const b = _selectedTimerBean();
   const steps = Array.isArray(b?.recipe?.steps) ? b.recipe.steps : [];
   if (!steps.length) {
@@ -268,6 +303,7 @@ function _renderQuickPresets() {
     btn.type = 'button';
     btn.setAttribute('aria-pressed', String(quickPourCount === p.count));
     btn.addEventListener('click', () => {
+      timerCustomTimeline = null;
       quickPourCount = p.count;
       selectedCurveIdx = -1;
       _renderQuickPresets();
@@ -724,12 +760,20 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
     toast('当前为只读参观模式，解锁吧主后可记录冲煮');
     return;
   }
+  timerCustomTimeline = (Array.isArray(preset?.customTimeline) && preset.customTimeline.length)
+    ? preset.customTimeline.map(s => ({...s}))
+    : null;
   _renderTimerBeanSelect(preset?.beanId || null);
   if (preset) {
     if (preset.doseG && $('tm-dose')) $('tm-dose').value = String(preset.doseG);
     if (preset.tempC && $('tm-temp')) $('tm-temp').value = String(preset.tempC);
     if (preset.waterG && $('qk-water')) $('qk-water').value = String(Math.round(preset.waterG));
     else if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
+    if (timerCustomTimeline?.length) {
+      const lastS = Math.round(Number(timerCustomTimeline[timerCustomTimeline.length - 1].hold_end_s || timerCustomTimeline[timerCustomTimeline.length - 1].pour_end_s || 140));
+      if ($('qk-min')) $('qk-min').value = String(Math.floor(lastS / 60));
+      if ($('qk-sec')) $('qk-sec').value = String(lastS % 60);
+    }
     _updateTimerParamSummary();
     _renderTimerGuide();
   }
@@ -913,7 +957,7 @@ function initBrewTimerUI() {
     if (dr) _setTimerParamDrawer(dr.hidden);
   });
   $('tm-curve-toggle')?.addEventListener('click', () => _setMobileLiveCurve(!mobileLiveCurveOpen));
-  $('tm-bean-select')?.addEventListener('change', () => _syncBeanDefaultsToTimer(true));
+  $('tm-bean-select')?.addEventListener('change', () => { timerCustomTimeline = null; _syncBeanDefaultsToTimer(true); });
   $('tm-dose')?.addEventListener('input', () => {
     if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
     if (!timerRunning && !timerStages.length && $('tm-stage-g')) {

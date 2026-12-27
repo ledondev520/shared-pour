@@ -171,12 +171,15 @@ def aggregate_sensory(entries: list[dict]) -> dict | None:
                     "cnts": {k: 0 for k in RADAR_KEYS},
                     "colors": Counter(),
                     "notes": Counter(),
+                    "brew": None,
                 }
                 person_buckets[pkey] = bucket
             else:
                 if plabel and not plabel.startswith("咖友 "):
                     bucket["label"] = plabel
             bucket["count"] += 1
+            if isinstance(e.get("_brew"), dict) and e["_brew"].get("id"):
+                bucket["brew"] = e["_brew"]
             for k in RADAR_KEYS:
                 if k in r and isinstance(r[k], (int, float)):
                     bucket["sums"][k] += float(r[k])
@@ -207,13 +210,16 @@ def aggregate_sensory(entries: list[dict]) -> dict | None:
             continue
         top_color = b["colors"].most_common(1)[0][0] if b["colors"] else ""
         top_notes = [n for n, _ in b["notes"].most_common(3)]
-        layers.append({
+        layer_obj = {
             "label": b["label"],
             "count": b["count"],
             "color_key": top_color,
             "radar": pradar,
             "notes": top_notes,
-        })
+        }
+        if b.get("brew"):
+            layer_obj["brew"] = b["brew"]
+        layers.append(layer_obj)
 
     return {
         "count": len(valid),
@@ -247,7 +253,8 @@ def bean_sensory_map(db, bean_id: int | None = None, *, space_id: int | None = N
         cond, params = "b.bean_id IS NOT NULL", ()
     by_bean: dict[int, list[dict]] = {}
     rows = db.execute(
-        f"SELECT b.bean_id, c.id, c.author, c.client_id, c.sensory_json FROM brew_comments c "
+        f"SELECT b.bean_id, b.id AS brew_id, b.started_ms, b.dose_g, b.final_cg, b.temp_c, b.duration_ms, b.grind_eval, "
+        f"c.id, c.author, c.client_id, c.sensory_json FROM brew_comments c "
         f"JOIN brews b ON b.id = c.brew_id "
         f"WHERE {cond} AND c.sensory_json != '' ORDER BY c.id ASC",
         params,
@@ -255,11 +262,25 @@ def bean_sensory_map(db, bean_id: int | None = None, *, space_id: int | None = N
     for r in rows:
         parsed = parse_sensory(r["sensory_json"])
         if parsed:
+            water_g = round(float(r["final_cg"]) / 100.0, 1) if (r["final_cg"] is not None and r["final_cg"] > 0) else None
+            dose_g = float(r["dose_g"]) if (r["dose_g"] is not None and r["dose_g"] > 0) else None
+            ratio = round(water_g / dose_g, 1) if (water_g and dose_g) else None
+            brew_meta = {
+                "id": int(r["brew_id"]),
+                "started_ms": int(r["started_ms"] or 0),
+                "dose_g": dose_g,
+                "water_g": water_g,
+                "ratio": ratio,
+                "temp_c": r["temp_c"],
+                "duration_s": int(round(float(r["duration_ms"]) / 1000.0)) if r["duration_ms"] else None,
+                "grind_eval": (r["grind_eval"] or "").strip(),
+            }
             by_bean.setdefault(int(r["bean_id"]), []).append({
                 **parsed,
                 "_id": r["id"],
                 "_author": r["author"] or "",
                 "_client_id": r["client_id"] or "",
+                "_brew": brew_meta,
             })
     out: dict[int, dict] = {}
     for bid, entries in by_bean.items():

@@ -8,6 +8,37 @@ let _heroPrimaryAction = null;
 let _activePhaseKey = '';
 let _activePhaseBand = null;
 const _timelineCache = new WeakMap();
+const _customTimelines = new Map();
+
+function _cloneTimeline(tl) {
+  return (tl || []).map(s => ({...s}));
+}
+
+function getActiveCoachingTimeline(data) {
+  if (!data || typeof data !== 'object') return [];
+  if (data.id && _customTimelines.has(data.id)) return _customTimelines.get(data.id);
+  return getCoachingTimeline(data.ai_review);
+}
+
+function _timelineSig(tl) {
+  if (!tl || !tl.length) return '';
+  return tl.map(s => `${Math.round(s.start_s)}-${Math.round(s.pour_end_s)}-${Math.round(s.hold_end_s)}-${Math.round(s.target_g)}`).join('|');
+}
+
+function updateGhostEditBar() {
+  const bar = $('chart-ghost-bar');
+  const sum = $('chart-ghost-summary');
+  if (!bar || !sum) return;
+  const custom = current?.id && _customTimelines.has(current.id) ? _customTimelines.get(current.id) : null;
+  if (!custom || !custom.length || !showGhostCurve) {
+    bar.hidden = true;
+    return;
+  }
+  const last = custom[custom.length - 1];
+  const totalS = Math.max(0, Math.round(last.hold_end_s || last.pour_end_s || 0));
+  bar.hidden = false;
+  sum.textContent = `已微调下杯 · ${custom.length}段 · ${Math.round(last.target_g)}g / ${duration(totalS * 1000)}`;
+}
 
 function getSmoothedFlow(rawPoints) {
   let cached = flowCache.get(rawPoints);
@@ -90,18 +121,20 @@ function drawChart(fast = false) {
     return;
   }
   const points = metric === 'f' ? getSmoothedFlow(current.points) : current.points.filter(p => p.w != null);
-  const tl = getCoachingTimeline(current.ai_review);
+  const tl = getActiveCoachingTimeline(current);
   const cmpBtn = $('compare-chart');
   if (cmpBtn) {
     cmpBtn.hidden = !tl.length;
     cmpBtn.setAttribute('aria-pressed', String(Boolean(tl.length && showGhostCurve)));
   }
+  updateGhostEditBar();
   const svg = $('chart');
   const width = Math.max(280, svg.clientWidth || _chartScene?.width || 320);
   const height = width < 420 ? 156 : 216;
   const lastPt = points.length ? points[points.length - 1] : null;
   const bandKey = _activePhaseBand ? `${_activePhaseBand.startMs}-${_activePhaseBand.endMs}` : '';
-  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tl.length}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}:${bandKey}`;
+  const tlKey = _timelineSig(tl);
+  const sceneKey = `${current.id}:${metric}:${showGhostCurve ? 1 : 0}:${points.length}:${current.duration_ms}:${tlKey}:${width}:${lastPt ? lastPt.t : 0}:${lastPt ? lastPt[metric] : 0}:${bandKey}`;
   if (_chartScene && _chartScene.key === sceneKey) {
     updateChartCursor(limit);
     return;
@@ -147,6 +180,7 @@ function drawChart(fast = false) {
     const t = xmax * i / 4;
     markup += `<text x="${x(t).toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#777e70" font-size="11">${Math.round(t / 1000)}s</text>`;
   }
+  const ghostHandles = [];
   if (ghost.length) {
     let gpath = '';
     for (let i = 0; i < ghost.length; i++) {
@@ -158,12 +192,19 @@ function drawChart(fast = false) {
     let lastLblX = -999, lastLblY = -999;
     marks.forEach((g, idx) => {
       const gx = x(g.t * 1000), gy = y(g.v);
-      markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#f8f6ef" stroke-width="1.3"/>`;
+      if (metric === 'w' && g.segIdx != null) {
+        ghostHandles.push({segIdx: g.segIdx, cx: gx, cy: gy});
+        markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 6.2 : 7.5}" fill="#c27d38" opacity="0.16" class="ghost-node-halo" data-ghost-idx="${g.segIdx}"/>`
+          + `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 3.8 : 4.5}" fill="#fffef9" stroke="#c27d38" stroke-width="2.1" class="ghost-node-dot" data-ghost-idx="${g.segIdx}"/>`
+          + `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="15" fill="transparent" class="ghost-drag-hit" data-ghost-idx="${g.segIdx}"/>`;
+      } else {
+        markup += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="${dense ? 2.4 : 3}" fill="#c27d38" stroke="#f8f6ef" stroke-width="1.3"/>`;
+      }
       const keep = !dense || idx === 0 || idx === Math.floor((marks.length - 1) / 2) || idx === marks.length - 1;
       if (keep) {
         const isFirst = idx === 0;
         const placeLeft = !isFirst && (metric === 'w' || idx === marks.length - 1 || gx > width - 68);
-        const tx = placeLeft ? Math.max(left + 32, gx - 7) : Math.min(width - 34, gx + 6);
+        const tx = placeLeft ? Math.max(left + 32, gx - 8) : Math.min(width - 34, gx + 7);
         const ty = Math.max(top + 12, gy - 10);
         const anchor = placeLeft ? 'end' : 'start';
         if (Math.abs(tx - lastLblX) >= 34 || Math.abs(ty - lastLblY) >= 16) {
@@ -199,10 +240,65 @@ function drawChart(fast = false) {
   svg.innerHTML = markup;
   svg.setAttribute('aria-label', `${metric === 'w' ? '重量' : '流速'}曲线，共 ${points.length} 点`);
   _chartScene = {
-    key: sceneKey, brewId: current.id, metric, width, height, left, right, xmax, pts: points, xs, ys, ghost,
+    key: sceneKey, brewId: current.id, metric, width, height, left, right, top, bottom, min, max, xmax,
+    pts: points, xs, ys, ghost, ghostHandles,
     clipRect: $('chart-clip-rect'), curLine: $('chart-cur-line'), curDot: $('chart-cur-dot'),
   };
   updateChartCursor(limit);
+}
+
+function _applyGhostNodeDrag(clientX, clientY, idx, fixedScene) {
+  const sc = fixedScene || _chartScene;
+  const svg = $('chart');
+  if (!sc || !svg || !current?.id) return;
+  let tl = _customTimelines.get(current.id);
+  if (!tl) {
+    const base = getCoachingTimeline(current.ai_review);
+    if (!base.length) return;
+    tl = _cloneTimeline(base);
+    _customTimelines.set(current.id, tl);
+  }
+  const seg = tl[idx];
+  if (!seg) return;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const svgX = ((clientX - rect.left) / rect.width) * sc.width;
+  const svgY = ((clientY - rect.top) / rect.height) * sc.height;
+  const xSpan = Math.max(1, sc.width - sc.left - sc.right);
+  const ySpan = Math.max(1, sc.height - sc.top - sc.bottom);
+  const rawSec = Math.max(0, ((svgX - sc.left) / xSpan) * (sc.xmax / 1000));
+  const rawG = sc.min + ((sc.height - sc.bottom - svgY) / ySpan) * (sc.max - sc.min);
+
+  const prevG = idx > 0 ? Number(tl[idx - 1].target_g) : 0;
+  const minG = Math.round(prevG + 10);
+  const maxG = idx < tl.length - 1
+    ? Math.max(minG + 5, Math.round(Number(tl[idx + 1].target_g) - 10))
+    : Math.max(450, Math.round(prevG + 200));
+  const nextG = Math.max(minG, Math.min(maxG, Math.round(rawG / 5) * 5));
+
+  const minEndS = Math.round(Number(seg.start_s) + 4);
+  const nextStartS = idx < tl.length - 1 ? Number(tl[idx + 1].start_s) : Math.max(minEndS + 30, Math.round(sc.xmax / 1000) + 20);
+  const maxEndS = idx < tl.length - 1 ? Math.max(minEndS + 2, Math.round(nextStartS - 2)) : Math.min(420, nextStartS);
+  const oldHold = Math.max(0, Number(seg.hold_end_s) - Number(seg.pour_end_s));
+  const nextEndS = Math.max(minEndS, Math.min(maxEndS, Math.round(rawSec)));
+
+  seg.target_g = nextG;
+  seg.pour_end_s = nextEndS;
+  if (idx < tl.length - 1) {
+    seg.hold_end_s = Math.min(nextStartS, Math.max(nextEndS, nextEndS + Math.min(oldHold, nextStartS - nextEndS)));
+  } else {
+    seg.hold_end_s = Math.max(nextEndS + 10, nextEndS + oldHold);
+  }
+  seg.flow_gps = Number(((seg.target_g - prevG) / Math.max(1, seg.pour_end_s - seg.start_s)).toFixed(1));
+  if (idx + 1 < tl.length) {
+    const nx = tl[idx + 1];
+    nx.flow_gps = Number(((nx.target_g - seg.target_g) / Math.max(1, nx.pour_end_s - nx.start_s)).toFixed(1));
+  }
+
+  drawChart(false);
+  if ($('replay-value')) {
+    $('replay-value').textContent = `调${seg.label} · ${duration(seg.pour_end_s * 1000)} → ${Math.round(seg.target_g)}g (${seg.flow_gps}g/s)`;
+  }
 }
 
 function scrubChartByClientX(clientX) {
@@ -225,19 +321,83 @@ function initChartPointerScrub() {
   if (!svg || svg.dataset.scrubBound === '1') return;
   svg.dataset.scrubBound = '1';
   let dragging = false;
+  let dragGhostIdx = -1;
+  let dragScene = null;
+
+  const hitGhostIdx = (e) => {
+    const sc = _chartScene;
+    if (!sc || sc.metric !== 'w' || !showGhostCurve || !sc.ghostHandles?.length) return -1;
+    const hitEl = e.target?.closest?.('[data-ghost-idx]');
+    if (hitEl) return Number(hitEl.dataset.ghostIdx);
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return -1;
+    const sx = ((e.clientX - rect.left) / rect.width) * sc.width;
+    const sy = ((e.clientY - rect.top) / rect.height) * sc.height;
+    let best = -1, bestD = 18;
+    for (const h of sc.ghostHandles) {
+      const d = Math.hypot(sx - h.cx, sy - h.cy);
+      if (d < bestD) { bestD = d; best = h.segIdx; }
+    }
+    return best;
+  };
+
   svg.addEventListener('pointerdown', e => {
     if (!_chartScene || !_chartScene.pts?.length) return;
+    const gIdx = hitGhostIdx(e);
+    if (gIdx >= 0) {
+      dragGhostIdx = gIdx;
+      dragScene = {..._chartScene};
+      pause();
+      svg.classList.add('dragging-ghost');
+      try { svg.setPointerCapture(e.pointerId); } catch {}
+      _applyGhostNodeDrag(e.clientX, e.clientY, dragGhostIdx, dragScene);
+      return;
+    }
     dragging = true;
     try { svg.setPointerCapture(e.pointerId); } catch {}
     scrubChartByClientX(e.clientX);
   });
   svg.addEventListener('pointermove', e => {
+    if (dragGhostIdx >= 0) {
+      _applyGhostNodeDrag(e.clientX, e.clientY, dragGhostIdx, dragScene);
+      return;
+    }
     if (!dragging) return;
     scrubChartByClientX(e.clientX);
   });
-  const endDrag = () => { dragging = false; };
+  const endDrag = e => {
+    if (dragGhostIdx >= 0) {
+      dragGhostIdx = -1;
+      dragScene = null;
+      svg.classList.remove('dragging-ghost');
+      try { svg.releasePointerCapture(e.pointerId); } catch {}
+      if (current) renderReview(current);
+      return;
+    }
+    dragging = false;
+  };
   svg.addEventListener('pointerup', endDrag);
   svg.addEventListener('pointercancel', endDrag);
+
+  $('chart-ghost-reset')?.addEventListener('click', () => {
+    if (!current?.id) return;
+    _customTimelines.delete(current.id);
+    renderReview(current);
+    drawChart(false);
+    toast('已还原建议曲线');
+  });
+  $('chart-ghost-timer')?.addEventListener('click', () => {
+    if (!current || typeof openBrewTimerSheet !== 'function') return;
+    const tl = getActiveCoachingTimeline(current);
+    const lastG = tl.length ? Math.round(tl[tl.length - 1].target_g) : null;
+    openBrewTimerSheet('live', {
+      beanId: current.bean_id || null,
+      doseG: current.dose_g || null,
+      tempC: current.temp_c || null,
+      waterG: lastG,
+      customTimeline: tl,
+    });
+  });
 }
 
 function stopPacer() {
@@ -320,12 +480,12 @@ function buildGhostSeries(tl, metricMode) {
   let prevG = 0;
   if (metricMode === 'w') {
     pts.push({t: 0, v: 0});
-    for (const s of tl) {
+    tl.forEach((s, idx) => {
       if (s.start_s > pts[pts.length - 1].t) pts.push({t: s.start_s, v: prevG});
-      pts.push({t: s.pour_end_s, v: s.target_g, mark: `${Math.round(s.target_g)}g`});
+      pts.push({t: s.pour_end_s, v: s.target_g, mark: `${Math.round(s.target_g)}g`, segIdx: idx});
       if (s.hold_end_s > s.pour_end_s) pts.push({t: s.hold_end_s, v: s.target_g});
       prevG = s.target_g;
-    }
+    });
   } else {
     pts.push({t: 0, v: 0});
     for (const s of tl) {
@@ -795,7 +955,7 @@ function focusBrewPhase(phaseKey) {
   }
   _activePhaseKey = phaseKey;
   const totalMs = Math.max(1000, Number(current.duration_ms) || 120000);
-  const tl = getCoachingTimeline(current.ai_review);
+  const tl = getActiveCoachingTimeline(current);
   let startMs = 0, endMs = totalMs, cursorS = totalMs / 1000, segIdx = -1, label = '';
   if (phaseKey === 'bloom') {
     label = '闷蒸段';
@@ -1097,7 +1257,7 @@ function renderHeroCoaching(data) {
   }
 
   const rv = data.ai_review;
-  const tl = getCoachingTimeline(rv);
+  const tl = getActiveCoachingTimeline(data);
 
   if (data.status === 'running') {
     box.hidden = false;
@@ -1249,7 +1409,7 @@ function renderReview(data) {
       ol = document.createElement('ol');
       for (const step of nr.steps) ol.append(element('li', '', step));
     }
-    const tl = typeof getCoachingTimeline === 'function' ? getCoachingTimeline(rv) : [];
+    const tl = getActiveCoachingTimeline(data);
     if (tl.length && typeof renderRecipeVisualizer === 'function') renderRecipeVisualizer(nextBox, tl, ol);
     if (ol) nextBox.append(ol);
     body.append(nextBox);
