@@ -403,7 +403,10 @@ function paintBrewSummaryPlaceholder(b) {
 
 async function selectBrew(id) {
   const bid = Number(id);
-  if (dirty && bid !== current?.id && !confirm('参数有未保存修改，确定切换？')) return;
+  if (dirty && bid !== current?.id) {
+    clearTimeout(_quickSaveTimer);
+    saveCurrentBrewParams(true);
+  }
   const seq = ++selectSeq;
   try {
     let data = lruGetDetail(bid);
@@ -709,6 +712,10 @@ function renderCommentMedia(box, c) {
       rp.append(element('p', 'muted-sm', '方向图暂时未能生成，文字建议已就绪。'));
     }
     box.append(rp);
+  } else if (c.ai_reply_status === 'error') {
+    const rp = element('div', 'comment-reply');
+    rp.append(element('p', 'muted-sm', '此次判研暂时中断，可重新拍图或稍后重试。'));
+    box.append(rp);
   }
 }
 
@@ -733,6 +740,7 @@ async function postOptimisticComment({parentId = null, content, photo, sensory =
   current.comment_count = current.comments.length;
   brews = brews.map(b => b.id === id ? {...b, comment_count: current.comment_count} : b);
   lastCommentsSig = ''; renderComments(current.comments); renderList();
+  if (typeof syncGrindBedState === 'function') syncGrindBedState(current);
   btn.disabled = true;
   beginMutation();
   let resumeDelay;
@@ -746,6 +754,7 @@ async function postOptimisticComment({parentId = null, content, photo, sensory =
       if (current && current.id === id) {
         current = merged; lastCommentsSig = ''; renderComments(current.comments);
         if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(current.sensory_summary);
+        if (typeof syncGrindBedState === 'function') syncGrindBedState(current);
         updateAiRerunStale(current);
       }
       if (sensory) { lastVersions.beans = ''; if (typeof markBeansDirty === 'function') markBeansDirty(); if (resumeDelay == null) resumeDelay = 120; }
@@ -759,6 +768,7 @@ async function postOptimisticComment({parentId = null, content, photo, sensory =
       current.comment_count = current.comments.length;
       onRestore();
       lastCommentsSig = ''; renderComments(current.comments);
+      if (typeof syncGrindBedState === 'function') syncGrindBedState(current);
     }
     brews = brews.map(b => b.id === id ? {...b, comment_count: prevComments.length} : b);
     renderList(); toast(err.message);
@@ -950,10 +960,18 @@ function setDetail(data, reset) {
     if (typeof setTempWheelValue === 'function') setTempWheelValue(data.temp_c, {smooth: false, notify: false});
     if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
     if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval || '');
-    if (typeof syncMobileParamsAutoOpen === 'function') syncMobileParamsAutoOpen(data);
+    if (reset && typeof syncMobileParamsAutoOpen === 'function') syncMobileParamsAutoOpen(data);
     $('notes').value = data.notes || '';
     if (typeof syncNotesFoldUI === 'function') syncNotesFoldUI(data.notes || '', false);
-    if ($('save-state')) $('save-state').textContent = '';
+    if (reset) {
+      if ($('save-state')) $('save-state').textContent = '';
+      if ($('save')) { $('save').hidden = true; $('save').textContent = '保存'; }
+    }
+  } else if (data.grind_eval && $('grind-eval') && !$('grind-eval').value.trim()) {
+    // Allow background bed-photo grind backfill even if another param is mid-autosave
+    $('grind-eval').value = data.grind_eval;
+    if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval);
+    if (typeof updateParamsFoldSummary === 'function') updateParamsFoldSummary(data);
   }
   renderReview(data);
   if (typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(data.sensory_summary);
@@ -1069,15 +1087,27 @@ async function saveCurrentBrewParams(isAuto = false) {
     cacheDetail(data, true);
     if (current && current.id === id) {
       current = data; dirty = false; updateDetailHeader(data);
-      if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
-      if ($('save-state')) $('save-state').textContent = '已保存';
+      if (typeof syncGrindBedState === 'function') syncGrindBedState(data);
+      else if ($('grind-source-badge')) $('grind-source-badge').hidden = data.grind_source !== 'bed_photo';
+      if (button) { button.hidden = true; button.textContent = '保存'; }
+      if ($('save-state')) {
+        $('save-state').textContent = '已自动保存';
+        clearTimeout($('save-state')._fadeTimer);
+        $('save-state')._fadeTimer = setTimeout(() => {
+          if ($('save-state')?.textContent === '已自动保存') $('save-state').textContent = '';
+        }, 2200);
+      }
     }
     brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, grind_eval: data.grind_eval, notes: data.notes, ver: data.ver || b.ver} : b);
     renderList(); persistCurrentSnapshot();
     if (!isAuto) toast('参数已保存');
     if (stockChanged) { lastVersions.beans = ''; syncAfter = true; }
   } catch (error) {
-    if (current && current.id === id) { Object.assign(current, prev); dirty = true; updateDetailHeader(current); if ($('save-state')) $('save-state').textContent = '保存失败'; }
+    if (current && current.id === id) {
+      Object.assign(current, prev); dirty = true; updateDetailHeader(current);
+      if ($('save-state')) $('save-state').textContent = '保存失败';
+      if (button) { button.textContent = '重试保存'; button.hidden = false; }
+    }
     brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);
     renderList(); toast(error.message);
   } finally {
@@ -1088,11 +1118,15 @@ async function saveCurrentBrewParams(isAuto = false) {
 }
 
 $('notes-form').addEventListener('input', e => {
-  if (e.target && e.target.id === 'dose') { onQuickParamChanged('dose'); return; }
-  dirty = true;
-  if ($('save-state')) $('save-state').textContent = '未保存';
+  const tid = e.target?.id || '';
+  // File input for bed photo uploads directly via its own handler; never dirty the params form!
+  if (tid === 'grind-bed-file' || e.target?.type === 'file') return;
+  if (tid === 'dose') { onQuickParamChanged('dose'); return; }
+  if (tid === 'grind-eval') { onQuickParamChanged('grind'); return; }
+  if (tid === 'notes') { onQuickParamChanged('notes'); return; }
+  onQuickParamChanged('param');
 });
-$('notes-form').addEventListener('submit', e => { e.preventDefault(); saveCurrentBrewParams(false); });
+$('notes-form').addEventListener('submit', e => { e.preventDefault(); saveCurrentBrewParams(true); });
 
 $('brew-delete-btn')?.addEventListener('click', async () => {
   if (!current || current._partial || !current.source || current.source === 'scale') return;

@@ -727,6 +727,45 @@ class AIReviewTests(unittest.TestCase):
         self.assertEqual(ai_review.MAX_RUNS_PER_DAY, 0)
         self.assertEqual(ai_review.MAX_RUNS_PER_BREW, 0)
 
+    def test_gemini_comment_diagnosis_retries_truncated_json(self):
+        from unittest import mock
+        from server import cache_media, comment_coach
+
+        calls = []
+        valid_obj = {
+            "reply": "粉床整体偏粗，下杯略调细半格。",
+            "is_coffee_bed": True,
+            "grind_assessment": "中粗 · 颗粒略散",
+            "guide_caption": "收窄绕圈稳流注水",
+            "guide_edit_prompt": "Overlay minimal green spiral arrows.",
+            "should_update_bean_recipe": False,
+            "evolution_note": "",
+            "evolved_recipe": {
+                "dose_g": 20, "water_g": 300, "ratio": "1:15", "temp_c": "92°C",
+                "grind": "中细", "target_time": "2:30", "steps": [], "tip": "",
+            },
+        }
+
+        def fake_post(url, body, headers=None, timeout=90, ensure_ascii=False):
+            calls.append(body)
+            if len(calls) == 1:
+                return {"candidates": [{"content": {"parts": [{"text": '{"reply": "truncated...'}]}}]}
+            return {
+                "modelVersion": "gemini-3-flash-preview",
+                "candidates": [{"content": {"parts": [{"text": json.dumps(valid_obj, ensure_ascii=False)}]}}],
+            }
+
+        with mock.patch.object(cache_media, "https_post_json", side_effect=fake_post):
+            res = comment_coach.call_gemini_comment_diagnosis(
+                "fake-key",
+                {"new_comment": {"content": "看粉床"}},
+                image_bytes=b"\xff\xd8\xff\xd9",
+                image_mime="image/jpeg",
+            )
+        self.assertEqual(len(calls), 2)
+        self.assertGreaterEqual(calls[0]["generationConfig"]["maxOutputTokens"], 8192)
+        self.assertEqual(res["grind_assessment"], "中粗 · 颗粒略散")
+
 
 if __name__ == "__main__":
     unittest.main()

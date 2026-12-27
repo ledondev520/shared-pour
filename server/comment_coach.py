@@ -222,40 +222,54 @@ def call_gemini_comment_diagnosis(
             "responseMimeType": "application/json",
             "responseJsonSchema": COMMENT_REPLY_SCHEMA,
             "thinkingConfig": {"thinkingLevel": level},
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 8192,
             "temperature": 0.65,
         },
     }
     base_url = endpoint_tpl.format(model=urllib.parse.quote(model, safe=""))
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
-    try:
-        data = cache_media.https_post_json(
-            url,
-            body,
-            headers={"Content-Type": "application/json"},
-            timeout=timeout,
-            ensure_ascii=False,
-        )
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
-    except Exception as e:
-        raise RuntimeError(f"Leon 回复请求失败: {type(e).__name__}") from None
-    if usage_out is not None:
-        usage_out.update(usage_ledger.parse_gemini_usage(data))
-        usage_out["_model"] = str(data.get("modelVersion") or model)
-    cands = data.get("candidates") or []
-    cparts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
-    raw = "".join(
-        str(p.get("text") or "")
-        for p in cparts
-        if isinstance(p, dict) and not p.get("thought") and p.get("text")
-    ).strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-    if not raw:
-        raise RuntimeError("Leon 回复为空")
-    return json.loads(raw)
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            data = cache_media.https_post_json(
+                url,
+                body,
+                headers={"Content-Type": "application/json"},
+                timeout=timeout,
+                ensure_ascii=False,
+            )
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:220]}") from None
+        except Exception as e:
+            raise RuntimeError(f"Leon 回复请求失败: {type(e).__name__}") from None
+        if usage_out is not None:
+            usage_out.update(usage_ledger.parse_gemini_usage(data))
+            usage_out["_model"] = str(data.get("modelVersion") or model)
+        cands = data.get("candidates") or []
+        cparts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+        raw = "".join(
+            str(p.get("text") or "")
+            for p in cparts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ).strip()
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        if not raw:
+            last_err = RuntimeError("Leon 回复为空")
+            if attempt == 0:
+                logging.warning("Gemini comment coach returned empty text; retrying once")
+                continue
+            raise last_err
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            if attempt == 0:
+                logging.warning("Gemini comment coach returned invalid JSON (%s); retrying once", exc)
+                continue
+            raise
+    raise last_err or RuntimeError("Leon 回复为空")
 
 
 def _encode_multipart(fields: list[tuple[str, str]], files: list[tuple[str, str, str, bytes]]) -> tuple[bytes, str]:

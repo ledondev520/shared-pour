@@ -160,11 +160,13 @@ function syncGrindBedState(data) {
   const badge = $('grind-source-badge');
   const jumpBtn = $('grind-bed-jump-btn');
   const comments = Array.isArray(data?.comments) ? data.comments : [];
-  const bedComment = comments.find(c => c.has_image || c.image_url || c.guide_url);
+  const rev = [...comments].reverse();
+  const bedComment = rev.find(c => c.guide_url || c.guide_thumb_url)
+    || rev.find(c => c.has_image || c.image_url);
   const bedPending = comments.some(c => (c.has_image || c.image_url) && (c.ai_reply_status === 'pending' || c.guide_status === 'pending'));
   if (badge) {
     if (bedPending) {
-      badge.textContent = '正在看粉床...';
+      badge.textContent = '后台判研中...';
       badge.classList.add('pending');
       badge.hidden = false;
     } else if (data?.grind_source === 'bed_photo') {
@@ -479,10 +481,19 @@ function initGrindRailUI() {
           btn: camBtn,
           onClear: () => { camFile.value = ''; },
           onRestore: () => {},
-          okToast: '粉床照片已上传到品鉴复盘区',
-          pendingToast: '粉床照片已上传，Leon 正在判研并反哺研磨度...',
+          okToast: '粉床照已保存，无需再点保存',
+          pendingToast: '粉床照已保存，后台判研完成后自动回填研磨度',
         });
         syncGrindBedState(current);
+        if (typeof saveCurrentBrewParams === 'function' && typeof dirty !== 'undefined' && dirty) {
+          saveCurrentBrewParams(true);
+        } else if ($('save-state')) {
+          $('save-state').textContent = '粉床照已保存';
+          clearTimeout($('save-state')._fadeTimer);
+          $('save-state')._fadeTimer = setTimeout(() => {
+            if ($('save-state')?.textContent === '粉床照已保存') $('save-state').textContent = '';
+          }, 2800);
+        }
       } catch (err) {
         toast(err?.message || '粉床照片上传失败，请重试');
       } finally {
@@ -497,10 +508,11 @@ function initGrindRailUI() {
     jumpBtn.addEventListener('click', () => {
       applyBrewRole('taster', false);
       const scrollToBed = () => {
-        // Explicit priority order (avoid comma selector matching ancestor #tasting-section first!)
-        const stage = document.querySelector('#tasting-section .bed-wipe-stage')
-          || document.querySelector('#tasting-section .comment-guide')
-          || document.querySelector('#tasting-section .comment-photo');
+        // Prefer the latest guide comparator on this brew (in case multiple bed photos were uploaded)
+        const stages = [...document.querySelectorAll('#tasting-section .bed-wipe-stage')];
+        const guides = [...document.querySelectorAll('#tasting-section .comment-guide')];
+        const photos = [...document.querySelectorAll('#tasting-section .comment-photo')];
+        const stage = stages[stages.length - 1] || guides[guides.length - 1] || photos[photos.length - 1];
         const card = stage?.closest('.comment-card') || $('tasting-section');
         if (!card) return;
         const fig = stage?.closest('.comment-guide') || stage || card;
