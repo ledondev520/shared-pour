@@ -118,14 +118,33 @@ function _trackBlePrebrewDose(wCg, fCgps, now) {
 
 function _computeAutoLiftoffEndIdx(pts) {
   if (pts.length < 3) return Math.max(0, pts.length - 1);
-  const post = pts.filter(p => p[0] >= 5000);
-  if (!post.length) return pts.length - 1;
-  const peak = Math.max(...post.map(p => p[1]));
-  if (peak < 3000) return pts.length - 1;
-  const thresh = peak - 5000;
-  if (pts[pts.length - 1][1] > thresh) return pts.length - 1;
   let cut = pts.length - 1;
-  while (cut > 0 && (pts[cut][0] < 5000 || pts[cut][1] < thresh)) cut--;
+  const post = pts.filter(p => p[0] >= 5000);
+  if (post.length) {
+    const peak = Math.max(...post.map(p => p[1]));
+    if (peak >= 3000) {
+      const thresh = peak - 5000;
+      if (pts[cut][1] <= thresh) {
+        while (cut > 0 && (pts[cut][0] < 5000 || pts[cut][1] < thresh)) cut--;
+      }
+    }
+  }
+  // Also strip stop-button finger press upward impulse in the last 600ms (>=3g at >=22g/s)
+  const lastT = pts[cut][0];
+  if (cut >= 3 && lastT >= 10000) {
+    let imp = -1;
+    for (let i = cut; i > 0; i--) {
+      if (pts[i][0] < lastT - 600) break;
+      const dt = Math.max(50, pts[i][0] - pts[i - 1][0]);
+      const dw = pts[i][1] - pts[i - 1][1];
+      if (dw >= 300 && (dw * 1000) / dt >= 2200) { imp = i; break; }
+    }
+    if (imp > 0) {
+      let j = imp - 1;
+      while (j > 0 && pts[j][0] >= lastT - 1200 && (pts[j][1] - pts[j - 1][1]) >= 25) j--;
+      if (pts[j][1] >= 3000 && pts[cut][1] - pts[j][1] >= 300) cut = j;
+    }
+  }
   return Math.max(1, cut);
 }
 

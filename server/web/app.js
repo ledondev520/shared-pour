@@ -878,29 +878,39 @@ function renderComments(comments, force = false) {
 function updateDetailHeader(data) {
   const detailEl = $('detail');
   if (detailEl) detailEl.classList.toggle('is-running', data.status === 'running');
-  const newestFormal = brews.find(b => !b.practice);
   const kicker = $('brew-kicker');
   if (kicker) {
     kicker.className = 'hero-kicker';
     if (data.status === 'running') {
       kicker.textContent = '正在冲煮 · 实时同步';
       kicker.classList.add('live');
+      kicker.hidden = false;
+    } else if (data.status === 'interrupted') {
+      kicker.textContent = '未完整收尾';
+      kicker.classList.add('muted');
+      kicker.hidden = false;
     } else if (data.practice) {
-      kicker.textContent = '短练习记录';
+      kicker.textContent = '练习记录';
       kicker.classList.add('muted');
-    } else if (!newestFormal || newestFormal.id === data.id) {
-      kicker.textContent = '最新一杯';
+      kicker.hidden = false;
     } else {
-      kicker.textContent = `冲煮记录 #${String(data.id).padStart(2, '0')}`;
-      kicker.classList.add('muted');
+      kicker.textContent = '';
+      kicker.hidden = true;
     }
   }
   $('brew-title').textContent = data.bean || `手冲 ${String(data.id).padStart(2, '0')}`;
   const srcLabel = data.source === 'web_ble' ? '蓝牙直连' : (data.source === 'web_timer' ? '网页计时' : (data.source === 'manual' ? '手动补录' : ''));
-  const metaBits = [date(data.started_ms), srcLabel || ((data.practice ? '练习 · ' : '') + statusText(data))];
-  if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
-  if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
-  if (data.grind_eval) metaBits.push(`研磨 ${data.grind_eval}`);
+  const paramsCardHidden = Boolean(
+    (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())
+    || (typeof brewRole !== 'undefined' && brewRole === 'taster')
+  );
+  const metaBits = [date(data.started_ms)];
+  if (srcLabel) metaBits.push(srcLabel);
+  if (paramsCardHidden) {
+    if (data.dose_g) metaBits.push(`${data.dose_g}g粉`);
+    if (data.temp_c) metaBits.push(`${data.temp_c}°C`);
+    if (data.grind_eval) metaBits.push(`研磨 ${data.grind_eval}`);
+  }
   $('brew-status').textContent = metaBits.join(' · ');
   const delBtn = $('brew-delete-btn');
   if (delBtn) delBtn.hidden = !(data.source && data.source !== 'scale');

@@ -15,6 +15,13 @@ LIFT_DROP_CG = 5000
 LIFT_HOLD_MS = 3000
 PRE_LIFT_JUMP_CG = 200
 PRE_LIFT_WINDOW_MS = 1000
+PRESS_MIN_TIMER_MS = 10000
+PRESS_DETECT_WINDOW_MS = 600
+PRESS_REWIND_WINDOW_MS = 1200
+PRESS_MIN_JUMP_CG = 300
+PRESS_MIN_RATE_CGPS = 2200
+PRESS_LEADIN_STEP_CG = 25
+PRESS_MIN_TOTAL_CG = 300
 
 DOSE_MIN_CG = 500
 DOSE_MAX_CG = 4500
@@ -293,14 +300,55 @@ def detect_liftoff(points):
     return chosen['t'], chosen['w'], chosen.get('sample_id')
 
 
+def detect_tail_press(points):
+    """Return (cutoff_timer_ms, cutoff_weight_cg, cutoff_sample_id) if brew ended with a stop-button finger press spike."""
+    weighted = [p for p in points if p['w'] is not None]
+    if len(weighted) < 4:
+        return None
+    last_t = weighted[-1]['t']
+    if last_t < PRESS_MIN_TIMER_MS:
+        return None
+    impulse_idx = None
+    for i in range(len(weighted) - 1, 0, -1):
+        if weighted[i]['t'] < last_t - PRESS_DETECT_WINDOW_MS:
+            break
+        dt = max(50, weighted[i]['t'] - weighted[i - 1]['t'])
+        dw = weighted[i]['w'] - weighted[i - 1]['w']
+        if dw >= PRESS_MIN_JUMP_CG and (dw * 1000) / dt >= PRESS_MIN_RATE_CGPS:
+            impulse_idx = i
+            break
+    if impulse_idx is None:
+        return None
+    j = impulse_idx - 1
+    rewind_floor = last_t - PRESS_REWIND_WINDOW_MS
+    while j > 0 and weighted[j]['t'] >= rewind_floor:
+        if weighted[j]['w'] - weighted[j - 1]['w'] >= PRESS_LEADIN_STEP_CG:
+            j -= 1
+        else:
+            break
+    if weighted[j]['w'] < MIN_POUR_PEAK_CG:
+        return None
+    if weighted[-1]['w'] - weighted[j]['w'] < PRESS_MIN_TOTAL_CG:
+        return None
+    chosen = weighted[j]
+    return chosen['t'], chosen['w'], chosen.get('sample_id')
+
+
 def settle_brew_liftoff(db, brew_id):
-    """Trim sustained cup-lift negative tail from a brew and persist clean duration/weight."""
+    """Trim sustained cup-lift negative tail or stop-button press spike and persist clean duration/weight."""
     rows = [dict(r) for r in db.execute('''
         SELECT p.sample_id, s.timer_ms AS t, s.weight_cg AS w
         FROM brew_points p JOIN samples s ON s.rowid=p.sample_id
         WHERE p.brew_id=? ORDER BY s.timer_ms, p.sample_id
     ''', (brew_id,))]
     cutoff = detect_liftoff(rows)
+    if cutoff:
+        prefix = [r for r in rows if r['t'] <= cutoff[0]]
+        press_cut = detect_tail_press(prefix)
+        if press_cut:
+            cutoff = press_cut
+    else:
+        cutoff = detect_tail_press(rows)
     if not cutoff:
         return False
     cut_t, cut_w, _ = cutoff
@@ -312,6 +360,7 @@ def settle_brew_liftoff(db, brew_id):
             WHERE p.brew_id=? AND s.timer_ms > ?
         )
     ''', (brew_id, brew_id, cut_t))
+    db.execute("DELETE FROM kv_cache WHERE key=?", (f'share_card:{int(brew_id)}',))
     return True
 
 

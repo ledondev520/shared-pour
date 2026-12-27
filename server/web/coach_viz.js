@@ -845,6 +845,144 @@ function focusBrewPhase(phaseKey) {
   if (segIdx >= 0 && typeof _highlightVizSegFn === 'function') _highlightVizSegFn(segIdx);
 }
 
+function _scoreLevelText(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n <= 1) return '偏差明显，建议重点调整';
+  if (n === 2) return '略有偏差，下杯可微调';
+  if (n === 3) return '基本及格，还可再稳';
+  if (n === 4) return '节奏不错，接近理想';
+  return '非常稳，可直接复现';
+}
+
+function _computeClientPhaseFacts(data) {
+  const rawPts = Array.isArray(data?.points) ? data.points : [];
+  const pts = rawPts.filter(p => p && p.w != null && p.t >= 500);
+  if (pts.length < 3) return {};
+  const flows = [];
+  let j = 0;
+  for (let i = 0; i < pts.length; i++) {
+    while (j < i && pts[i].t - pts[j].t > 1000) j++;
+    const dt = (pts[i].t - pts[j].t) / 1000;
+    const fl = dt >= 0.25 ? ((pts[i].w - pts[j].w) / 100 / dt) : ((pts[i].f || 0) / 100);
+    flows.push(Math.max(-5, Math.min(20, fl)));
+  }
+  const spans = [];
+  let s0 = null;
+  for (let i = 0; i < flows.length; i++) {
+    if (flows[i] >= 0.9) { if (s0 == null) s0 = i; }
+    else if (s0 != null) { spans.push([s0, i - 1]); s0 = null; }
+  }
+  if (s0 != null) spans.push([s0, flows.length - 1]);
+  const merged = [];
+  for (const [a, b] of spans) {
+    if (merged.length && pts[a].t - pts[merged[merged.length - 1][1]].t < 2500) merged[merged.length - 1][1] = b;
+    else merged.push([a, b]);
+  }
+  const phases = [];
+  for (const [a, b] of merged) {
+    const added = (pts[b].w - pts[a].w) / 100;
+    const dur = Math.max(0.1, (pts[b].t - pts[a].t) / 1000);
+    if (added < 8 || dur < 1) continue;
+    const segF = flows.slice(a, b + 1).filter(x => x > 0.3);
+    phases.push({
+      startS: pts[a].t / 1000,
+      endS: pts[b].t / 1000,
+      endG: pts[b].w / 100,
+      avgF: added / dur,
+      peakF: segF.length ? Math.max(...segF) : 0,
+    });
+  }
+  if (!phases.length) return {};
+  const durS = Math.round((data.duration_ms || 0) / 1000);
+  const bloomEndG = Math.round(phases[0].endG);
+  const bloomPauseS = phases.length >= 2 ? Math.max(0, Math.round(phases[1].startS - phases[0].endS)) : null;
+  const avgFlow = phases.reduce((s, p) => s + p.avgF, 0) / phases.length;
+  const peakFlow = Math.max(...phases.map(p => p.peakF));
+  const drawdownS = Math.max(0, Math.round(durS - phases[phases.length - 1].endS));
+  return {pourCount: phases.length, bloomEndG, bloomPauseS, avgFlow, peakFlow, drawdownS, durS};
+}
+
+function _pickDiagnosisForPhase(diagList, key) {
+  if (!Array.isArray(diagList) || !diagList.length) return '';
+  const kws = key === 'bloom'
+    ? ['闷蒸', '第一段', '第1段', '首段', '起手', '前段', '排气']
+    : (key === 'flow'
+      ? ['水流', '流速', '峰值', '冲急', '节拍', '稳流', '细粉', '冲力', '每二十秒']
+      : ['收尾', '尾段', '尾韵', '滴完', '滴滤', '总时间', '后段', '时长']);
+  for (const line of diagList) {
+    const s = String(line || '').trim();
+    if (kws.some(k => s.includes(k))) return s;
+  }
+  return '';
+}
+
+function renderPhaseScoreExplain(data) {
+  const box = $('phase-score-explain');
+  if (!box) return;
+  const tri = data?.ai_review?.triage;
+  if (!_activePhaseKey || !tri || tri.bloom_score == null) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const metaMap = {
+    bloom: {
+      title: '闷蒸',
+      score: tri.bloom_score,
+      what: '看首段注水量与闷蒸排气停顿是否充分（一般首段约 25–45g、充分润湿粉层）',
+    },
+    flow: {
+      title: '稳流',
+      score: tri.flow_stability,
+      what: '看注水流速与分段节奏是否平稳（手冲通常 3–6 g/s 较稳，超 8 g/s 易冲乱粉层）',
+    },
+    finish: {
+      title: '收尾',
+      score: tri.finish_cleanliness,
+      what: '看末段停水后的滴滤是否干脆、总时长是否合适（避免拖尾堵塞或过快流完）',
+    },
+  };
+  const info = metaMap[_activePhaseKey];
+  if (!info) { box.hidden = true; return; }
+  const facts = _computeClientPhaseFacts(data);
+  let factStr = '';
+  if (_activePhaseKey === 'bloom' && facts.bloomEndG) {
+    factStr = `本杯实测：首段注至约 ${facts.bloomEndG}g` + (facts.bloomPauseS != null ? `，停顿约 ${facts.bloomPauseS} 秒` : '');
+  } else if (_activePhaseKey === 'flow' && facts.peakFlow) {
+    factStr = `本杯实测：共 ${facts.pourCount} 段注水，均速约 ${facts.avgFlow.toFixed(1)} g/s，峰值约 ${facts.peakFlow.toFixed(1)} g/s`;
+  } else if (_activePhaseKey === 'finish' && facts.durS) {
+    const m = Math.floor(facts.durS / 60), s = String(facts.durS % 60).padStart(2, '0');
+    factStr = `本杯实测：总时长 ${m}:${s}` + (facts.drawdownS != null ? `，停水后滴滤约 ${facts.drawdownS} 秒` : '');
+  }
+  const diagQuote = _pickDiagnosisForPhase(data?.ai_review?.diagnosis, _activePhaseKey);
+  const low = Number(info.score) <= 2;
+
+  box.hidden = false;
+  box.className = 'phase-explain' + (low ? ' warn' : '');
+  box.replaceChildren();
+
+  const head = element('div', 'phase-explain-head');
+  const titleWrap = element('div', 'phase-explain-title');
+  titleWrap.append(
+    element('strong', '', `${info.title} ${info.score} / 5 分`),
+    element('span', 'phase-explain-level', _scoreLevelText(info.score)),
+  );
+  const closeBtn = element('button', 'phase-explain-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', '关闭打分说明');
+  closeBtn.addEventListener('click', () => {
+    _activePhaseKey = null;
+    _activePhaseBand = null;
+    renderHeroSvgViz(current);
+    drawChart(false);
+  });
+  head.append(titleWrap, closeBtn);
+  box.append(head);
+  box.append(element('p', 'phase-explain-what', info.what));
+  if (factStr) box.append(element('p', 'phase-explain-fact', factStr));
+  if (diagQuote) box.append(element('p', 'phase-explain-quote', `Leon 判读：${diagQuote}`));
+}
+
 function renderHeroSvgViz(data) {
   const host = $('hero-svg-viz');
   if (!host) return;
@@ -861,13 +999,15 @@ function renderHeroSvgViz(data) {
       btn.type = 'button';
       btn.dataset.phase = key;
       btn.setAttribute('aria-pressed', String(_activePhaseKey === key));
-      btn.title = `点击在曲线上定位${lbl}阶段`;
+      btn.title = `点击查看「${lbl}」打分原因并在曲线上定位`;
       btn.append(buildScoreRingSvg(lbl, val, 5));
       btn.addEventListener('click', () => focusBrewPhase(key));
       host.append(btn);
     }
+    renderPhaseScoreExplain(data);
     return;
   }
+  renderPhaseScoreExplain(null);
   const ratioVal = (data?.dose_g && data?.final_cg > 0) ? (data.final_cg / 100 / data.dose_g) : 0;
   const fillPct = ratioVal > 0 ? Math.min(1, Math.max(0.28, (ratioVal - 10) / 10)) : 0.6;
   const waterY = (38 - fillPct * 22).toFixed(1);

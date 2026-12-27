@@ -134,18 +134,14 @@ function toggleStationMode() {
 function updateParamsFoldSummary(data) {
   const sum = $('params-fold-summary');
   if (!sum) return;
-  const bSel = $('bean-select');
-  const bId = bSel?.value ? Number(bSel.value) : (data?.bean_id || 0);
-  const found = bId ? (beanList || []).find(b => b.id === bId) : null;
-  const bName = found?.name || data?.bean || '未选豆子';
   const dose = ($('dose')?.value || '').trim() || (data?.dose_g != null ? String(data.dose_g) : '');
   const temp = ($('temp')?.value || '').trim() || (data?.temp_c != null ? String(data.temp_c) : '');
   const grind = ($('grind-eval')?.value || '').trim() || (data?.grind_eval || '');
-  const bits = [bName];
+  const bits = [];
   if (dose) bits.push(`${dose}g粉`);
   if (temp) bits.push(`${temp}°C`);
   if (grind) bits.push(grind);
-  sum.textContent = bits.join(' · ');
+  sum.textContent = bits.length ? `参数 · ${bits.join(' · ')}` : '展开调整豆子、粉量与水温';
 }
 
 function setMobileParamsOpen(open) {
@@ -183,6 +179,9 @@ function applyBrewRole(nextRole, persist = true) {
   }
   if ($('brew-role-bar')) $('brew-role-bar').hidden = readOnly;
   if (role === 'barista') _paintTempDial(_tempWheelVal);
+  if (typeof current !== 'undefined' && current && typeof updateDetailHeader === 'function') {
+    updateDetailHeader(current);
+  }
 }
 
 /* --- 80–100°C Compact Rotary Temperature Dial (Default 92°C) --- */

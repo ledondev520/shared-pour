@@ -148,6 +148,33 @@ class NotebookTests(unittest.TestCase):
         self.send(1000, 500, 151000)
         self.assertEqual(len(self.brews()), 2)
 
+    def test_stop_button_press_spike_trimmed_without_affecting_normal_pour(self):
+        # Simulate real 301.4g brew ending with a +27.7g stop-button press in last 0.2s
+        self.send(0, 0, 0)
+        self.send(60000, 15000, 60000)
+        for ms in range(199000, 204400, 100):
+            self.send(ms, 30140, ms)
+        self.send(204400, 30479, 204400)
+        self.send(204500, 32910, 204500)
+        # Timer freezes for >=1.5s after stopping
+        self.send(204500, 30140, 206100)
+        b = self.brews()[0]
+        self.assertEqual((b['duration_ms'], b['final_cg'], b['status'], b['trimmed']),
+                         (204300, 30140, 'finished', True))
+        with closing(self.store.connect()) as db:
+            detail = brew_detail(db, b['id'])
+        self.assertEqual(detail['points'][-1]['w'], 30140)
+
+        # Normal late pour at steady 4g/s (0.4g per 100ms) MUST NOT be falsely trimmed
+        self.send(0, 0, 210000)
+        self.send(1000, 200, 211000)
+        for idx, ms in enumerate(range(120000, 121600, 100)):
+            self.send(ms, 23400 + idx * 40, 210000 + ms)
+        self.send(121500, 24000, 210000 + 123200)
+        b2 = self.brews()[0]
+        self.assertEqual((b2['duration_ms'], b2['final_cg'], b2['trimmed']),
+                         (121500, 24000, False))
+
     def test_idle_filtering_keeps_live_reading_and_baseline_without_db_bloat(self):
         first_idle = None
         for i in range(10):
