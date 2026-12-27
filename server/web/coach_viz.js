@@ -1045,7 +1045,7 @@ function renderHeroTaste(data) {
   host.replaceChildren();
 
   const row = element('div', 'taste-inline-row');
-  row.append(element('span', 'taste-inline-label', '尝一口，记下味道'));
+  row.append(element('span', 'taste-inline-label', '口感'));
 
   const bar = element('div', 'taste-cal-bar');
   bar.setAttribute('role', 'group');
@@ -1106,7 +1106,7 @@ function renderHeroCoaching(data) {
     const lbl = element('span', 'hero-takeaway-label');
     lbl.append(svgIcon('spark', false), element('span', '', '正在实时记录'));
     head.append(lbl);
-    box.append(head, element('p', 'hero-takeaway-text', '注水曲线正随电子秤实时绘制，停表后将自动收尾并生成复盘。'));
+    box.append(head, element('p', 'hero-takeaway-text', '实时记录中'));
     setHeroPrimary('查看实时曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
     return;
   }
@@ -1114,7 +1114,7 @@ function renderHeroCoaching(data) {
   if (data.practice) {
     box.hidden = false;
     box.classList.add('pending');
-    box.append(element('span', '', '这是一条短练习或试水记录，可在下方查看注水曲线。'));
+    box.append(element('span', '', '短练习 / 试水记录'));
     setHeroPrimary('查看正式冲煮记录', '', () => {
       const formal = visibleBrews().find(b => !b.practice);
       if (mobileMq.matches) $('brew-picker-btn')?.click();
@@ -1161,9 +1161,7 @@ function renderHeroCoaching(data) {
   }
 
   if (!rv && data.ai_enabled) {
-    box.hidden = false;
-    box.classList.add('pending');
-    box.append(svgIcon('spark', false), element('span', '', '曲线已收好，可请 Leon 复盘这杯并给出下一杯注水配方。'));
+    box.hidden = true;
     setHeroPrimary('请 Leon 复盘这杯', 'spark', () => triggerReview(data.id));
     return;
   }
@@ -1205,7 +1203,7 @@ function renderReview(data) {
       sec.hidden = false;
       if (belowGrid) belowGrid.classList.remove('single-col');
       const box = element('div', 'ai-pending');
-      box.append(element('span', '', '冲煮结束后 Leon 将自动分析曲线并给出下一杯建议。'));
+      box.append(element('span', '', '冲煮结束后自动分析'));
       body.append(box);
     } else {
       sec.hidden = true;
@@ -1232,7 +1230,7 @@ function renderReview(data) {
     return;
   }
   if (rv.status === 'skipped') {
-    body.append(element('p', 'muted-sm', rv.summary || '识别为非正式手冲，已自动省去深度点评；如需点评请点右上角重评。'));
+    body.append(element('p', 'muted-sm', rv.summary || '非正式冲煮，未触发点评'));
     renderHeroCoaching(data);
     return;
   }

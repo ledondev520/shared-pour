@@ -374,7 +374,7 @@ function openBeanSheet(bean, field) {
   const other = $(isDate ? 'weight-input' : 'roast-date-input');
   input.disabled = input.hidden = false;
   other.disabled = other.hidden = true;
-  $('weight-hint').hidden = isDate;
+  if ($('weight-hint')) $('weight-hint').hidden = isDate;
   $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isDate ? '烘焙日期' : '整袋净重'}`;
   $('weight-save-btn').textContent = isDate ? '保存日期' : '保存克重';
   const raw = bean[field] ?? '';

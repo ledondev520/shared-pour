@@ -116,11 +116,7 @@ function applyStationMode(status) {
     btn.setAttribute('aria-pressed', String(!hideManual));
     btn.textContent = hideManual ? '手动' : '仅秤';
   }
-  if ($('desk-live-idle') && !document.body.classList.contains('space-readonly')) {
-    if (hideManual) $('desk-live-idle').textContent = '开秤即自动记杯';
-    else if (isPersonal) $('desk-live-idle').textContent = '支持网页计时、补录或连蓝牙秤';
-    else $('desk-live-idle').textContent = '开秤自动记杯，也可无秤计时';
-  }
+  if ($('desk-live-idle')) $('desk-live-idle').hidden = true;
 }
 
 function toggleStationMode() {
@@ -141,7 +137,7 @@ function updateParamsFoldSummary(data) {
   if (dose) bits.push(`${dose}g粉`);
   if (temp) bits.push(`${temp}°C`);
   if (grind) bits.push(grind);
-  sum.textContent = bits.length ? `参数 · ${bits.join(' · ')}` : '展开调整豆子、粉量与水温';
+  sum.textContent = bits.length ? `参数 · ${bits.join(' · ')}` : '调参';
 }
 
 const _paramsManualFold = new Map();

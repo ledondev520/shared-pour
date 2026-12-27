@@ -445,12 +445,10 @@ function buildLatteCritiqueBody(a) {
   const c = a.critique;
   if (!c) {
     if (latteAiEnabled) {
-      const btn = element('button', 'primary ai-trigger owner-only', '请 Leon 点评这杯拉花');
+      const btn = element('button', 'primary ai-trigger owner-only', '请 Leon 点评');
       btn.type = 'button';
       btn.addEventListener('click', () => triggerLatteReview(a));
       wrap.append(btn);
-    } else {
-      wrap.append(element('p', 'muted-sm', '已收录到拉花照片墙。'));
     }
     return wrap;
   }

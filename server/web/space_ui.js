@@ -65,14 +65,10 @@ function applySpaceStatus(status) {
   const conn = $('connection');
   const bleOn = typeof bleState !== 'undefined' && bleState.connected;
   if (conn && isPersonal && !bleOn) conn.hidden = true;
-  if ($('desk-live-idle')) {
-    if (readOnly) $('desk-live-idle').textContent = '访客共饮模式 · 可看曲线、写品鉴与保存图卡';
-    else $('desk-live-idle').textContent = isPersonal ? '无需蓝牙秤，点下方按钮直接计时或录杯' : '开秤自动记杯，也可无秤计时';
-  }
   if ($('empty-title')) {
-    if (readOnly) $('empty-title').textContent = '这间吧台刚开张，等吧主冲完第一杯';
-    else if (isPersonal) $('empty-title').textContent = `欢迎来到「${sp.title}」，开始记第一杯吧`;
-    else $('empty-title').textContent = '开秤冲第一杯，或无秤记一杯';
+    if (readOnly) $('empty-title').textContent = '还没有冲煮记录';
+    else if (isPersonal) $('empty-title').textContent = sp.title || '还没有冲煮记录';
+    else $('empty-title').textContent = '还没有冲煮记录';
   }
 
   const spaceBtn = $('space-btn');

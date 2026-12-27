@@ -75,25 +75,23 @@
       <div class="onboard-lead">
         <span class="onboard-badge">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/></svg>
-          <span>3 秒上手</span>
+          <span>快速开始</span>
         </span>
-        <p class="onboard-copy">免登录手冲曲线与 AI 教练，无需蓝牙秤也能用</p>
       </div>
       <div class="onboard-actions">
         <button id="onboard-timer-btn" class="entry-pill recommended owner-only" type="button">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
-          <span class="entry-desk-txt">无秤计时冲一杯</span>
+          <span class="entry-desk-txt">无秤计时</span>
           <span class="entry-mob-txt">无秤计时</span>
-          <span class="entry-tag">推荐第一步</span>
         </button>
         <button id="onboard-bean-btn" class="entry-pill owner-only" type="button">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <span class="entry-desk-txt">拍豆卡出配方</span>
+          <span class="entry-desk-txt">拍豆卡</span>
           <span class="entry-mob-txt">拍豆卡</span>
         </button>
         <button id="onboard-space-btn" class="entry-pill entry-space-pill" type="button">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-          <span id="onboard-space-label">30 秒开我的吧台</span>
+          <span id="onboard-space-label">开我的吧台</span>
         </button>
         <button id="onboard-close-btn" class="strip-close" type="button" aria-label="收起新手引导" title="收起新手引导">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -131,7 +129,6 @@
           <strong id="desk-live-weight">—</strong><span class="unit">g</span>
           <span id="desk-live-timer">—</span>
         </div>
-        <p id="desk-live-idle" class="live-idle-note">开秤自动记杯，也可无秤计时</p>
         <div class="desk-live-btns owner-only">
           <button id="desk-record-btn" class="record-trigger-btn" type="button">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
@@ -146,7 +143,7 @@
           <span class="active-dot"></span>
           <span class="active-bean-stack">
             <span class="active-bean-eyebrow">当前在喝</span>
-            <span id="desk-bean-label">拍豆卡 · 建立豆子库</span>
+            <span id="desk-bean-label">拍豆卡</span>
           </span>
           <svg class="ic active-bean-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
@@ -201,16 +198,11 @@
             <circle cx="88" cy="48" r="14" fill="#fffef9" stroke="#385b43" stroke-width="2"/>
             <path d="M88 54c-4-2.5-5.5-5.2-4-7.3 1.4-1.8 3.3-1.2 4 .3.7-1.5 2.6-2.1 4-.3 1.5 2.1 0 4.8-4 7.3Z" fill="#e6eadf" stroke="#385b43" stroke-width="1.4"/>
           </svg>
-          <h3 id="empty-title">开秤冲第一杯，或无秤记一杯</h3>
-          <ol class="onboard-steps">
-            <li><strong>无秤网页计时</strong><span>分段记水量，照样出冲煮曲线</span></li>
-            <li><strong>拍豆卡入库</strong><span>自动识风味、给起点配方与余量</span></li>
-            <li><strong>品鉴与拉花点评</strong><span>直指问题、给下杯动作与分享图卡</span></li>
-          </ol>
+          <h3 id="empty-title">还没有冲煮记录</h3>
           <div class="empty-btns">
-            <button id="empty-record-btn" class="primary owner-only" type="button">无秤计时 / 记第一杯</button>
-            <button id="empty-scan-btn" class="quiet-btn owner-only" type="button">拍第一张豆卡</button>
-            <button id="empty-latte-btn" class="quiet-btn" type="button">去拉花照片墙</button>
+            <button id="empty-record-btn" class="primary owner-only" type="button">记第一杯</button>
+            <button id="empty-scan-btn" class="quiet-btn owner-only" type="button">拍豆卡</button>
+            <button id="empty-latte-btn" class="quiet-btn" type="button">拉花墙</button>
           </div>
         </div>
 
@@ -230,7 +222,7 @@
           <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
             <button id="params-fold-btn" class="params-fold-bar" type="button" aria-expanded="false" aria-controls="notes-form">
               <span class="active-dot"></span>
-              <span id="params-fold-summary" class="params-fold-summary">点击展开调参 · 水温 · 粉量</span>
+              <span id="params-fold-summary" class="params-fold-summary">参数</span>
               <span id="params-fold-act" class="params-fold-act">调参</span>
               <svg class="ic params-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
@@ -272,7 +264,7 @@
                   </div>
                   <div class="grind-row-shell">
                     <div class="grind-input-group">
-                      <input id="grind-eval" type="text" maxlength="40" placeholder="拍粉床自动反哺，也可手填刻度">
+                      <input id="grind-eval" type="text" maxlength="40" placeholder="研磨度 / 刻度">
                       <input id="grind-bed-file" type="file" accept="image/*" hidden>
                       <button id="grind-bed-photo-btn" class="grind-cam-btn owner-only" type="button" aria-label="拍粉床自动判研" title="拍照自动上传至复盘区，判研后自动反哺研磨度">
                         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -302,7 +294,7 @@
               </div>
 
               <div id="notes-drawer" class="notes-drawer" hidden>
-                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注：滤杯、注水手法等" aria-label="冲煮备注">
+                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注" aria-label="冲煮备注">
               </div>
             </form>
           </section>
@@ -406,8 +398,8 @@
                 <div id="sensory-composer" class="sensory-composer"></div>
                 <input id="comment-file" type="file" accept="image/*" hidden>
                 <div class="comment-row">
-                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写一两句口感，或拍粉床图（已选风味也可直接发）" aria-label="品鉴感受">
-                  <button id="comment-photo-btn" class="icon-btn photo-btn" type="button" aria-label="上传照片" title="拍粉床、滤杯或器具让 Leon 直指问题并画方向图">
+                  <input id="comment-content" class="content-input" maxlength="500" placeholder="写口感或拍粉床" aria-label="品鉴感受">
+                  <button id="comment-photo-btn" class="icon-btn photo-btn" type="button" aria-label="上传照片" title="上传粉床照片">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                   </button>
                   <button id="comment-submit" class="send-btn" type="submit" aria-label="发送品鉴">
@@ -416,7 +408,7 @@
                 </div>
                 <div id="comment-preview" class="comment-preview" hidden>
                   <img id="comment-preview-img" alt="待上传缩略图">
-                  <span id="comment-preview-text">已附照片 · 发送让 Leon 查粉床并画注水路线</span>
+                  <span id="comment-preview-text">已附照片</span>
                   <button id="comment-preview-clear" class="icon-btn preview-clear" type="button" aria-label="移除照片">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   </button>
@@ -431,9 +423,7 @@
       <section id="latte-view" hidden>
         <div class="beans-toolbar">
           <div>
-            <p class="eyebrow">LATTE ART WALL</p>
             <h2>拉花照片墙</h2>
-            <p class="beans-sub">上传每次拉花俯拍图，Leon 四维打分、直指硬伤，并给下一杯打奶与注入动作图。</p>
           </div>
           <div class="beans-actions">
             <button id="latte-upload-btn" class="primary" type="button">
@@ -447,8 +437,7 @@
         <div id="latte-compare" class="stage-card latte-compare" hidden></div>
         <div id="latte-featured"></div>
         <div id="latte-wall-head" class="latte-wall-head" hidden>
-          <span class="eyebrow">过往拉花画廊</span>
-          <span id="latte-wall-hint" class="muted-sm">点任意照片查看完整点评与手法图</span>
+          <span class="eyebrow">过往拉花</span>
         </div>
         <div id="latte-grid" class="latte-gallery"></div>
         <div id="latte-empty" class="empty empty-onboard" hidden>
@@ -461,18 +450,15 @@
             <circle cx="54" cy="65" r="5.5" fill="#fffef9"/>
             <path d="M54 30 V74" fill="none" stroke="#c27d38" stroke-width="1.8" stroke-dasharray="3.5 3" stroke-linecap="round"/>
           </svg>
-          <h3>上传你的第一杯拉花作品</h3>
-          <p class="muted-sm">垂直俯拍杯面即可，Leon 会从奶泡、对比度、对称度与收尾四项如实打分，并给出下一杯练法。</p>
-          <button id="latte-empty-btn" class="primary" type="button">上传第一杯拉花</button>
+          <h3>还没有拉花记录</h3>
+          <button id="latte-empty-btn" class="primary" type="button">上传拉花</button>
         </div>
       </section>
 
       <section id="beans-view" hidden>
         <div class="beans-toolbar">
           <div>
-            <p class="eyebrow">BEAN LIBRARY</p>
             <h2>豆子库</h2>
-            <p class="beans-sub">拍豆卡自动识别产区风味、追踪余量并给起点配方。</p>
           </div>
           <div class="beans-actions">
             <input id="bean-file" type="file" accept="image/*" hidden>
@@ -518,12 +504,10 @@
         <div id="bean-list" class="bean-grid"></div>
         <div id="bean-filter-empty" class="empty" hidden>
           <h3>没有匹配的豆子</h3>
-          <p class="muted-sm">换个关键词，或点「全部」查看所有豆子。</p>
         </div>
         <div id="bean-empty" class="empty" hidden>
           <svg class="empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           <h3>拍一张豆卡或豆袋</h3>
-          <p class="muted-sm">自动识别产区、处理法、风味与净重，并生成起点配方。</p>
         </div>
       </section>
     </section>
@@ -559,8 +543,7 @@
       <button id="latte-pick-box" class="latte-pick-box" type="button">
         <div id="latte-pick-placeholder" class="latte-pick-placeholder">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <strong>点此拍摄或选择拉花俯拍图</strong>
-          <span>尽量垂直俯拍杯面，奶泡质感与对称度看得更清</span>
+          <strong>拍摄或选择拉花图</strong>
         </div>
         <img id="latte-preview-img" class="latte-preview-img" alt="拉花预览图" hidden>
       </button>
@@ -627,8 +610,7 @@
       </button>
     </div>
     <form id="guest-form" class="guest-form">
-      <input id="guest-nick-input" type="text" maxlength="30" autocomplete="nickname" placeholder="例如：阿明、Helena">
-      <p class="guest-hint">绑定当前浏览器，切换 WiFi / 5G 换 IP 也会自动认出你。</p>
+      <input id="guest-nick-input" type="text" maxlength="30" autocomplete="nickname" placeholder="输入昵称">
       <div id="guest-claim-box" class="guest-claim-box" hidden>
         <span class="guest-claim-title">勾选归并你过往的匿名记录</span>
         <div id="guest-claim-list" class="guest-claim-list"></div>
@@ -650,9 +632,8 @@
       </button>
     </div>
     <form id="weight-form" class="guest-form">
-      <input id="weight-input" type="number" inputmode="decimal" min="1" max="5000" step="0.1" placeholder="例如：100、200（单位：克）">
+      <input id="weight-input" type="number" inputmode="decimal" min="1" max="5000" step="0.1" placeholder="净重（克）">
       <input id="roast-date-input" type="date" aria-label="烘焙日期" hidden disabled>
-      <p id="weight-hint" class="guest-hint">用于自动计算剩余克重与剩余杯数，留空可清除库存记录。</p>
       <div class="guest-actions">
         <button id="weight-save-btn" class="primary" type="submit">保存克重</button>
       </div>
@@ -769,7 +750,6 @@
             </div>
           </div>
           <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对 BOOKOO 蓝牙秤</button>
-          <p class="guest-hint">直连 BOOKOO 蓝牙秤实时读数，开秤自动录制，提杯保存曲线。</p>
         </div>
 
         <div id="ble-telemetry" class="ble-telemetry" hidden>
@@ -781,7 +761,7 @@
           <span id="ble-dose-pill" class="space-quota-pill" hidden></span>
           <div class="ble-chart-shell">
             <div class="ble-chart-head">
-              <span class="tm-stage-lbl">双通道实时曲线（绿重 / 焦糖流速 / 虚线配方）</span>
+              <span class="tm-stage-lbl">实时曲线</span>
               <span id="ble-scrub-readout" class="tm-curve-meta"></span>
             </div>
             <svg id="ble-live-svg" class="ble-live-svg" viewBox="0 0 560 176" role="img" aria-label="蓝牙电子秤双通道实时冲煮曲线"></svg>
@@ -822,7 +802,6 @@
     <div class="sheet-head sp-modal-head">
       <div class="sp-head-text">
         <h3>开一间我的吧台</h3>
-        <p class="sp-head-sub">免费拥有独立手冲记录、豆库与拉花墙</p>
       </div>
       <button id="space-claim-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -838,11 +817,6 @@
             <strong id="sp-title-preview" class="sp-preview-name">我的手冲角</strong>
             <code id="sp-slug-preview" class="sp-preview-url"></code>
           </div>
-        </div>
-        <div class="sp-perks">
-          <span>无秤可计时</span>
-          <span>每日 16 次点评</span>
-          <span>朋友免登录共饮</span>
         </div>
       </div>
 
@@ -891,7 +865,7 @@
 
     <div id="sp-owner-panel" class="sp-form" hidden>
       <div class="sp-share-box">
-        <div class="sp-lbl"><span>分享给朋友</span><small>免登录看曲线、写品鉴</small></div>
+        <div class="sp-lbl"><span>分享链接</span></div>
         <div class="sp-share-row">
           <input id="sp-share-url" type="text" readonly aria-label="吧台分享链接">
           <button id="sp-share-copy-btn" class="primary copy-btn" type="button">复制</button>
@@ -901,13 +875,11 @@
       <div class="sp-quota-box">
         <div class="sp-lbl"><span>今日 AI 点评</span><small id="sp-quota-text"></small></div>
         <progress id="sp-quota-bar" class="quota-progress" max="16" value="0"></progress>
-        <p class="sp-muted-note">次日自动重置；手动记杯、豆库与风味图卡永久免费。</p>
       </div>
 
       <div class="sp-ble-row">
         <div class="sp-ble-copy">
           <strong>蓝牙电子秤</strong>
-          <span>直连 BOOKOO 实时记录冲煮曲线</span>
         </div>
         <button id="sp-ble-open-btn" class="quiet-btn copy-btn" type="button">去连接</button>
       </div>
@@ -928,7 +900,7 @@
     </div>
 
     <div id="sp-unlock-panel" class="sp-form" hidden>
-      <p class="sp-muted-note">当前为访客模式，可自由看曲线、标口味与写品鉴。输入吧主口令即可编辑这间吧台。</p>
+      <p class="sp-muted-note">输入吧主口令以编辑这间吧台</p>
       <form id="sp-unlock-form" class="sp-edit-form">
         <div class="sp-field">
           <label class="sp-lbl" for="sp-unlock-pass"><span>吧主口令</span></label>

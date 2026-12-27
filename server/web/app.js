@@ -696,7 +696,7 @@ function renderCommentMedia(box, c) {
         fig.append(gimg);
       }
       const foot = element('div', 'comment-guide-foot');
-      foot.append(element('span', '', c.guide_caption || '左右拖动拉帘对比粉床与注水方向'));
+      foot.append(element('span', '', c.guide_caption || '拖动对比'));
       if (c.image_url) {
         const cmp = element('button', 'quiet-btn copy-btn', '全屏对照');
         cmp.type = 'button';
@@ -809,7 +809,7 @@ function renderComments(comments, force = false) {
     tsum.replaceChildren(tFrag);
   }
   if (!items.length) {
-    list.replaceChildren(element('p', 'comment-empty', `还没人留品鉴 · 当前署名「${guestName}」，写一句喝后感或拍张粉床图，Leon 会接着聊。`));
+    list.replaceChildren(element('p', 'comment-empty', '暂无品鉴记录'));
     return;
   }
   const rootIds = new Set(items.filter(c => !c.parent_id).map(c => c.id));

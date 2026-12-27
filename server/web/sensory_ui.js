@@ -309,8 +309,6 @@ function _renderSensoryComposer() {
     clr.type = 'button';
     clr.addEventListener('click', resetSensoryComposer);
     head.append(clr);
-  } else {
-    head.append(element('span', 'sc-sub', '每人自由点选色系、果香与五维'));
   }
 
   // Step 1: 6 flavor color circles (each person freely selects any color(s) they perceive)
@@ -327,9 +325,9 @@ function _renderSensoryComposer() {
     swRow.append(btn);
   }
 
-  // Matching fruits for active color (expands when a color is tapped)
-  const fruitBox = element('div', 'sc-fruit-row');
-  if (activeCol) {
+  // Matching fruits for active color (expands only when a color is tapped)
+  const fruitBox = activeCol ? element('div', 'sc-fruit-row') : null;
+  if (fruitBox && activeCol) {
     fruitBox.append(element('span', `sc-fruit-hint sc-${activeCol.key}`, activeCol.tag));
     for (const f of activeCol.fruits) {
       const on = _sensDraft.notes.includes(f);
@@ -339,8 +337,6 @@ function _renderSensoryComposer() {
       fb.addEventListener('click', () => _toggleFruitNote(f, activeCol.key));
       fruitBox.append(fb);
     }
-  } else {
-    fruitBox.append(element('span', 'sc-sub', '点上面任意颜色，挑对应的水果风味（可多选）'));
   }
 
   // Selected fruit chips (when fruits span multiple colors)
@@ -383,7 +379,7 @@ function _renderSensoryComposer() {
   previewWrap.append(buildSensoryRadarSvg(_sensDraft.radar, {compact: true, accentHex: leadColor?.hex || '#385b43'}));
   radarRow.append(matrix, previewWrap);
 
-  host.replaceChildren(head, swRow, fruitBox, ...(pickedWrap ? [pickedWrap] : []), radarRow);
+  host.replaceChildren(head, swRow, ...(fruitBox ? [fruitBox] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);
 }
 
 function buildSensorySummaryBlock(summary, opts = {}) {
