@@ -22,6 +22,8 @@ uint64_t sequence = 0, dropped = 0;
 SemaphoreHandle_t queueMutex;
 String bootId, scaleAddress, serialLine;
 BLEClient *client;
+BLERemoteCharacteristic *cmdChar = nullptr;
+AutoStopTracker autoStop;
 uint32_t lastScan = 0, lastUpload = 0, lastWifi = 0, retryMs = 1000;
 bool configured = false;
 
@@ -35,6 +37,7 @@ void receive(BLERemoteCharacteristic *ch, uint8_t *data, size_t length, bool) {
   memcpy(s.raw, data, 20);
   s.command = ch->getUUID().equals(BLEUUID(uint16_t(0xff12)));
   xSemaphoreTake(queueMutex, portMAX_DELAY);
+  autoStop.onFrame(s.raw, 20, s.uptime);
   s.seq = sequence++;
   if (count < capacity) {
     queueBuffer[(head + count) % capacity] = s;
@@ -98,9 +101,16 @@ void connectScale() {
           Serial.println("BIND_SAVE_FAILED"); client->disconnect(); scan->clearResults(); return;
         }
         weight->registerForNotify(receive);
+        cmdChar = nullptr;
+        xSemaphoreTake(queueMutex, portMAX_DELAY);
+        autoStop.reset();
+        xSemaphoreGive(queueMutex);
         auto command = service->getCharacteristic(BLEUUID(uint16_t(0xff12)));
-        if (command && command->canNotify()) command->registerForNotify(receive);
-        Serial.printf("SCALE_CONNECTED %s\n", scaleAddress.c_str());
+        if (command) {
+          if (command->canNotify()) command->registerForNotify(receive);
+          if (command->canWrite() || command->canWriteNoResponse()) cmdChar = command;
+        }
+        Serial.printf("SCALE_CONNECTED %s cmd_write=%d\n", scaleAddress.c_str(), cmdChar ? 1 : 0);
       } else client->disconnect();
     }
   } else if (matches > 1) Serial.println("MULTIPLE_SCALES: turn off other scales before binding");
@@ -214,9 +224,40 @@ void loop() {
     lastWifi = now;
     WiFi.reconnect();
   }
-  if (!client->isConnected() && now - lastScan > 5000) {
-    lastScan = now;
-    connectScale();
+  if (!client->isConnected()) {
+    if (cmdChar) {
+      cmdChar = nullptr;
+      xSemaphoreTake(queueMutex, portMAX_DELAY);
+      autoStop.reset();
+      xSemaphoreGive(queueMutex);
+    }
+    if (now - lastScan > 5000) {
+      lastScan = now;
+      connectScale();
+    }
+  } else if (cmdChar) {
+    bool sendStop = false;
+    uint8_t attempt = 0;
+    uint32_t tMs = 0;
+    int32_t pCg = 0, wCg = 0;
+    uint64_t upMs = esp_timer_get_time() / 1000;
+    xSemaphoreTake(queueMutex, portMAX_DELAY);
+    if (autoStop.pollStopDue(upMs)) {
+      sendStop = true;
+      attempt = autoStop.stopAttempts;
+      tMs = autoStop.prevTimerMs;
+      pCg = autoStop.peakCg;
+      wCg = autoStop.lastWeightCg;
+    }
+    xSemaphoreGive(queueMutex);
+    if (sendStop) {
+      uint8_t cmd[sizeof(BOOKOO_STOP_TIMER_CMD)];
+      memcpy(cmd, BOOKOO_STOP_TIMER_CMD, sizeof(cmd));
+      bool withResp = !cmdChar->canWriteNoResponse();
+      cmdChar->writeValue(cmd, sizeof(cmd), withResp);
+      Serial.printf("AUTO_STOP_SENT attempt=%u timer_ms=%lu peak_cg=%ld weight_cg=%ld\n",
+                    unsigned(attempt), (unsigned long)tMs, (long)pCg, (long)wCg);
+    }
   }
   if (uint32_t(millis() - lastUpload) >= retryMs) {
     uploadSamples();

@@ -4,6 +4,7 @@ const BOOKOO_SVC_UUID = 0x0FFE;
 const BOOKOO_WEIGHT_UUID = 0xFF11;
 const BOOKOO_CMD_UUID = 0xFF12;
 const BOOKOO_TARE_CMD = new Uint8Array([0x03, 0x0A, 0x01, 0x00, 0x00, 0x08]);
+const BOOKOO_STOP_TIMER_CMD = new Uint8Array([0x03, 0x0A, 0x05, 0x00, 0x00, 0x0C]);
 
 const bleState = {
   device: null,
@@ -226,13 +227,13 @@ function _handleDecodedFrame(frame) {
       bleState.trimEndIdx = bleState.rawPoints.length - 1;
       _syncBleTrimSlice();
     }
-    if (recT >= 5000) {
+    if (recT >= 20000) {
       if (frame.weight_cg > bleState.peakWeightCg) {
         bleState.peakWeightCg = frame.weight_cg;
         bleState.dropSinceAt = 0;
-      } else if (bleState.peakWeightCg >= 3000 && frame.weight_cg <= bleState.peakWeightCg - 5000) {
+      } else if (bleState.peakWeightCg >= 6000 && frame.weight_cg <= bleState.peakWeightCg - 6500) {
         if (!bleState.dropSinceAt) bleState.dropSinceAt = now;
-        else if (now - bleState.dropSinceAt >= 2500) {
+        else if (now - bleState.dropSinceAt >= 1200) {
           _finishBleRecording(true);
         }
       } else {
@@ -271,7 +272,8 @@ function _finishBleRecording(autoLiftoff) {
   renderBleUI();
   const last = bleState.points[bleState.points.length - 1];
   if (autoLiftoff && last && last[0] >= 15000 && last[1] >= 3000) {
-    toast('检测到移杯收尾，可拖动起止手柄微调裁剪后再点「保存这杯」');
+    stopBleScaleTimer();
+    toast('已自动停表并收尾，可微调裁剪或直接点「保存这杯」');
   }
 }
 
@@ -647,6 +649,20 @@ function disconnectBleScale() {
   bleState.cmdChar = null;
   renderBleUI();
   if (typeof applySpaceStatus === 'function' && lastStatus) applySpaceStatus(lastStatus);
+}
+
+async function stopBleScaleTimer() {
+  if (!bleState.cmdChar) return false;
+  try {
+    if (bleState.cmdChar.writeValueWithoutResponse) {
+      await bleState.cmdChar.writeValueWithoutResponse(BOOKOO_STOP_TIMER_CMD);
+    } else {
+      await bleState.cmdChar.writeValue(BOOKOO_STOP_TIMER_CMD);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function tareBleScale() {
