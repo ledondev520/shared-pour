@@ -129,8 +129,56 @@ int main() {
     makeWeight(f, 27000, -10000); trk.onFrame(f, 20, up); up += 1500;
     makeWeight(f, 28500, -10000); trk.onFrame(f, 20, up);
     assert(!trk.pollStopDue(up));
+
+    // 6) OTA URL derivation, SHA-256 validation, and brew-idle gating
+    char url[128];
+    assert(deriveOtaUrl("https://coffee.example.com/v1/samples", "/v1/firmware/manifest", url, sizeof(url)));
+    assert(std::strcmp(url, "https://coffee.example.com/v1/firmware/manifest") == 0);
+    assert(!deriveOtaUrl("https://coffee.example.com/other", "/v1/firmware/manifest", url, sizeof(url)));
+    const char *goodSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert(shouldApplyOta("2.0.0", "2.1.0", goodSha, 500000, 1000000));
+    assert(!shouldApplyOta("2.0.0", "2.0.0", goodSha, 500000, 1000000));
+    assert(!shouldApplyOta("2.0.0", "", goodSha, 500000, 1000000));
+    assert(!shouldApplyOta("2.0.0", "2.1.0", "not-a-sha", 500000, 1000000));
+    assert(!shouldApplyOta("2.0.0", "2.1.0", goodSha, 2000000, 1000000));
+    assert(trk.isBrewActive(up));
+    assert(!trk.isBrewActive(up + 10000));
 }
 ''')
             include = Path(__file__).resolve().parents[1] / "firmware/include"
             subprocess.run(["c++", "-std=c++11", "-I", str(include), str(source), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
+
+    def test_mac_ble_bridge_liftoff_auto_stop_parity(self):
+        from scripts.mac_ble_bridge import BOOKOO_STOP_TIMER_CMD, LiftoffAutoStop
+
+        def wframe(timer_ms, weight_cg):
+            b = bytearray(20)
+            b[0], b[1] = 0x03, 0x0B
+            b[2:5] = timer_ms.to_bytes(3, "big")
+            b[5] = 1
+            b[6] = ord("-") if weight_cg < 0 else ord("+")
+            b[7:10] = abs(weight_cg).to_bytes(3, "big")
+            b[10] = ord("+")
+            b[13] = 70
+            for x in b[:-1]:
+                b[-1] ^= x
+            return bytes(b)
+
+        self.assertEqual(BOOKOO_STOP_TIMER_CMD, bytes([0x03, 0x0A, 0x05, 0x00, 0x00, 0x0C]))
+        trk = LiftoffAutoStop()
+        up = 1000
+        for t in range(0, 120_000, 1000):
+            trk.on_frame(wframe(t, 4500 if t < 30_000 else 30_000), up)
+            self.assertFalse(trk.poll_stop_due(up))
+            up += 1000
+        # Lift dripper (300g -> 100g) held 1.2s -> triggers stop
+        trk.on_frame(wframe(121_000, 10_000), up)
+        self.assertFalse(trk.poll_stop_due(up))
+        up += 1200
+        trk.on_frame(wframe(122_200, 10_000), up)
+        self.assertTrue(trk.poll_stop_due(up))
+        # Freeze timer -> no retry
+        up += 500
+        trk.on_frame(wframe(122_200, 10_000), up)
+        self.assertFalse(trk.poll_stop_due(up))

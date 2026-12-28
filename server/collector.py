@@ -91,10 +91,43 @@ def _parse_thumb_width(qs: dict) -> int | None:
 
 def make_server(address, path, token, device_id, notebook_token=None, public_notebook=False,
                 reviewer=None, bean_analyzer=None, bean_illustrator=None, comment_coach=None,
-                latte_coach=None):
+                latte_coach=None, ota_dir=None):
     if len(token) < 32 or not ID.fullmatch(device_id):
         raise ValueError("strong token and valid device ID required")
     store = Store(path)
+    ota_root = Path(ota_dir) if ota_dir else Path(os.environ.get("BOOKOO_OTA_DIR") or (Path(path).parent / "ota"))
+    ota_cache = {"key": None, "manifest": None, "bin_path": None}
+
+    def _read_ota_release():
+        mf_path = ota_root / "manifest.json"
+        if not mf_path.is_file():
+            return None, None
+        try:
+            mf = json.loads(mf_path.read_text("utf-8"))
+            ver = str(mf.get("version") or "").strip()[:64]
+            raw_fname = str(mf.get("file") or "firmware.bin")
+            fname = Path(raw_fname).name
+            if not ver or not fname or fname != raw_fname:
+                return None, None
+            bin_path = (ota_root / fname).resolve()
+            if bin_path.parent != ota_root.resolve() or not bin_path.is_file():
+                return None, None
+            st_m = mf_path.stat()
+            st_b = bin_path.stat()
+            ck = (st_m.st_mtime_ns, st_b.st_mtime_ns, st_b.st_size)
+            if ota_cache["key"] == ck:
+                return ota_cache["manifest"], ota_cache["bin_path"]
+            raw_sha = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+            declared_sha = str(mf.get("sha256") or "").strip().lower()
+            if declared_sha and declared_sha != raw_sha:
+                logging.warning("OTA manifest sha256 mismatch; refusing to serve")
+                return None, None
+            info = {"version": ver, "sha256": raw_sha, "size": int(st_b.st_size)}
+            ota_cache.update(key=ck, manifest=info, bin_path=bin_path)
+            return info, bin_path
+        except Exception:
+            logging.exception("Failed reading OTA manifest")
+            return None, None
     usage_ledger.backfill_legacy_reviews(store)
     sol_model = os.environ.get("BOOKOO_SOL_MODEL", ai_review.DEFAULT_SOL_MODEL)
     if notebook_token is not None and len(notebook_token) < 32:
@@ -416,6 +449,29 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
             if raw_route == '/healthz':
                 self.reply(200, {'status': 'ok'})
+                return
+
+            if raw_route in ('/v1/firmware/manifest', '/v1/firmware/binary'):
+                auth = self.headers.get('Authorization', '').encode()
+                if not hmac.compare_digest(auth, ('Bearer ' + token).encode()):
+                    self.reply(401, {'error': 'unauthorized'})
+                    return
+                info, bin_path = _read_ota_release()
+                if raw_route == '/v1/firmware/manifest':
+                    self.reply(200, info or {'version': '', 'sha256': '', 'size': 0}, cache='no-store')
+                    return
+                if not info or not bin_path:
+                    self.reply(404, {'error': 'no firmware staged'}, cache='no-store')
+                    return
+                raw_bin = bin_path.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(raw_bin)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Firmware-Version', info['version'])
+                self.send_header('X-Firmware-Sha256', info['sha256'])
+                self.end_headers()
+                self.wfile.write(raw_bin)
                 return
 
             if raw_route == '/api/usage':

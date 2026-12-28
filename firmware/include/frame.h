@@ -20,6 +20,50 @@ inline bool validCommandChecksum(const uint8_t *cmd, size_t length) {
   return checksum == cmd[length - 1];
 }
 
+inline bool deriveOtaUrl(const char *ingestUrl, const char *suffix, char *out, size_t outCap) {
+  if (!ingestUrl || !suffix || !out || outCap == 0) return false;
+  const char *needle = "/v1/samples";
+  const size_t nlen = 11;
+  size_t ilen = 0;
+  while (ingestUrl[ilen] != '\0') ilen++;
+  size_t slen = 0;
+  while (suffix[slen] != '\0') slen++;
+  if (ilen < nlen) return false;
+  for (size_t i = 0; i < nlen; i++) {
+    if (ingestUrl[ilen - nlen + i] != needle[i]) return false;
+  }
+  size_t baseLen = ilen - nlen;
+  if (baseLen + slen + 1 > outCap) return false;
+  for (size_t i = 0; i < baseLen; i++) out[i] = ingestUrl[i];
+  for (size_t i = 0; i < slen; i++) out[baseLen + i] = suffix[i];
+  out[baseLen + slen] = '\0';
+  return true;
+}
+
+inline bool isHex64(const char *s) {
+  if (!s) return false;
+  for (size_t i = 0; i < 64; i++) {
+    char c = s[i];
+    bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!ok) return false;
+  }
+  return s[64] == '\0';
+}
+
+inline bool shouldApplyOta(const char *currentVer, const char *remoteVer,
+                           const char *sha256Hex, uint32_t size, uint32_t maxSize) {
+  if (!currentVer || !remoteVer || !remoteVer[0]) return false;
+  size_t i = 0;
+  bool same = true;
+  while (currentVer[i] != '\0' || remoteVer[i] != '\0') {
+    if (currentVer[i] != remoteVer[i]) { same = false; break; }
+    i++;
+  }
+  if (same) return false;
+  if (!isHex64(sha256Hex)) return false;
+  return size > 0 && size <= maxSize;
+}
+
 inline bool parseBookooWeightFrame(const uint8_t *data, size_t length, uint32_t *timerMsOut, int32_t *weightCgOut) {
   if (!validFrame(data, length) || data[1] != 0x0B) return false;
   if (data[5] != 1 && data[5] != 2) return false;
@@ -150,5 +194,10 @@ struct AutoStopTracker {
       return true;
     }
     return false;
+  }
+
+  bool isBrewActive(uint64_t uptimeMs) const {
+    if (stopArmed) return true;
+    return lastAdvanceUptime > 0 && uptimeMs >= lastAdvanceUptime && (uptimeMs - lastAdvanceUptime) <= 5000;
   }
 };

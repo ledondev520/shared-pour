@@ -187,6 +187,67 @@ class Tests(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); worker.join()
 
+    def test_ota_firmware_manifest_and_binary_auth_and_integrity(self):
+        import hashlib
+        token = "o" * 40
+        ota_dir = Path(self.tmp.name) / "ota"
+        server = make_server(("127.0.0.1", 0), self.path, token, "bookoo-s3-01", public_notebook=True, ota_dir=ota_dir)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+
+        def req(path, auth=None):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            hdrs = {"Authorization": f"Bearer {auth}"} if auth else {}
+            c.request("GET", path, headers=hdrs)
+            r = c.getresponse()
+            body = r.read()
+            rh = dict(r.getheaders())
+            c.close()
+            return r.status, rh, body
+
+        try:
+            # Unauthenticated -> 401
+            self.assertEqual(req("/v1/firmware/manifest")[0], 401)
+            self.assertEqual(req("/v1/firmware/binary")[0], 401)
+
+            # Authenticated when unstaged -> empty manifest & 404 binary
+            st, _, b = req("/v1/firmware/manifest", auth=token)
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(b)["version"], "")
+            self.assertEqual(req("/v1/firmware/binary", auth=token)[0], 404)
+
+            # Stage valid release -> returns manifest + verified binary
+            ota_dir.mkdir(parents=True, exist_ok=True)
+            fw = b"\xe9\x02\x00\x00" + b"FAKE_ESP32_FIRMWARE" * 32
+            sha = hashlib.sha256(fw).hexdigest()
+            (ota_dir / "firmware.bin").write_bytes(fw)
+            (ota_dir / "manifest.json").write_text(json.dumps({
+                "version": "2.1.0-test", "file": "firmware.bin", "size": len(fw), "sha256": sha,
+            }), encoding="utf-8")
+
+            st, _, mb = req("/v1/firmware/manifest", auth=token)
+            self.assertEqual(st, 200)
+            mf = json.loads(mb)
+            self.assertEqual((mf["version"], mf["sha256"], mf["size"]), ("2.1.0-test", sha, len(fw)))
+
+            st, bh, bb = req("/v1/firmware/binary", auth=token)
+            self.assertEqual(st, 200)
+            self.assertEqual(bb, fw)
+            self.assertEqual(bh.get("X-Firmware-Sha256"), sha)
+
+            # Tampered manifest sha256 -> refused cleanly (empty manifest & 404)
+            (ota_dir / "manifest.json").write_text(json.dumps({
+                "version": "2.1.0-bad", "file": "firmware.bin", "size": len(fw), "sha256": "0" * 64,
+            }), encoding="utf-8")
+            st, _, mb2 = req("/v1/firmware/manifest", auth=token)
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(mb2)["version"], "")
+            self.assertEqual(req("/v1/firmware/binary", auth=token)[0], 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join()
+
 
 if __name__ == "__main__":
     unittest.main()

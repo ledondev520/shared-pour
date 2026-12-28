@@ -3,9 +3,12 @@
 #include <BLEDevice.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_ota_ops.h>
 #include <esp_timer.h>
+#include <mbedtls/sha256.h>
 #include <sys/time.h>
 #include "config.h"
 #include "frame.h"
@@ -24,8 +27,10 @@ String bootId, scaleAddress, serialLine;
 BLEClient *client;
 BLERemoteCharacteristic *cmdChar = nullptr;
 AutoStopTracker autoStop;
-uint32_t lastScan = 0, lastUpload = 0, lastWifi = 0, retryMs = 1000;
-bool configured = false;
+uint32_t lastScan = 0, lastUpload = 0, lastWifi = 0, lastOtaCheck = 0, retryMs = 1000;
+bool configured = false, otaFirstCheckDone = false, otaMarkedValid = false;
+static const uint32_t OTA_FIRST_DELAY_MS = 25000;
+static const uint32_t OTA_INTERVAL_MS = 300000;
 
 void receive(BLERemoteCharacteristic *ch, uint8_t *data, size_t length, bool) {
   if (!validFrame(data, length)) return;
@@ -179,6 +184,120 @@ void uploadSamples() {
   }
 }
 
+void checkAndApplyOta() {
+  if (WiFi.status() != WL_CONNECTED || time(nullptr) < 1704067200) return;
+  uint64_t upMs = esp_timer_get_time() / 1000;
+  xSemaphoreTake(queueMutex, portMAX_DELAY);
+  bool idle = (count == 0) && !autoStop.isBrewActive(upMs);
+  xSemaphoreGive(queueMutex);
+  if (!idle) return;
+
+  char manifestUrl[256], binaryUrl[256];
+  if (!deriveOtaUrl(INGEST_URL, "/v1/firmware/manifest", manifestUrl, sizeof(manifestUrl)) ||
+      !deriveOtaUrl(INGEST_URL, "/v1/firmware/binary", binaryUrl, sizeof(binaryUrl))) {
+    return;
+  }
+
+  WiFiClientSecure tls;
+  tls.setCACert(ROOT_CA);
+  tls.setHandshakeTimeout(10);
+  HTTPClient http;
+  http.setConnectTimeout(5000);
+  http.setTimeout(8000);
+  if (!http.begin(tls, manifestUrl)) return;
+  http.addHeader("Authorization", String("Bearer ") + INGEST_TOKEN);
+  int status = http.GET();
+  String body = (status == 200) ? http.getString() : "";
+  http.end();
+  if (status != 200 || !body.length()) return;
+
+  JsonDocument mf;
+  if (deserializeJson(mf, body)) return;
+  String remoteVer = mf["version"] | "";
+  String expectedSha = mf["sha256"] | "";
+  expectedSha.toLowerCase();
+  uint32_t fwSize = mf["size"] | 0;
+  uint32_t maxSpace = static_cast<uint32_t>(Update.maxSketchSpace());
+  if (!shouldApplyOta(FIRMWARE_VERSION, remoteVer.c_str(), expectedSha.c_str(), fwSize, maxSpace)) return;
+
+  Serial.printf("OTA_START version=%s size=%lu\n", remoteVer.c_str(), (unsigned long)fwSize);
+  if (client->isConnected()) {
+    cmdChar = nullptr;
+    client->disconnect();
+  }
+
+  WiFiClientSecure dlTls;
+  dlTls.setCACert(ROOT_CA);
+  dlTls.setHandshakeTimeout(10);
+  HTTPClient dl;
+  dl.setConnectTimeout(8000);
+  dl.setTimeout(20000);
+  if (!dl.begin(dlTls, binaryUrl)) { Serial.println("OTA_BEGIN_HTTP_FAIL"); return; }
+  dl.addHeader("Authorization", String("Bearer ") + INGEST_TOKEN);
+  int dlStatus = dl.GET();
+  if (dlStatus != 200) {
+    Serial.printf("OTA_HTTP_FAIL status=%d\n", dlStatus);
+    dl.end();
+    return;
+  }
+  if (!Update.begin(fwSize, U_FLASH)) {
+    Serial.printf("OTA_UPDATE_BEGIN_FAIL err=%u\n", unsigned(Update.getError()));
+    dl.end();
+    return;
+  }
+
+  mbedtls_sha256_context shaCtx;
+  mbedtls_sha256_init(&shaCtx);
+  mbedtls_sha256_starts(&shaCtx, 0);
+
+  WiFiClient *stream = dl.getStreamPtr();
+  static uint8_t buf[2048];
+  uint32_t written = 0;
+  uint32_t lastRx = millis();
+  bool ok = true;
+  while (written < fwSize) {
+    int avail = stream->available();
+    if (avail > 0) {
+      size_t toRead = min(size_t(avail), min(sizeof(buf), size_t(fwSize - written)));
+      int n = stream->readBytes(buf, toRead);
+      if (n <= 0) { ok = false; break; }
+      if (Update.write(buf, size_t(n)) != size_t(n)) { ok = false; break; }
+      mbedtls_sha256_update(&shaCtx, buf, size_t(n));
+      written += uint32_t(n);
+      lastRx = millis();
+    } else if (!dl.connected() || (millis() - lastRx) > 15000) {
+      ok = false;
+      break;
+    } else {
+      delay(5);
+    }
+  }
+  dl.end();
+
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&shaCtx, digest);
+  mbedtls_sha256_free(&shaCtx);
+  char hexSha[65];
+  for (int i = 0; i < 32; i++) snprintf(hexSha + i * 2, 3, "%02x", digest[i]);
+  hexSha[64] = '\0';
+
+  if (!ok || written != fwSize || expectedSha != String(hexSha)) {
+    Serial.printf("OTA_VERIFY_FAIL ok=%d written=%lu/%lu sha=%s\n", ok ? 1 : 0,
+                  (unsigned long)written, (unsigned long)fwSize, hexSha);
+    Update.abort();
+    return;
+  }
+  if (!Update.end(true)) {
+    Serial.printf("OTA_END_FAIL err=%u\n", unsigned(Update.getError()));
+    Update.abort();
+    return;
+  }
+  Serial.printf("OTA_APPLIED version=%s restarting\n", remoteVer.c_str());
+  Serial.flush();
+  delay(200);
+  ESP.restart();
+}
+
 void setup() {
   Serial.begin(115200);
   preferences.begin("bookoo", false);
@@ -213,13 +332,17 @@ void setup() {
     WiFi.begin(ssid.c_str(), password.c_str());
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com", "ntp.aliyun.com");
   }
-  Serial.printf("BOOKOO_READY configured=%d capacity=%u\n", configured, unsigned(capacity));
+  Serial.printf("BOOKOO_READY ver=%s configured=%d capacity=%u\n", FIRMWARE_VERSION, configured, unsigned(capacity));
 }
 
 void loop() {
   readProvisioning();
   if (!configured) { delay(20); return; }
   uint32_t now = millis();
+  if (WiFi.status() == WL_CONNECTED && !otaMarkedValid) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    otaMarkedValid = true;
+  }
   if (WiFi.status() != WL_CONNECTED && now - lastWifi > 15000) {
     lastWifi = now;
     WiFi.reconnect();
@@ -262,6 +385,12 @@ void loop() {
   if (uint32_t(millis() - lastUpload) >= retryMs) {
     uploadSamples();
     lastUpload = millis();
+  }
+  uint32_t otaWait = otaFirstCheckDone ? OTA_INTERVAL_MS : OTA_FIRST_DELAY_MS;
+  if (uint32_t(millis() - lastOtaCheck) >= otaWait) {
+    lastOtaCheck = millis();
+    otaFirstCheckDone = true;
+    checkAndApplyOta();
   }
   delay(10);
 }
