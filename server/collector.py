@@ -458,6 +458,9 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     return
                 info, bin_path = _read_ota_release()
                 if raw_route == '/v1/firmware/manifest':
+                    fw_ver = (self.headers.get('X-Firmware-Version') or '').strip()[:64]
+                    if fw_ver:
+                        logging.info("OTA manifest check from fw=%s (staged=%s)", fw_ver, info['version'] if info else 'none')
                     self.reply(200, info or {'version': '', 'sha256': '', 'size': 0}, cache='no-store')
                     return
                 if not info or not bin_path:
