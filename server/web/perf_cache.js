@@ -141,7 +141,7 @@ const _warmedImages = new Set();
 const flowCache = new WeakMap();
 let _idbPromise = null;
 let _saveBootTimer = 0;
-let pollTimer = 0, pollDelayMs = 25000, pollAbort = null, lastPollAt = 0;
+let pollTimer = 0, pollDelayMs = 25000, pollAbort = null, lastPollAt = 0, pollStartedAt = 0;
 let syncSupported = true, busy = false, inflightMutations = 0;
 
 function brewSummarySig(b) {
@@ -453,6 +453,8 @@ function abortActivePoll() {
     try { pollAbort.abort(); } catch {}
     pollAbort = null;
   }
+  busy = false;
+  pollStartedAt = 0;
 }
 
 function beginMutation() {
@@ -542,8 +544,25 @@ function isLiveMode() {
 function schedulePoll(delayOverride) {
   clearTimeout(pollTimer);
   if (document.hidden || $('app').hidden || inflightMutations > 0) return;
+  if (busy && pollStartedAt > 0 && (Date.now() - pollStartedAt) > 28000) {
+    abortActivePoll();
+    busy = false;
+    pollStartedAt = 0;
+  }
   const delay = delayOverride != null ? delayOverride : (isLiveMode() ? 400 : pollDelayMs);
   pollTimer = setTimeout(() => syncState({wait: isLiveMode() ? 10 : 0}), delay);
+}
+
+function wakeAndSync({forceAbort = false} = {}) {
+  if (document.hidden || $('app').hidden) return;
+  const stuck = busy && pollStartedAt > 0 && (Date.now() - pollStartedAt) > 12000;
+  if (forceAbort || stuck) {
+    abortActivePoll();
+    busy = false;
+    pollStartedAt = 0;
+  }
+  clearTimeout(pollTimer);
+  syncState({wait: 0});
 }
 
 function finishInitialDeepLink() {
@@ -571,7 +590,8 @@ function applyBootstrapData(data, isFresh) {
   cachedAdvisor = data.advisor || null;
   if (typeof markBeansDirty === 'function') markBeansDirty();
   if (data.status?.versions) lastVersions = {...data.status.versions};
-  renderStatus(data.status);
+  const staleOffsetMs = isFresh ? 0 : Math.max(0, Date.now() - (data.saved_ms || 0));
+  renderStatus(data.status, staleOffsetMs);
   if (data.detail) {
     const d = normalizeDetail(data.detail);
     if (isFresh && !detailIsPending(d)) cacheDetail(d, true);
@@ -675,12 +695,22 @@ async function legacyPollStatus() {
 async function syncState({wait = 0, force = false, initial = false} = {}) {
   if (document.hidden || $('app').hidden) { schedulePoll(); return; }
   if (inflightMutations > 0 && !force) return;
-  if (busy && !force) { schedulePoll(); return; }
+  if (busy && !force) {
+    if (pollStartedAt > 0 && (Date.now() - pollStartedAt) > 28000) {
+      abortActivePoll();
+      busy = false;
+      pollStartedAt = 0;
+    } else {
+      schedulePoll();
+      return;
+    }
+  }
   abortActivePoll();
   busy = true;
   const ctrl = new AbortController();
   pollAbort = ctrl;
   const startedAt = Date.now();
+  pollStartedAt = startedAt;
   let nextDelay = null;
   try {
     if (!syncSupported) {
@@ -705,7 +735,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     try {
       res = await api(`/api/sync?${qs.toString()}`, undefined, {
         signal: ctrl.signal,
-        noStore: useWait > 0 || force,
+        noStore: true,
         timeoutMs: useWait > 0 ? (useWait * 1000 + 12000) : 25000,
       });
     } catch (err) {
@@ -771,7 +801,8 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
       }
     }
     const newest = brews.find(b => !b.practice || b.status === 'running');
-    if (brewsChanged && !initial && newest && prevTopId > 0 && newest.id > prevTopId && !dirty && !playing) {
+    const lockedDeepLink = Boolean(initial && initialBrewId);
+    if (brewsChanged && !lockedDeepLink && newest && prevTopId > 0 && newest.id > prevTopId && !dirty && !playing) {
       await selectBrew(newest.id);
       toast(newest.status === 'running' ? '正在实时记录新冲煮' : '新冲煮已入库');
     } else if (!current && visibleBrews().length) {
@@ -787,9 +818,12 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     $('network-error').hidden = false;
     nextDelay = Math.max(4000, pollDelayMs);
   } finally {
-    if (pollAbort === ctrl) pollAbort = null;
-    busy = false;
-    schedulePoll(nextDelay);
+    if (pollAbort === ctrl) {
+      pollAbort = null;
+      pollStartedAt = 0;
+      busy = false;
+      schedulePoll(nextDelay);
+    }
   }
 }
 

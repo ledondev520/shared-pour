@@ -237,6 +237,7 @@ for (const id of ['toggle-practice', 'sheet-practice-toggle']) {
 $('brew-picker-btn').addEventListener('click', () => {
   renderList(true);
   $('brew-sheet').hidden = false;
+  if (typeof wakeAndSync === 'function' && (Date.now() - lastPollAt) > 2500) wakeAndSync({forceAbort: true});
   const uncached = visibleBrews().map(b => b.id).filter(id => id !== current?.id && !detailCache.has(id)).slice(0, 6);
   if (uncached.length) prefetchBrewsBatch(uncached, api, normalizeDetail, detailIsPending);
 });
@@ -364,11 +365,11 @@ function renderActiveBeanPills(ab) {
   $('desk-bean-label').textContent = deskLabel;
 }
 
-function renderStatus(data) {
+function renderStatus(data, staleOffsetMs = 0) {
   if (!data) return;
   lastStatus = data;
   const last = data.latest;
-  const age = last ? Math.max(0, (data.now_ms - last.received_ms) / 1000) : Infinity;
+  const age = last ? Math.max(0, (data.now_ms - last.received_ms + (staleOffsetMs || 0)) / 1000) : Infinity;
   const online = age < 20;
   const isLive = Boolean(online || data.running_brew_id || data.pending_dose);
   const isPersonal = Boolean(data.space && !data.space.is_main);
@@ -1222,12 +1223,23 @@ $('like').addEventListener('click', async () => {
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('online', () => {
   if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
+  if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
+});
+window.addEventListener('pageshow', e => {
+  if (e.persisted || (Date.now() - lastPollAt) > 2500) {
+    if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
+    if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
+  }
+});
+window.addEventListener('focus', () => {
+  if ((Date.now() - lastPollAt) > 2500 && typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { pause(); abortActivePoll(); clearTimeout(pollTimer); }
   else {
     if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
-    if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
+    if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
+    else if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
     else schedulePoll();
   }
 });
