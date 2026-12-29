@@ -450,6 +450,194 @@ function syncGrindRailUI(val) {
   }
 }
 
+let _activeBeanPreset = null;
+
+function _parseRecipeNum(val) {
+  if (val == null || val === '') return null;
+  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : null;
+  const m = String(val).match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function _getSelectedParamBeanId(override) {
+  if (override !== undefined && override !== null && override !== '') return Number(override) || 0;
+  return Number($('bean-select')?.value || 0) || 0;
+}
+
+function _collectGrindHistory(beanId) {
+  const curId = typeof current !== 'undefined' && current ? Number(current.id) : 0;
+  const list = typeof brews !== 'undefined' && Array.isArray(brews) ? brews : [];
+  const beanGrinds = [];
+  const beanSeen = new Set();
+  const globalGrinds = [];
+  const globalSeen = new Set();
+  for (const b of list) {
+    const g = String(b?.grind_eval || '').trim();
+    if (!g) continue;
+    if (beanId && Number(b.bean_id) === beanId && (!curId || Number(b.id) !== curId) && !beanSeen.has(g)) {
+      beanSeen.add(g);
+      beanGrinds.push(g);
+    }
+    if (!globalSeen.has(g)) {
+      globalSeen.add(g);
+      globalGrinds.push(g);
+    }
+  }
+  const pills = (beanGrinds.length ? beanGrinds : globalGrinds).slice(0, 3);
+  const all = [];
+  const allSeen = new Set();
+  for (const g of [...beanGrinds, ...globalGrinds]) {
+    if (!allSeen.has(g)) { allSeen.add(g); all.push(g); }
+  }
+  if (beanId && typeof beanList !== 'undefined' && Array.isArray(beanList)) {
+    const found = beanList.find(b => Number(b.id) === beanId);
+    const recG = String(found?.recipe?.grind || '').trim();
+    if (recG && !allSeen.has(recG)) { allSeen.add(recG); all.push(recG); }
+  }
+  return {pills, all};
+}
+
+function _resolveBeanPreset(beanId) {
+  if (!beanId) return null;
+  const curId = typeof current !== 'undefined' && current ? Number(current.id) : 0;
+  const list = typeof brews !== 'undefined' && Array.isArray(brews) ? brews : [];
+  for (const b of list) {
+    if (Number(b?.bean_id) !== beanId) continue;
+    if (curId && Number(b.id) === curId) continue;
+    const dose_g = _parseRecipeNum(b.dose_g);
+    const temp_c = _parseRecipeNum(b.temp_c);
+    const grind_eval = String(b.grind_eval || '').trim();
+    if (dose_g != null || temp_c != null || grind_eval) {
+      return {source: 'brew', dose_g, temp_c, grind_eval};
+    }
+  }
+  const beans = typeof beanList !== 'undefined' && Array.isArray(beanList) ? beanList : [];
+  const found = beans.find(b => Number(b.id) === beanId);
+  const rec = found?.recipe;
+  if (rec && typeof rec === 'object') {
+    const dose_g = _parseRecipeNum(rec.dose_g);
+    const temp_c = _parseRecipeNum(rec.temp_c);
+    const grind_eval = String(rec.grind || '').trim();
+    if (dose_g != null || temp_c != null || grind_eval) {
+      return {source: 'recipe', dose_g, temp_c, grind_eval};
+    }
+  }
+  return null;
+}
+
+function _syncGrindRecallSelected(val) {
+  const wrap = $('grind-recall-pills');
+  if (!wrap) return;
+  const cur = String(val || '').trim();
+  wrap.querySelectorAll('.grind-recall-pill').forEach(btn => {
+    const on = Boolean(cur) && btn.dataset.grind === cur;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function syncGrindRecallUI(beanIdOverride) {
+  const beanId = _getSelectedParamBeanId(beanIdOverride);
+  const {pills, all} = _collectGrindHistory(beanId);
+  const dl = $('grind-history-list');
+  if (dl) {
+    dl.replaceChildren();
+    for (const g of all) {
+      const opt = document.createElement('option');
+      opt.value = g;
+      dl.append(opt);
+    }
+  }
+  const wrap = $('grind-recall-pills');
+  if (!wrap) return;
+  wrap.replaceChildren();
+  if (!pills.length) {
+    wrap.hidden = true;
+    return;
+  }
+  const curVal = String($('grind-eval')?.value || '').trim();
+  for (const g of pills) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'grind-recall-pill';
+    btn.dataset.grind = g;
+    btn.textContent = g;
+    const on = Boolean(curVal) && curVal === g;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.addEventListener('click', () => {
+      const inp = $('grind-eval');
+      if (!inp) return;
+      inp.value = g;
+      if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
+      syncGrindRailUI(g);
+      _syncGrindRecallSelected(g);
+      updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
+      if (typeof onQuickParamChanged === 'function') onQuickParamChanged('grind');
+    });
+    wrap.append(btn);
+  }
+  wrap.hidden = false;
+}
+
+function syncBeanPresetHintUI(beanIdOverride) {
+  const beanId = _getSelectedParamBeanId(beanIdOverride);
+  const preset = _resolveBeanPreset(beanId);
+  _activeBeanPreset = preset;
+  const beans = typeof beanList !== 'undefined' && Array.isArray(beanList) ? beanList : [];
+  const found = beanId ? beans.find(b => Number(b.id) === beanId) : null;
+  const doseEl = $('dose');
+  if (doseEl) {
+    const phDose = preset?.dose_g ?? _parseRecipeNum(found?.recipe?.dose_g);
+    doseEl.placeholder = phDose != null ? String(phDose) : '15';
+  }
+  const grindEl = $('grind-eval');
+  if (grindEl) {
+    const phGrind = preset?.grind_eval || String(found?.recipe?.grind || '').trim();
+    grindEl.placeholder = phGrind || '研磨度 / 刻度';
+  }
+  const box = $('bean-preset-hint');
+  const txt = $('bean-preset-text');
+  if (!box || !txt) return;
+  if (!preset) {
+    box.hidden = true;
+    txt.textContent = '';
+    return;
+  }
+  const parts = [];
+  if (preset.dose_g != null) parts.push(`${preset.dose_g}g`);
+  if (preset.temp_c != null) parts.push(`${preset.temp_c}°C`);
+  if (preset.grind_eval) parts.push(preset.grind_eval);
+  const prefix = preset.source === 'brew' ? '上次' : '配方';
+  txt.textContent = `${prefix} · ${parts.join(' · ')}`;
+  box.hidden = false;
+}
+
+function applyBeanPresetHint() {
+  if (!_activeBeanPreset) return;
+  if (typeof current === 'undefined' || !current || current._partial) return;
+  const p = _activeBeanPreset;
+  if (p.dose_g != null && $('dose')) $('dose').value = String(p.dose_g);
+  if (p.temp_c != null && typeof setTempWheelValue === 'function') {
+    setTempWheelValue(p.temp_c, {smooth: false, notify: false});
+  }
+  if (p.grind_eval && $('grind-eval')) {
+    $('grind-eval').value = p.grind_eval;
+    syncGrindRailUI(p.grind_eval);
+    _syncGrindRecallSelected(p.grind_eval);
+  }
+  if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
+  updateParamsFoldSummary(current);
+  if (typeof saveCurrentBrewParams === 'function') saveCurrentBrewParams(true);
+}
+
+function syncBeanParamHints(beanIdOverride) {
+  syncGrindRecallUI(beanIdOverride);
+  syncBeanPresetHintUI(beanIdOverride);
+}
+
 function initGrindRailUI() {
   const inp = $('grind-eval');
   const rail = $('grind-rail');
@@ -457,6 +645,7 @@ function initGrindRailUI() {
     inp.dataset.grindWired = '1';
     inp.addEventListener('input', () => {
       syncGrindRailUI(inp.value);
+      _syncGrindRecallSelected(inp.value);
       updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
       if (typeof onQuickParamChanged === 'function') onQuickParamChanged('grind');
     });
@@ -470,10 +659,16 @@ function initGrindRailUI() {
         inp.value = g;
         if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
         syncGrindRailUI(g);
+        _syncGrindRecallSelected(g);
         updateParamsFoldSummary(typeof current !== 'undefined' ? current : null);
         if (typeof onQuickParamChanged === 'function') onQuickParamChanged('grind');
       });
     });
+  }
+  const applyBtn = $('bean-preset-apply');
+  if (applyBtn && !applyBtn.dataset.presetWired) {
+    applyBtn.dataset.presetWired = '1';
+    applyBtn.addEventListener('click', applyBeanPresetHint);
   }
   const camBtn = $('grind-bed-photo-btn');
   const camFile = $('grind-bed-file');

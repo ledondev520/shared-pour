@@ -300,6 +300,11 @@
                 </div>
               </div>
 
+              <div id="bean-preset-hint" class="bean-preset-hint" hidden>
+                <span id="bean-preset-text" class="bean-preset-text"></span>
+                <button id="bean-preset-apply" class="bean-preset-apply" type="button">套用</button>
+              </div>
+
               <div class="params-row-2">
                 <div class="param-grind">
                   <div class="param-grind-head">
@@ -310,13 +315,15 @@
                   </div>
                   <div class="grind-row-shell">
                     <div class="grind-input-group">
-                      <input id="grind-eval" type="text" maxlength="40" placeholder="研磨度 / 刻度">
+                      <input id="grind-eval" type="text" maxlength="40" list="grind-history-list" placeholder="研磨度 / 刻度">
+                      <datalist id="grind-history-list"></datalist>
                       <input id="grind-bed-file" type="file" accept="image/*" hidden>
                       <button id="grind-bed-photo-btn" class="grind-cam-btn owner-only" type="button" aria-label="拍粉床" title="拍粉床">
                         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                         <span>拍粉床</span>
                       </button>
                     </div>
+                    <div id="grind-recall-pills" class="grind-recall-pills" role="group" aria-label="常用刻度" hidden></div>
                     <div class="grind-visual-wrap">
                       <div id="grind-rail" class="grind-rail" role="radiogroup" aria-label="研磨度">
                         <button class="grind-step-btn" type="button" data-grind="极细" aria-pressed="false">
