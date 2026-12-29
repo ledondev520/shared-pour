@@ -102,6 +102,22 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("launchCoachedTimer", coach_js)
         self.assertIn("_getTimerRecipeTimeline", timer_js)
         self.assertIn("_getTimerRecipeTimeline", ble_js)
+        # Bean metadata edit mode stays inside #weight-form and respects read-only spaces
+        self.assertIn('id="bean-meta-fields"', html)
+        for meta_id in (
+            "bean-meta-name",
+            "bean-meta-roaster",
+            "bean-meta-origin",
+            "bean-meta-variety",
+            "bean-meta-process",
+            "bean-meta-roast-level",
+            "bean-meta-notes",
+        ):
+            self.assertIn(f'id="{meta_id}"', html)
+        self.assertIn("bean-meta-edit", beans_js)
+        self.assertIn("openBeanSheet(b, 'meta')", beans_js)
+        self.assertIn("body.space-readonly .bean-meta-edit", css)
+        self.assertNotIn("body.owner-locked .bean-meta-edit", css)
 
     def test_mobile_params_cascade_hero_rhythm_and_bean_fold_guardrails(self):
         html = (WEB_DIR / "index.html").read_text("utf-8")

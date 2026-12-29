@@ -430,6 +430,272 @@ class BeanLibraryTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_delete_bean_unlinks_brews_promotes_next_active_cleans_media_and_enforces_owner_auth(self):
+        from contextlib import closing
+        from server import bean_art, cache_media
+        from server.store import Store
+
+        fake_webp = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x00" * 24
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(path, body=None, cookie=None, raw_resp=False):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            headers = {"Content-Type": "application/json", "X-Notebook": "1"}
+            if cookie:
+                headers["Cookie"] = cookie
+            c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+            r = c.getresponse()
+            data = r.read()
+            set_cookies = r.headers.get_all("Set-Cookie") or []
+            c.close()
+            return r.status, (data if raw_resp else json.loads(data)), "; ".join(sc.split(";", 1)[0] for sc in set_cookies)
+
+        try:
+            # Create personal space /s/delbar/ so we can verify owner vs visitor and cross-space isolation
+            code, _, sp_cookie = req("/api/spaces", {
+                "title": "删除测试吧台", "slug": "delbar", "passcode": "4321",
+            })
+            self.assertEqual(code, 200)
+
+            # Create 3 beans in personal space: photo-less b1, older b2, active photo+art b3
+            code, b1, _ = req("/s/delbar/api/beans", {"name": "无图测试豆", "active": False, "analyze": False}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            time.sleep(0.01)
+            code, b2, _ = req("/s/delbar/api/beans", {"name": "次新豆子", "active": False, "analyze": False}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            time.sleep(0.01)
+            code, b3, _ = req("/s/delbar/api/beans", {
+                "name": "当前在喝豆", "image_data": TINY_PNG_DATA_URL, "active": True, "analyze": False,
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+
+            # Save generated art for b3 and warm media cache
+            bean_art.save_art(self.path, b3["id"], fake_webp, "webp")
+            store = Store(self.path)
+            self.addCleanup(store.close)
+            with closing(store.connect()) as db:
+                with db:
+                    db.execute("UPDATE beans SET art_ext='webp', art_status='ready' WHERE id=?", (b3["id"],))
+            self.assertEqual(req(f"/s/delbar/api/beans/{b3['id']}/image", cookie=sp_cookie, raw_resp=True)[0], 200)
+            self.assertEqual(req(f"/s/delbar/api/beans/{b3['id']}/art", cookie=sp_cookie, raw_resp=True)[0], 200)
+            img_path = Path(self.path).parent / "beans" / f"bean-{b3['id']}.png"
+            art_path = Path(self.path).parent / "beans" / f"bean-{b3['id']}-art.webp"
+            self.assertTrue(img_path.is_file())
+            self.assertTrue(art_path.is_file())
+            self.assertTrue(cache_media.DEFAULT_MEDIA_CACHE.file_version(img_path))
+            self.assertTrue(cache_media.DEFAULT_MEDIA_CACHE.file_version(art_path))
+
+            # Create 2 brews linked to b3: one with brew comment + review, one with empty brews.bean text
+            code, br1, _ = req("/s/delbar/api/brews/manual", {
+                "source": "manual", "duration_s": 140, "final_g": 240, "dose_g": 15, "bean_id": b3["id"],
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            code, _, _ = req(f"/s/delbar/api/brews/{br1['id']}/comments", {
+                "author": "Tester", "content": "甜感很足",
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            code, br2, _ = req("/s/delbar/api/brews/manual", {
+                "source": "manual", "duration_s": 150, "final_g": 250, "dose_g": 15, "bean_id": b3["id"],
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            with closing(store.connect()) as db:
+                with db:
+                    db.execute("UPDATE brews SET bean='' WHERE id=?", (br2["id"],))
+                    db.execute(
+                        "INSERT INTO brew_reviews(brew_id, status, model, summary, updated_ms) "
+                        "VALUES (?, 'ready', 'test', 'ok', 1)",
+                        (br1["id"],),
+                    )
+
+            # Create a bean on main bar to test cross-space 404
+            code, main_bean, _ = req("/api/beans", {"name": "主吧台豆", "active": True, "analyze": False})
+            self.assertEqual(code, 200)
+
+            # Visitor without owner cookie on personal space gets 403
+            self.assertEqual(req(f"/s/delbar/api/beans/{b3['id']}/delete", {})[0], 403)
+            # Cross-space bean ID and missing ID return 404
+            self.assertEqual(req(f"/s/delbar/api/beans/{main_bean['id']}/delete", {}, cookie=sp_cookie)[0], 404)
+            self.assertEqual(req(f"/api/beans/{b3['id']}/delete", {})[0], 404)
+            self.assertEqual(req("/s/delbar/api/beans/99999/delete", {}, cookie=sp_cookie)[0], 404)
+
+            # Owner deletes active bean b3 -> promotes most recently updated remaining bean (b2)
+            code, del_res, _ = req(f"/s/delbar/api/beans/{b3['id']}/delete", {}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertTrue(del_res["ok"])
+            self.assertEqual(del_res["id"], b3["id"])
+            self.assertIn("_versions", del_res)
+            self.assertEqual(del_res["active_bean"]["id"], b2["id"])
+            self.assertTrue(del_res["active_bean"]["active"])
+
+            # Deleted bean is removed from GET /api/beans and media files + cache are cleaned up
+            code, remaining, _ = req("/s/delbar/api/beans", cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertEqual({x["id"] for x in remaining}, {b1["id"], b2["id"]})
+            self.assertFalse(img_path.exists())
+            self.assertFalse(art_path.exists())
+            self.assertEqual(req(f"/s/delbar/api/beans/{b3['id']}/image", cookie=sp_cookie, raw_resp=True)[0], 404)
+            self.assertEqual(req(f"/s/delbar/api/beans/{b3['id']}/art", cookie=sp_cookie, raw_resp=True)[0], 404)
+            self.assertEqual(cache_media.DEFAULT_MEDIA_CACHE.file_version(img_path), "")
+            self.assertEqual(cache_media.DEFAULT_MEDIA_CACHE.file_version(art_path), "")
+
+            # Historical brews, comments, and reviews remain intact with bean_id=None and readable bean name
+            code, d1, _ = req(f"/s/delbar/api/brews/{br1['id']}", cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertIsNone(d1["bean_id"])
+            self.assertEqual(d1["bean"], "当前在喝豆")
+            self.assertEqual(len(d1["comments"]), 1)
+            self.assertEqual(d1["comments"][0]["content"], "甜感很足")
+            self.assertIsNotNone(d1["ai_review"])
+            self.assertEqual(d1["ai_review"]["summary"], "ok")
+            code, d2, _ = req(f"/s/delbar/api/brews/{br2['id']}", cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertIsNone(d2["bean_id"])
+            self.assertEqual(d2["bean"], "当前在喝豆")
+
+            # Owner can also delete photo-less bean b1 and last remaining bean b2
+            code, del_b1, _ = req(f"/s/delbar/api/beans/{b1['id']}/delete", {}, cookie=sp_cookie)
+            self.assertEqual((code, del_b1["active_bean"]["id"]), (200, b2["id"]))
+            code, del_b2, _ = req(f"/s/delbar/api/beans/{b2['id']}/delete", {}, cookie=sp_cookie)
+            self.assertEqual((code, del_b2["active_bean"]), (200, None))
+            self.assertEqual(req("/s/delbar/api/beans", cookie=sp_cookie)[1], [])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_update_bean_metadata_saves_all_fields_and_propagates_rename_to_brews(self):
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(path, body=None):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            c.request(
+                "GET" if body is None else "POST",
+                path,
+                None if body is None else json.dumps(body),
+                {"Content-Type": "application/json", "X-Notebook": "1"},
+            )
+            r = c.getresponse()
+            data = json.loads(r.read())
+            c.close()
+            return r.status, data
+
+        try:
+            code, bean = req("/api/beans", {"name": "识别错误豆名", "active": True, "analyze": False})
+            self.assertEqual(code, 200)
+            code, brew = req("/api/brews/manual", {
+                "source": "manual", "duration_s": 140, "final_g": 240,
+                "dose_g": 15, "temp_c": 92, "bean_id": bean["id"],
+            })
+            self.assertEqual(code, 200)
+            self.assertEqual(brew["bean"], "识别错误豆名")
+
+            meta_payload = {
+                "name": "巴拿马 · 翡翠庄园绿标瑰夏",
+                "roaster": "冶光",
+                "origin": "巴拿马 波奎特",
+                "variety": "瑰夏",
+                "process": "水洗",
+                "roast_level": "浅烘",
+                "notes": "茉莉花 · 佛手柑 · 白桃",
+            }
+            code, updated = req(f"/api/beans/{bean['id']}", meta_payload)
+            self.assertEqual(code, 200)
+            for field, expected in meta_payload.items():
+                self.assertEqual(updated[field], expected)
+
+            code, fetched = req(f"/api/beans/{bean['id']}")
+            self.assertEqual(code, 200)
+            for field, expected in meta_payload.items():
+                self.assertEqual(fetched[field], expected)
+
+            code, brew_after = req(f"/api/brews/{brew['id']}")
+            self.assertEqual(code, 200)
+            self.assertEqual(brew_after["bean"], meta_payload["name"])
+            self.assertEqual(brew_after["bean_card"]["roaster"], meta_payload["roaster"])
+            self.assertEqual(brew_after["bean_card"]["notes"], meta_payload["notes"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_inflight_analyzer_and_illustrator_exit_cleanly_when_bean_deleted(self):
+        from contextlib import closing
+        from server import beans
+        from server.bean_art import BeanIllustrator
+        from server.store import Store
+
+        fake_webp = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x00" * 24
+        store = Store(self.path)
+        self.addCleanup(store.close)
+        with closing(store.connect()) as db:
+            b_ocr, _ = beans.create_bean(db, self.path, {"name": "识卡中被删", "image_data": TINY_PNG_DATA_URL})
+            b_art, _ = beans.create_bean(db, self.path, {"name": "绘图中被删", "image_data": TINY_PNG_DATA_URL})
+
+        ocr_entered = threading.Event()
+        ocr_release = threading.Event()
+
+        def slow_ocr(api_key, bean, image_bytes=None, image_mime=None, model="", effort=""):
+            ocr_entered.set()
+            ocr_release.wait(timeout=3)
+            return {
+                "name": "不应该写回", "roaster": "", "origin": "", "variety": "", "process": "",
+                "roast_level": "", "roast_date": "", "flavor_notes": "", "weight_g": 0,
+                "recipe": {
+                    "dose_g": 15, "water_g": 240, "ratio": "1:16", "temp_c": "92°C",
+                    "grind": "中细", "target_time": "2:20", "steps": ["注水"], "tip": "无",
+                },
+            }
+
+        art_entered = threading.Event()
+        art_release = threading.Event()
+
+        def slow_brief(api_key, bean, image_bytes=None, image_mime=None, **kwargs):
+            return {
+                "confirmed_flavors": "柑橘 · 蜂蜜",
+                "art_summary": "柑橘水彩",
+                "image_prompt": "Warm botanical watercolor illustration of citrus, no text.",
+            }
+
+        def slow_draw(api_key, prompt, **kwargs):
+            art_entered.set()
+            art_release.wait(timeout=3)
+            return fake_webp, "webp"
+
+        analyzer = BeanAnalyzer(store, api_key="sk-test-key", caller=slow_ocr)
+        illustrator = BeanIllustrator(store, api_key="sk-test-key", brief_caller=slow_brief, draw_caller=slow_draw)
+
+        t_ocr = threading.Thread(target=analyzer._run, args=(b_ocr["id"],))
+        t_art = threading.Thread(target=illustrator._run, args=(b_art["id"],))
+        t_ocr.start()
+        t_art.start()
+        self.assertTrue(ocr_entered.wait(timeout=3))
+        self.assertTrue(art_entered.wait(timeout=3))
+
+        # Delete both beans while AI jobs are in-flight
+        with closing(store.connect()) as db:
+            beans.delete_bean(db, self.path, b_ocr["id"], space_id=0)
+            beans.delete_bean(db, self.path, b_art["id"], space_id=0)
+
+        ocr_release.set()
+        art_release.set()
+        t_ocr.join(timeout=3)
+        t_art.join(timeout=3)
+        self.assertFalse(t_ocr.is_alive())
+        self.assertFalse(t_art.is_alive())
+
+        # Neither bean exists and no orphaned image or art files remain on disk
+        with closing(store.connect()) as db:
+            self.assertEqual(beans.list_beans(db, db_path=self.path), [])
+        beans_dir = Path(self.path).parent / "beans"
+        for bid in (b_ocr["id"], b_art["id"]):
+            for suffix in ("", "-art"):
+                for ext in ("jpg", "png", "webp"):
+                    self.assertFalse((beans_dir / f"bean-{bid}{suffix}.{ext}").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

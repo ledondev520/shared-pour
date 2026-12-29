@@ -254,7 +254,10 @@ class BeanIllustrator:
         stage = "brief"
         try:
             with closing(self.store.connect()) as db:
-                bean = beans.get_bean(db, bean_id)
+                try:
+                    bean = beans.get_bean(db, bean_id)
+                except LookupError:
+                    return
                 img_bytes, img_mime = None, None
                 if bean["has_image"]:
                     img_bytes, img_mime = beans.read_image(db, self.store.path, bean_id)
@@ -309,17 +312,22 @@ class BeanIllustrator:
                         })
                 except Exception as qae:
                     logging.warning("Bean art QA skipped for bean %d: %s", bean_id, qae)
+            with closing(self.store.connect()) as db:
+                if not db.execute("SELECT 1 FROM beans WHERE id=?", (bean_id,)).fetchone():
+                    return
             raw_art, ext = beans.optimize_image_bytes(raw_art, ext, target_ext="webp", max_side=1024, quality=82)
-            save_art(self.store.path, bean_id, raw_art, ext)
             now = time.time_ns() // 1_000_000
             confirmed = beans._clean_flavors(brief.get("confirmed_flavors", ""))
             summary = str(brief.get("art_summary", "")).strip()[:120]
             with closing(self.store.connect()) as db:
-                cur = db.execute("SELECT notes FROM beans WHERE id=?", (bean_id,)).fetchone()
-                if not cur:
-                    return
-                final_notes = cur["notes"] or confirmed
-                with db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = db.execute("SELECT notes FROM beans WHERE id=?", (bean_id,)).fetchone()
+                    if not cur:
+                        db.rollback()
+                        return
+                    save_art(self.store.path, bean_id, raw_art, ext)
+                    final_notes = cur["notes"] or confirmed
                     db.execute(
                         """UPDATE beans
                            SET art_ext=?, art_status='ready', art_error='', art_summary=?,
@@ -327,6 +335,10 @@ class BeanIllustrator:
                            WHERE id=?""",
                         (ext, summary, final_notes, now, bean_id),
                     )
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
             if hasattr(self.store, "bump"):
                 self.store.bump()
             for item in deferred_usage:
@@ -341,11 +353,11 @@ class BeanIllustrator:
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
-                    db.execute(
+                    cur_err = db.execute(
                         "UPDATE beans SET art_status='error', art_error=?, updated_ms=? WHERE id=?",
                         (str(e)[:240], now, bean_id),
                     )
-            if hasattr(self.store, "bump"):
+            if cur_err.rowcount and hasattr(self.store, "bump"):
                 self.store.bump()
             usage_ledger.record_usage(
                 self.store,

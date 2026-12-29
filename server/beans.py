@@ -27,6 +27,7 @@ RE_BEAN_ID = re.compile(r"/api/beans/([1-9][0-9]*)\Z")
 RE_BEAN_ACTIVATE = re.compile(r"/api/beans/([1-9][0-9]*)/activate\Z")
 RE_BEAN_ANALYZE = re.compile(r"/api/beans/([1-9][0-9]*)/analyze\Z")
 RE_BEAN_ILLUSTRATE = re.compile(r"/api/beans/([1-9][0-9]*)/illustrate\Z")
+RE_BEAN_DELETE = re.compile(r"/api/beans/([1-9][0-9]*)/delete\Z")
 
 BEAN_SYSTEM_PROMPT = """你是一位经验丰富的精品手冲咖啡师。用户会拍一张咖啡豆卡片、豆袋正面或背面信息图给你。
 请先准确识别图片上的真实信息，再结合这支豆子的产区、处理法与烘焙度，给出一套新手也能直接照着冲的 V60 手冲起始配方。
@@ -177,6 +178,21 @@ def save_image(db_path: str, bean_id: int, raw: bytes, ext: str) -> None:
     tmp.write_bytes(raw)
     os.replace(tmp, target)
     cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(target)
+
+
+def remove_bean_media(db_path: str, bean_id: int) -> None:
+    """Remove stored card photos and generated illustrations for a bean and invalidate cache."""
+    if not db_path:
+        return
+    d = Path(db_path).parent / "beans"
+    if not d.is_dir():
+        return
+    bid = int(bean_id)
+    for suffix in ("", "-art"):
+        for ext in ("jpg", "png", "webp"):
+            p = d / f"bean-{bid}{suffix}.{ext}"
+            p.unlink(missing_ok=True)
+            cache_media.DEFAULT_MEDIA_CACHE.invalidate_file(p)
 
 
 def resolve_image_path(db, db_path: str, bean_id: int, *, space_id: int | None = None) -> tuple[Path, str]:
@@ -484,6 +500,35 @@ def activate_bean(db, bean_id: int, db_path: str | None = None, *, space_id: int
     return get_bean(db, bean_id, db_path=db_path, space_id=sid)
 
 
+def delete_bean(db, db_path: str, bean_id: int, *, space_id: int = 0) -> dict | None:
+    """Hard-delete a bean, unlink historical brews while preserving bean text, promote next active bean, and remove media."""
+    sid = int(space_id)
+    bid = int(bean_id)
+    existing = db.execute("SELECT id, name, active FROM beans WHERE id=? AND space_id=?", (bid, sid)).fetchone()
+    if not existing:
+        raise LookupError("bean not found")
+    bean_name = existing["name"] or ""
+    was_active = bool(existing["active"])
+    with db:
+        db.execute(
+            """UPDATE brews
+               SET bean = CASE WHEN COALESCE(TRIM(bean), '') = '' THEN ? ELSE bean END,
+                   bean_id = NULL
+               WHERE bean_id=? AND space_id=?""",
+            (bean_name, bid, sid),
+        )
+        db.execute("DELETE FROM beans WHERE id=? AND space_id=?", (bid, sid))
+        if was_active:
+            nxt = db.execute(
+                "SELECT id FROM beans WHERE space_id=? ORDER BY updated_ms DESC, id DESC LIMIT 1",
+                (sid,),
+            ).fetchone()
+            if nxt:
+                db.execute("UPDATE beans SET active=1 WHERE id=? AND space_id=?", (int(nxt["id"]), sid))
+    remove_bean_media(db_path, bid)
+    return get_active_bean(db, db_path=db_path, space_id=sid)
+
+
 def call_openai_bean_analysis(
     api_key: str,
     bean: dict,
@@ -620,7 +665,10 @@ class BeanAnalyzer:
         u_box: dict = {}
         try:
             with closing(self.store.connect()) as db:
-                bean = get_bean(db, bean_id)
+                try:
+                    bean = get_bean(db, bean_id)
+                except LookupError:
+                    return
                 img_bytes, img_mime = None, None
                 if bean["has_image"]:
                     img_bytes, img_mime = read_image(db, self.store.path, bean_id)
@@ -634,11 +682,11 @@ class BeanAnalyzer:
                         now = time.time_ns() // 1_000_000
                         with closing(self.store.connect()) as db:
                             with db:
-                                db.execute(
+                                cur_tri = db.execute(
                                     "UPDATE beans SET ai_status='error', ai_error=?, card_hint=?, updated_ms=? WHERE id=?",
                                     ("这张图不像咖啡豆卡或豆袋，请点换图重拍豆卡", "非豆卡图片，已跳过识卡", now, bean_id),
                                 )
-                        if hasattr(self.store, "bump"):
+                        if cur_tri.rowcount and hasattr(self.store, "bump"):
                             self.store.bump()
                         return
                     if tri.get("is_blurry"):
@@ -664,6 +712,7 @@ class BeanAnalyzer:
                 db.execute("BEGIN IMMEDIATE")
                 cur = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
                 if not cur:
+                    db.rollback()
                     return
                 # Keep user-typed values if already filled; replace placeholder name.
                 new_name = parsed.get("name", "").strip() or ("" if cur["name"] == "正在识别豆卡..." else cur["name"]) or f"豆子 #{bean_id}"
@@ -728,11 +777,11 @@ class BeanAnalyzer:
             now = time.time_ns() // 1_000_000
             with closing(self.store.connect()) as db:
                 with db:
-                    db.execute(
+                    cur_err = db.execute(
                         "UPDATE beans SET ai_status='error', ai_error=?, updated_ms=? WHERE id=?",
                         (str(e)[:240], now, bean_id),
                     )
-            if hasattr(self.store, "bump"):
+            if cur_err.rowcount and hasattr(self.store, "bump"):
                 self.store.bump()
             usage_ledger.record_usage(
                 self.store, feature="bean_ocr", model=self.model, effort=self.effort,
@@ -828,5 +877,17 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
             res = get_bean(db, bean_id, db_path=store.path, space_id=sid)
             res["_versions"] = store.current_versions(db, space_id=sid)
         return res
+
+    m = RE_BEAN_DELETE.fullmatch(route)
+    if m:
+        spaces.require_owner(sid, is_owner, "仅吧主可以删除豆子")
+        bean_id = int(m.group(1))
+        with closing(store.connect()) as db:
+            active_bean = delete_bean(db, store.path, bean_id, space_id=sid)
+        store.bump()
+        schedule_advisor(space_id=sid)
+        with closing(store.connect()) as db:
+            vers = store.current_versions(db, space_id=sid)
+        return {"ok": True, "id": bean_id, "active_bean": active_bean, "_versions": vers}
 
     return None

@@ -150,6 +150,16 @@ def create_manual_brew(db, body: dict, *, space_id: int = 0) -> int:
     final_g = _clean_float(body.get("final_g"), "总注水量", 30.0, 2000.0, allow_none=False)
     dose_g = _clean_float(body.get("dose_g"), "粉量", 1.0, 200.0, allow_none=True)
     temp_c = _clean_float(body.get("temp_c"), "水温", 50.0, 100.0, allow_none=True)
+    raw_grind = body.get("grind_eval")
+    if raw_grind is None:
+        grind_eval = ""
+    elif not isinstance(raw_grind, str):
+        raise ValueError("研磨度格式不正确")
+    else:
+        grind_eval = raw_grind.strip()
+        if len(grind_eval) > 40:
+            raise ValueError("研磨度不能超过 40 个字符")
+    grind_source = "manual" if grind_eval else ""
     notes = str(body.get("notes") or "").strip()[:2000]
     bean_name = str(body.get("bean") or "").strip()[:100]
     bean_id = body.get("bean_id")
@@ -186,11 +196,13 @@ def create_manual_brew(db, body: dict, *, space_id: int = 0) -> int:
             """INSERT INTO brews(
                 device_id, started_ms, last_received_ms, duration_ms, final_cg,
                 status, partial, has_gap, liked, notes, bean, dose_g, temp_c,
+                grind_eval, grind_source,
                 trimmed, bean_id, space_id, source, manual_points_json
-            ) VALUES (?, ?, ?, ?, ?, 'finished', 0, 0, 0, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, 'finished', 0, 0, 0, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
             (
                 dev_id, started_ms, now_ms, dur_ms, final_cg,
-                notes, bean_name, dose_g, temp_c, bean_id, int(space_id), source, pts_json,
+                notes, bean_name, dose_g, temp_c, grind_eval, grind_source,
+                bean_id, int(space_id), source, pts_json,
             ),
         )
         brew_id = int(cur.lastrowid)
