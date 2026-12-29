@@ -110,9 +110,20 @@ def initialize(db) -> None:
             ua_short TEXT NOT NULL DEFAULT '',
             ip_hash TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS ux_events (
+            id INTEGER PRIMARY KEY,
+            ts_ms INTEGER NOT NULL,
+            space_id INTEGER NOT NULL DEFAULT 0,
+            event TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            ua_short TEXT NOT NULL DEFAULT '',
+            client_hash TEXT NOT NULL DEFAULT ''
+        );
         CREATE INDEX IF NOT EXISTS idx_spaces_owner_cid ON spaces(owner_client_id) WHERE owner_client_id != '';
         CREATE INDEX IF NOT EXISTS idx_space_rate_ip ON space_create_rate(ip_hash, created_ms);
         CREATE INDEX IF NOT EXISTS idx_client_errors_ts ON client_errors(ts_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_ux_events_ts ON ux_events(ts_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_ux_events_space ON ux_events(space_id, ts_ms DESC);
     """)
     db.execute(
         """INSERT OR IGNORE INTO spaces(id, slug, title, subtitle, owner_name, owner_hash, owner_client_id, daily_ai_limit, created_ms, updated_ms)
@@ -456,6 +467,44 @@ def record_client_error(db, space_id: int, body: dict, *, ua: str = "", ip_raw: 
             "DELETE FROM client_errors WHERE id NOT IN (SELECT id FROM client_errors ORDER BY id DESC LIMIT 500)"
         )
     return {"space_id": int(space_id), "kind": kind, "message": message, "source": source, "path": path, "ua": ua_short}
+
+
+ALLOWED_UX_EVENTS = frozenset({
+    "page_open", "bar_claim_open", "bar_claim_ok", "bar_claim_err",
+    "timer_open", "brew_save", "bean_scan_open", "bean_scan_ok",
+    "share_open", "share_send", "share_save", "share_copy",
+    "role_switch", "tasting_submit", "blind_reveal",
+})
+
+
+def record_ux_event(db, space_id: int, body: dict, *, ua: str = "", client_id: str = "", ip_raw: str = "") -> dict | None:
+    """Persist a zero-PII product funnel telemetry event (rate-limited, capped at 3000 rows)."""
+    if not isinstance(body, dict):
+        raise ValueError("invalid event payload")
+    event = re.sub(r"[^a-z0-9_-]", "", str(body.get("event") or "").lower())[:32]
+    if event not in ALLOWED_UX_EVENTS:
+        return None
+    detail = re.sub(r"\s+", " ", str(body.get("detail") or "")).strip()[:80]
+    ua_short = _short_ua(ua)
+    seed = (client_id or ip_raw or "anon")[:64]
+    client_hash = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+    now = time.time_ns() // 1_000_000
+    recent = db.execute(
+        "SELECT count(*) FROM ux_events WHERE client_hash=? AND ts_ms>=?",
+        (client_hash, now - 60_000),
+    ).fetchone()[0]
+    if recent >= 60:
+        return None
+    with db:
+        db.execute(
+            """INSERT INTO ux_events(ts_ms, space_id, event, detail, ua_short, client_hash)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (now, int(space_id), event, detail, ua_short, client_hash),
+        )
+        db.execute(
+            "DELETE FROM ux_events WHERE id NOT IN (SELECT id FROM ux_events ORDER BY id DESC LIMIT 3000)"
+        )
+    return {"space_id": int(space_id), "event": event, "detail": detail, "ua": ua_short}
 
 
 def handle_space_post(

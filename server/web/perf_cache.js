@@ -857,6 +857,27 @@ function reportClientError(kind, message, source = '') {
   } catch {}
 }
 
+let _uxEventSent = 0;
+let _pageOpenTracked = false;
+function trackUxEvent(event, detail = '') {
+  try {
+    if (_uxEventSent >= 40) return;
+    const ev = String(event || '').trim().toLowerCase().slice(0, 32);
+    if (!ev) return;
+    if (ev === 'page_open') {
+      if (_pageOpenTracked) return;
+      _pageOpenTracked = true;
+    }
+    _uxEventSent++;
+    fetch('./api/event', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Notebook': '1'},
+      body: JSON.stringify({event: ev, detail: String(detail || '').slice(0, 80)}),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('error', ev => {
     const src = ev.filename ? `${String(ev.filename).split('/').pop()}:${ev.lineno || 0}` : '';

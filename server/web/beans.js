@@ -152,6 +152,7 @@ function upsertBeanLocal(bean) {
 }
 
 $('bean-scan-btn').addEventListener('click', () => {
+  if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_open', 'toolbar');
   uploadTargetBeanId = null;
   $('bean-file').value = '';
   $('bean-file').click();
@@ -173,6 +174,7 @@ $('bean-file').addEventListener('change', async () => {
       toast('已更新豆卡，AI 正在重新识别...');
     } else {
       saved = await api('/api/beans', {image_data: dataUrl, active: true});
+      if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_ok', 'new_bean');
       toast('豆卡已上传，AI 正在识卡并生成配方...');
     }
     if (saved && saved.id) upsertBeanLocal(saved);

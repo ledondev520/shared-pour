@@ -105,6 +105,11 @@ function applySpaceStatus(status) {
   }
 
   const strip = $('space-strip');
+  if (typeof trackUxEvent === 'function' && sp) {
+    const roleKind = sp.is_main ? 'main' : (sp.is_owner ? 'personal_owner' : 'personal_guest');
+    const brewCnt = Number(status.stats?.total || 0);
+    trackUxEvent('page_open', `${roleKind}:${brewCnt > 0 ? 'active' : 'empty'}`);
+  }
   if (strip) {
     strip.hidden = !isPersonal;
     if (isPersonal) {
@@ -187,6 +192,7 @@ function _updateSlugPreview() {
 function openSpaceClaimSheet() {
   const bd = $('space-claim-backdrop');
   if (!bd) return;
+  if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_open', currentSpace?.slug || 'main');
   _slugManualTouched = Boolean($('sp-slug')?.value.trim());
   if ($('sp-claim-error')) $('sp-claim-error').textContent = '';
   _updateSlugPreview();
@@ -267,6 +273,7 @@ async function _submitClaimSpace(e) {
   if (errEl) errEl.textContent = '';
   if (slugInp && slug && slug !== rawSlug) slugInp.value = slug;
   if (!_SLUG_VALID_RE.test(slug)) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'invalid_slug_client');
     if (errEl) errEl.textContent = '专属网址需填 3–24 位小写字母、数字或连字符（例如 vivibar）';
     slugInp?.focus();
     return;
@@ -274,10 +281,12 @@ async function _submitClaimSpace(e) {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/spaces', {title, slug, passcode, subtitle});
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_ok', `len:${slug.length}`);
     toast('专属吧台已建好，正在进入...');
     closeSpaceClaimSheet();
     location.href = res.url || `./s/${res.space.slug}/`;
   } catch (err) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', String(err?.message || 'server_err').slice(0, 60));
     if (errEl) errEl.textContent = err.message || '认领失败，请检查填写信息';
   } finally {
     if (btn) btn.disabled = false;

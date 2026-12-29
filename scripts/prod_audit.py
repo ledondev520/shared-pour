@@ -50,7 +50,7 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
         )
     ]
 
-    tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     client_errors = []
     if "client_errors" in tables:
         client_errors = [
@@ -59,8 +59,36 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
                 "SELECT ts_ms, space_id, kind, ua_short, path, message, source "
                 "FROM client_errors WHERE ts_ms >= ? ORDER BY id DESC LIMIT 50",
                 (cutoff_ms,),
-            )
+            ).fetchall()
         ]
+
+    ux_funnel = []
+    personal_bar_sessions = []
+    if "ux_events" in tables:
+        ux_funnel = [
+            dict(r)
+            for r in cur.execute(
+                "SELECT (space_id = 0) AS is_main, event, detail, "
+                "count(*) AS hits, count(DISTINCT client_hash) AS unique_sessions "
+                "FROM ux_events WHERE ts_ms >= ? "
+                "GROUP BY (space_id = 0), event, detail "
+                "ORDER BY hits DESC LIMIT 60",
+                (cutoff_ms,),
+            ).fetchall()
+        ]
+        rows = cur.execute(
+            "SELECT space_id, client_hash, ua_short, event, detail, ts_ms "
+            "FROM ux_events WHERE space_id > 0 AND ts_ms >= ? ORDER BY ts_ms ASC LIMIT 200",
+            (cutoff_ms,),
+        ).fetchall()
+        by_sess = {}
+        for r in rows:
+            key = f"s{r['space_id']}:{r['client_hash']}"
+            entry = by_sess.setdefault(key, {"space_id": r["space_id"], "ua": r["ua_short"], "steps": []})
+            step = f"{r['event']}({r['detail']})" if r["detail"] else r["event"]
+            if len(entry["steps"]) < 20:
+                entry["steps"].append(step)
+        personal_bar_sessions = list(by_sess.values())[:25]
 
     conn.close()
     return {
@@ -70,6 +98,8 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
         "ai_usage_by_day": ai_by_day,
         "ai_errors": ai_errors,
         "client_errors": client_errors,
+        "ux_funnel": ux_funnel,
+        "personal_bar_sessions": personal_bar_sessions,
     }
 
 

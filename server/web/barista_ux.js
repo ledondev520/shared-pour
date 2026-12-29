@@ -584,8 +584,8 @@ function initBaristaUx() {
       $('dose')?.focus({preventScroll: true});
     });
   }
-  $('role-tab-barista')?.addEventListener('click', () => applyBrewRole('barista', true));
-  $('role-tab-taster')?.addEventListener('click', () => applyBrewRole('taster', true));
+  $('role-tab-barista')?.addEventListener('click', () => { applyBrewRole('barista', true); if (typeof trackUxEvent === 'function') trackUxEvent('role_switch', 'barista'); });
+  $('role-tab-taster')?.addEventListener('click', () => { applyBrewRole('taster', true); if (typeof trackUxEvent === 'function') trackUxEvent('role_switch', 'taster'); });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#tasting') {
       applyBrewRole('taster', false);

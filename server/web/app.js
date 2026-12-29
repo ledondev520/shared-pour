@@ -600,7 +600,7 @@ function appendCommentBody(box, c, replyCount = 0) {
   }
   meta.append(authorWrap, rightMeta);
   box.append(meta);
-  if (c.sensory && typeof appendCommentSensory === 'function') appendCommentSensory(box, c.sensory);
+  if (c.sensory && typeof appendCommentSensory === 'function') appendCommentSensory(box, c.sensory, c);
   if (c.content) box.append(element('p', 'comment-body', c.content));
   renderCommentMedia(box, c);
 }
@@ -750,8 +750,10 @@ async function postOptimisticComment({parentId = null, content, photo, sensory =
   current.comments = [...prevComments, optimistic];
   current.comment_count = current.comments.length;
   brews = brews.map(b => b.id === id ? {...b, comment_count: current.comment_count} : b);
+  if (sensory && typeof renderBrewSensorySummary === 'function') renderBrewSensorySummary(current.sensory_summary);
   lastCommentsSig = ''; renderComments(current.comments); renderList();
   if (typeof syncGrindBedState === 'function') syncGrindBedState(current);
+  if (typeof trackUxEvent === 'function') trackUxEvent('tasting_submit', [sensory ? 'sensory' : '', photo ? 'photo' : '', content ? 'text' : ''].filter(Boolean).join('+'));
   btn.disabled = true;
   beginMutation();
   let resumeDelay;

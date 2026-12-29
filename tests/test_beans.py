@@ -303,6 +303,22 @@ class BeanLibraryTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["kind"], "share_fail")
             self.assertEqual(rows[0]["ua_short"], "iOS-Safari")
+
+            # Verify zero-PII funnel event tracking endpoint
+            c2 = http.client.HTTPConnection(*server.server_address, timeout=3)
+            c2.request(
+                "POST",
+                "/api/event",
+                json.dumps({"event": "page_open", "detail": "personal_owner:empty"}),
+                {"Content-Type": "application/json", "X-Notebook": "1", "User-Agent": "Mozilla/5.0 (iPhone) MicroMessenger/8.0"},
+            )
+            r2 = c2.getresponse()
+            body2 = json.loads(r2.read())
+            c2.close()
+            self.assertEqual((r2.status, body2.get("ok")), (200, True))
+            with closing(store.connect()) as db:
+                evs = [dict(x) for x in db.execute("SELECT event, detail, ua_short FROM ux_events")]
+            self.assertEqual(evs, [{"event": "page_open", "detail": "personal_owner:empty", "ua_short": "iOS-WeChat"}])
         finally:
             server.shutdown()
             server.server_close()

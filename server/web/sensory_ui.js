@@ -61,6 +61,31 @@ const _sensDraft = {radar: {}, colors: [], notes: [], activeColor: ''};
 let _brewBgSummary = null;
 let _brewBgFocusIdx = null;
 let _composerBgSyncFn = null;
+const _revealedBlindBrews = new Set();
+
+function _hasMySensoryOnBrew(brew) {
+  if (!brew || !Array.isArray(brew.comments)) return false;
+  return brew.comments.some(c => {
+    const mine = Boolean(c && (c.is_mine || (typeof myCommentIds !== 'undefined' && myCommentIds.has(c.id))));
+    return mine && c.sensory && typeof c.sensory === 'object';
+  });
+}
+
+function isCurrentBrewBlind() {
+  if (typeof current === 'undefined' || !current || !current.id) return false;
+  if (_revealedBlindBrews.has(current.id)) return false;
+  const sum = current.sensory_summary;
+  if (!sum || !sum.count) return false;
+  return !_hasMySensoryOnBrew(current);
+}
+
+function revealCurrentBrewBlind() {
+  if (typeof current === 'undefined' || !current || !current.id) return;
+  _revealedBlindBrews.add(current.id);
+  if (typeof trackUxEvent === 'function') trackUxEvent('blind_reveal', `brew:${current.id}`);
+  renderBrewSensorySummary(current.sensory_summary);
+  if (typeof renderComments === 'function') renderComments(current.comments, true);
+}
 
 function _svgEl(tag, attrs = {}) {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -576,12 +601,25 @@ function _renderSensoryComposer() {
   host.style.setProperty('--sc-accent', accentHex);
 
   const head = element('div', 'sc-head');
-  head.append(element('span', 'sc-title', '你喝到什么颜色？'));
+  const titleWrap = element('div', 'sc-head-left');
+  titleWrap.append(element('span', 'sc-title', '你喝到什么颜色？'));
+  const headActs = element('div', 'sc-head-actions');
   const clr = element('button', 'sc-clear-btn', '清空');
   clr.type = 'button';
   clr.hidden = !getDraftSensory();
   clr.addEventListener('click', resetSensoryComposer);
-  head.append(clr);
+
+  const saveBtn = element('button', 'sc-save-btn', '保存评分');
+  saveBtn.type = 'button';
+  saveBtn.hidden = !getDraftSensory();
+  saveBtn.addEventListener('click', () => {
+    const form = $('comment-form');
+    if (!form) return;
+    if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    else form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  });
+  headActs.append(clr, saveBtn);
+  head.append(titleWrap, headActs);
 
   // Step 1: 6 flavor color circles (each person freely selects any color(s) they perceive)
   const swRow = element('div', 'sc-swatch-row');
@@ -634,16 +672,26 @@ function _renderSensoryComposer() {
   const sliderControllers = new Map();
   let interactiveRadar = null;
 
+  const _effectiveBg = () => {
+    // Blind-tasting guardrail: never display others' polygons before the user submits,
+    // or while actively dragging/editing a new rating.
+    if (isCurrentBrewBlind() || Boolean(getDraftSensory())) return null;
+    return _brewBgSummary;
+  };
+
   const syncAllAxes = (activeRadarIdx = -1) => {
-    clr.hidden = !getDraftSensory();
+    const hasDraft = Boolean(getDraftSensory());
+    clr.hidden = !hasDraft;
+    saveBtn.hidden = !hasDraft;
+    head.classList.toggle('has-draft', hasDraft);
     for (const [key, ctrl] of sliderControllers.entries()) {
       ctrl.paint(Number(_sensDraft.radar[key]) || 0);
     }
-    if (interactiveRadar) interactiveRadar.sync(_sensDraft.radar, accentHex, activeRadarIdx, _brewBgSummary, _brewBgFocusIdx);
+    if (interactiveRadar) interactiveRadar.sync(_sensDraft.radar, accentHex, activeRadarIdx, _effectiveBg(), _brewBgFocusIdx);
   };
 
   _composerBgSyncFn = () => {
-    if (interactiveRadar) interactiveRadar.sync(_sensDraft.radar, accentHex, -1, _brewBgSummary, _brewBgFocusIdx);
+    if (interactiveRadar) interactiveRadar.sync(_sensDraft.radar, accentHex, -1, _effectiveBg(), _brewBgFocusIdx);
   };
 
   const setAxisValue = (key, val, activeRadarIdx = -1) => {
@@ -949,6 +997,17 @@ function renderBrewSensorySummary(summary) {
   if (typeof _composerBgSyncFn === 'function') _composerBgSyncFn();
   if (!host) return;
   const hasComposer = Boolean($('sensory-composer'));
+  if (summary && summary.count && isCurrentBrewBlind()) {
+    const bar = element('div', 'sensory-blind-bar');
+    const txt = element('span', 'sensory-blind-text', `已有 ${summary.count} 人完成独立品鉴 · 提交你的评分后揭晓对比`);
+    const peek = element('button', 'sensory-blind-peek', '先看大家');
+    peek.type = 'button';
+    peek.addEventListener('click', revealCurrentBrewBlind);
+    bar.append(txt, peek);
+    host.hidden = false;
+    host.replaceChildren(bar);
+    return;
+  }
   const block = buildSensorySummaryBlock(summary, {
     compact: false,
     title: '这杯五维风味',
@@ -967,12 +1026,19 @@ function renderBrewSensorySummary(summary) {
   host.replaceChildren(block);
 }
 
-function appendCommentSensory(box, s) {
+function appendCommentSensory(box, s, commentObj = null) {
   if (!s || typeof s !== 'object') return;
   const hasC = Array.isArray(s.colors) && s.colors.length > 0;
   const hasN = Array.isArray(s.notes) && s.notes.length > 0;
   const hasR = s.radar && Object.keys(s.radar).length > 0;
   if (!hasC && !hasN && !hasR) return;
+  const isMine = Boolean(commentObj && (commentObj.is_mine || (typeof myCommentIds !== 'undefined' && myCommentIds.has(commentObj.id))));
+  if (!isMine && isCurrentBrewBlind()) {
+    const wrap = element('div', 'comment-sensory');
+    wrap.append(element('span', 'comment-blind-pill', '盲测隐藏评分 · 提交后揭晓'));
+    box.append(wrap);
+    return;
+  }
   const wrap = element('div', 'comment-sensory');
   if (hasC) {
     for (const k of s.colors) {

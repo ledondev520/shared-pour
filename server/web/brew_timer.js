@@ -791,6 +791,7 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   }
   bd.hidden = false;
   bd.setAttribute('aria-hidden', 'false');
+  if (typeof trackUxEvent === 'function') trackUxEvent('timer_open', String(initialMode || 'live'));
   if (typeof updateBleDockBar === 'function') updateBleDockBar();
 }
 
@@ -812,6 +813,7 @@ async function _submitManualBrew(payload, btn) {
   let resumeDelay;
   try {
     const raw = await api('/api/brews/manual', payload);
+    if (typeof trackUxEvent === 'function') trackUxEvent('brew_save', String(payload?.source || timerMode || 'manual'));
     if (raw._versions) applyReturnedVersions(raw._versions);
     const norm = normalizeDetail(raw);
     const summary = {...norm};

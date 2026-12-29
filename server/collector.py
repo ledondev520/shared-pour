@@ -859,6 +859,15 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self.reply(200, {'ok': True})
                 return
 
+            if route == '/api/event':
+                ip_raw = (self.headers.get('X-Forwarded-For', '').split(',')[0].strip()
+                          or self.headers.get('X-Real-IP', '').strip() or self.client_address[0])
+                ua = self.headers.get('User-Agent', '')
+                with closing(store.connect()) as db:
+                    spaces.record_ux_event(db, sid, body, ua=ua, client_id=cid, ip_raw=ip_raw)
+                self.reply(200, {'ok': True})
+                return
+
             if route.startswith('/api/space'):
                 ip_raw = (self.headers.get('X-Forwarded-For', '').split(',')[0].strip()
                           or self.headers.get('X-Real-IP', '').strip() or self.client_address[0])
