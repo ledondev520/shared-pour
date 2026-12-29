@@ -1271,10 +1271,10 @@ function applyGuestProfile(prof) {
     try { localStorage.setItem(AUTHOR_KEY, guestInfo.name); } catch {}
   }
   const lbl = $('guest-label'), btn = $('guest-btn');
-  if (lbl) lbl.textContent = guestInfo.custom ? guestName : '起昵称';
+  if (lbl) lbl.textContent = guestName || guestInfo.ip_name || '咖友';
   if (btn) {
     btn.classList.toggle('named', Boolean(guestInfo.custom));
-    btn.title = guestInfo.custom ? `当前昵称：${guestName}` : '填昵称认领自己的记录';
+    btn.title = guestInfo.custom ? `当前昵称：${guestName}` : '修改昵称';
   }
 }
 
@@ -1421,14 +1421,17 @@ async function refreshEmptyFeaturedBeans() {
     info.append(element('strong', '', item.name));
     const sub = [item.origin, item.process].filter(Boolean).join(' · ') || item.notes;
     if (sub) info.append(element('span', '', sub));
-    const btn = element('button', 'quiet-btn copy-btn', '收进豆库');
+    const btn = element('button', 'icon-btn empty-cart-btn');
     btn.type = 'button';
+    btn.setAttribute('aria-label', '收进豆库');
+    btn.title = '收进豆库';
+    btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.4 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.5L21.5 7H6"/></svg>';
     btn.addEventListener('click', () => {
       btn.disabled = true;
-      btn.textContent = '收豆中...';
+      btn.classList.add('loading');
       importSharedBeanToCurrentSpace(item.shared_code, {stayOnView: true})
         .catch(() => {})
-        .finally(() => { btn.disabled = false; btn.textContent = '收进豆库'; });
+        .finally(() => { btn.disabled = false; btn.classList.remove('loading'); });
     });
     row.append(info, btn);
     list.append(row);

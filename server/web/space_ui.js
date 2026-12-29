@@ -104,7 +104,6 @@ function applySpaceStatus(status) {
     }
   }
 
-  const strip = $('space-strip');
   if (typeof trackUxEvent === 'function' && sp) {
     const roleKind = sp.is_main ? 'main' : (sp.is_owner ? 'personal_owner' : 'personal_guest');
     const brewCnt = Number(status.stats?.total || 0);
@@ -115,15 +114,6 @@ function applySpaceStatus(status) {
   }
   if (typeof refreshEmptyFeaturedBeans === 'function') {
     queueMicrotask(() => refreshEmptyFeaturedBeans());
-  }
-  if (strip) {
-    strip.hidden = !isPersonal;
-    if (isPersonal) {
-      if ($('space-strip-title')) {
-        $('space-strip-title').textContent = sp.subtitle || `${sp.title} · 专属手冲吧台`;
-      }
-      if ($('space-strip-home')) $('space-strip-home').href = _mainBarUrl();
-    }
   }
 }
 
@@ -492,10 +482,6 @@ function initSpaceUI() {
   $('main-lock-form')?.addEventListener('submit', _submitMainLock);
   $('main-lock-exit')?.addEventListener('click', _exitMainLock);
   $('space-btn')?.addEventListener('click', _handleSpaceButtonClick);
-  $('space-strip-copy')?.addEventListener('click', () => {
-    if (!currentSpace) return;
-    _copyTextToClipboard(_spaceAbsoluteUrl(currentSpace.slug), '已复制吧台链接，发给朋友就能一起看曲线品鉴');
-  });
   $('sp-share-copy-btn')?.addEventListener('click', () => {
     if (!currentSpace) return;
     _copyTextToClipboard(_spaceAbsoluteUrl(currentSpace.slug), '已复制专属吧台链接');

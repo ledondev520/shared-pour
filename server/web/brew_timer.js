@@ -797,6 +797,7 @@ function closeBrewTimerSheet(force = false) {
   if (!bd || bd.hidden) return;
   if (timerRunning && !force && !confirm('正在计时中，确定先关闭并重置本次计时？')) return;
   if (timerRunning) _resetTimerState();
+  bd.querySelector('.sheet')?.classList.remove('sheet-expanded');
   bd.hidden = true;
   bd.setAttribute('aria-hidden', 'true');
   if (typeof updateBleDockBar === 'function') updateBleDockBar();
@@ -1040,8 +1041,74 @@ function initBrewTimerUI() {
   $('tm-stage-btn')?.addEventListener('click', _recordTimerStage);
   $('tm-finish-btn')?.addEventListener('click', _finishLiveTimer);
   $('tm-reset-btn')?.addEventListener('click', _resetTimerState);
-  $('tm-quick-panel')?.addEventListener('submit', _submitQuickForm);
   _initCurvePointerEvents();
+  _initSheetDragExpand();
+}
+
+function _initSheetDragExpand() {
+  document.querySelectorAll('.sheet-backdrop .sheet').forEach(sheet => {
+    const handle = sheet.querySelector('.sheet-handle');
+    const head = sheet.querySelector('.sheet-head');
+    const targets = [handle, head].filter(Boolean);
+    if (!targets.length || sheet.dataset.dragWired === '1') return;
+    sheet.dataset.dragWired = '1';
+
+    const backdrop = sheet.closest('.sheet-backdrop');
+    const closeBtn = sheet.querySelector('.sheet-close');
+    let startY = 0, lastDy = 0, dragging = false, pointerId = null;
+
+    const onDown = ev => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      if (ev.target.closest('button, a, input, select')) return;
+      dragging = true;
+      pointerId = ev.pointerId;
+      startY = ev.clientY;
+      lastDy = 0;
+      sheet.classList.add('sheet-dragging');
+      try { ev.currentTarget.setPointerCapture?.(ev.pointerId); } catch {}
+    };
+    const onMove = ev => {
+      if (!dragging || ev.pointerId !== pointerId) return;
+      lastDy = ev.clientY - startY;
+      const expanded = sheet.classList.contains('sheet-expanded');
+      if (lastDy > 0) {
+        sheet.style.transform = `translateY(${Math.min(180, lastDy * 0.72)}px)`;
+      } else if (!expanded) {
+        sheet.style.transform = `translateY(${Math.max(-44, lastDy * 0.35)}px)`;
+      }
+    };
+    const onEnd = ev => {
+      if (!dragging || (pointerId != null && ev.pointerId !== pointerId)) return;
+      dragging = false;
+      pointerId = null;
+      sheet.classList.remove('sheet-dragging');
+      sheet.style.transform = '';
+      const expanded = sheet.classList.contains('sheet-expanded');
+      if (lastDy < -36 && !expanded) {
+        sheet.classList.add('sheet-expanded');
+        if (sheet.classList.contains('timer-sheet') && typeof _renderTimerCurve === 'function') {
+          requestAnimationFrame(_renderTimerCurve);
+        }
+      } else if (lastDy > 44 && expanded) {
+        sheet.classList.remove('sheet-expanded');
+      } else if (lastDy > 90 && !expanded) {
+        if (backdrop?.id === 'timer-sheet-backdrop') closeBrewTimerSheet(false);
+        else closeBtn?.click();
+      } else if (Math.abs(lastDy) < 8 && ev.currentTarget === handle) {
+        sheet.classList.toggle('sheet-expanded');
+        if (sheet.classList.contains('timer-sheet') && typeof _renderTimerCurve === 'function') {
+          requestAnimationFrame(_renderTimerCurve);
+        }
+      }
+    };
+
+    for (const el of targets) {
+      el.addEventListener('pointerdown', onDown);
+      el.addEventListener('pointermove', onMove);
+      el.addEventListener('pointerup', onEnd);
+      el.addEventListener('pointercancel', onEnd);
+    }
+  });
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initBrewTimerUI, {once: true});

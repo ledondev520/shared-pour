@@ -51,16 +51,6 @@
     </div>
   </header>
 
-  <div id="space-strip" class="space-strip" hidden>
-    <div class="space-strip-inner">
-      <span id="space-strip-title" class="space-strip-title">专属手冲吧台</span>
-      <div class="space-strip-right">
-        <button id="space-strip-copy" class="quiet-btn copy-btn" type="button">复制</button>
-        <a id="space-strip-home" class="quiet-btn copy-btn" href="../../">主吧台</a>
-      </div>
-    </div>
-  </div>
-
   <div id="live-banner" class="live-banner" hidden>
     <span class="live-dot"></span>
     <span class="live-banner-label">秤上实时</span>
@@ -199,8 +189,14 @@
           </svg>
           <h3 id="empty-title">还没有冲煮记录</h3>
           <div class="empty-btns">
-            <button id="empty-record-btn" class="primary owner-only" type="button">记第一杯</button>
-            <button id="empty-scan-btn" class="quiet-btn owner-only" type="button">拍豆卡</button>
+            <button id="empty-record-btn" class="primary owner-only" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>记第一杯</span>
+            </button>
+            <button id="empty-scan-btn" class="quiet-btn owner-only" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>拍豆卡</span>
+            </button>
           </div>
           <div id="empty-featured-beans" class="empty-featured owner-only" hidden></div>
         </div>
@@ -515,7 +511,10 @@
           <svg class="empty-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           <h3>还没有豆子</h3>
           <div class="empty-btns">
-            <button id="bean-empty-scan-btn" class="primary owner-only" type="button">拍豆卡</button>
+            <button id="bean-empty-scan-btn" class="primary owner-only" type="button">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>拍豆卡</span>
+            </button>
           </div>
         </div>
       </section>

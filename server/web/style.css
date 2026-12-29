@@ -784,7 +784,15 @@ label input,label textarea,label select{margin-top:5px}
 .sheet-row-dur{font-size:13px;color:var(--muted);min-width:34px;text-align:right}
 .sheet-tag{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--paper);color:var(--muted);flex-shrink:0}
 .sheet-row.selected .sheet-tag{background:var(--surface)}
-.sheet-handle{width:36px;height:4px;border-radius:999px;background:var(--line);margin:0 auto 2px;flex-shrink:0}
+.sheet-handle{position:relative;width:40px;height:4px;border-radius:999px;background:#cfd4c7;margin:2px auto 6px;flex-shrink:0;cursor:ns-resize;touch-action:none}
+.sheet-handle::before{content:"";position:absolute;inset:-10px -28px}
+.sheet-backdrop .sheet > .sheet-head{touch-action:none}
+.sheet{transition:height .24s cubic-bezier(.22,1,.36,1),max-height .24s cubic-bezier(.22,1,.36,1),border-radius .2s ease,transform .18s ease}
+.sheet.sheet-dragging{transition:none!important}
+.sheet.sheet-expanded{height:100dvh!important;max-height:100dvh!important;max-width:100%!important;border-radius:0!important;padding-top:max(10px,env(safe-area-inset-top))!important}
+.sheet.sheet-expanded .sheet-handle{background:var(--green);opacity:.6}
+.sheet-backdrop:has(.sheet.sheet-expanded){padding:0!important}
+.timer-sheet.sheet-expanded .tm-curve-pane{display:block!important}
 .share-sheet{max-height:88vh}
 .share-poster-frame{flex:1;min-height:220px;display:flex;align-items:center;justify-content:center;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:10px;overflow:auto}
 .share-poster-loading{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
@@ -812,6 +820,8 @@ label input,label textarea,label select{margin-top:5px}
 .onboard-steps strong{font-size:12.5px;color:var(--ink)}
 .onboard-steps span{font-size:11.5px;color:var(--muted);line-height:1.4}
 .empty-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.empty-btns button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.empty-btns button .ic{width:15px;height:15px;flex-shrink:0}
 .empty-featured{width:100%;max-width:340px;margin:16px auto 0;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px;text-align:left}
 .empty-featured-lbl{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.04em}
 .empty-featured-list{display:grid;gap:6px}
@@ -820,6 +830,9 @@ label input,label textarea,label select{margin-top:5px}
 .empty-featured-info{flex:1;min-width:0;display:grid;gap:1px}
 .empty-featured-info strong{font-size:12.5px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty-featured-info span{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty-cart-btn{width:34px;height:34px;min-height:34px;border-radius:9px;background:var(--surface);border-color:#d4dfd0;color:var(--green);flex-shrink:0}
+.empty-cart-btn:hover{background:var(--soft);border-color:#b8cab2}
+.empty-cart-btn.loading{opacity:.5}
 .login{display:grid;place-items:center;min-height:100dvh;padding:24px}
 .login-paper{width:100%;max-width:380px;padding:30px;border:1px solid var(--line);background:var(--surface);border-radius:12px}
 .login-paper h1{font-family:Georgia,"Songti SC",serif;font-size:30px;font-weight:400;margin:16px 0 20px}
