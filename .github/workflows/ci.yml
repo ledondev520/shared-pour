@@ -1,0 +1,27 @@
+name: Shared Pour CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python test deps
+        run: python -m pip install --upgrade pip pillow
+      - name: Check JS and Python syntax
+        run: |
+          for f in server/web/*.js; do node --check "$f"; done
+          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py
+      - name: Run full unit & UI restraint test suite
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
