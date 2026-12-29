@@ -1210,6 +1210,7 @@ function renderHeroTaste(data) {
     {key: 'bitter_astringent', label: '偏苦 / 涩', tip: ta.if_bitter_or_astringent || '下杯可降温 2°C、放低放柔后段水流，减少细粉扰动与尾段涩感。'},
   ];
   host.hidden = false;
+  host.classList.toggle('mobile-collapsed', !fb);
   host.replaceChildren();
 
   const row = element('div', 'taste-inline-row');

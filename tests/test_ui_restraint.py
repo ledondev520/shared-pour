@@ -119,6 +119,40 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("body.space-readonly .bean-meta-edit", css)
         self.assertNotIn("body.owner-locked .bean-meta-edit", css)
 
+    def test_mobile_params_cascade_hero_rhythm_and_bean_fold_guardrails(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        css = (WEB_DIR / "style.css").read_text("utf-8")
+        coach_js = (WEB_DIR / "coach_viz.js").read_text("utf-8")
+        beans_js = (WEB_DIR / "beans.js").read_text("utf-8")
+
+        # GitHub link must stay in header
+        self.assertIn('id="github-link"', html)
+
+        # Inside @media(max-width:760px), .params-card padding:0 must override .stage-card{padding:14px 13px}
+        mobile_start = css.index("@media(max-width:760px){")
+        mobile_css = css[mobile_start:]
+        stage_pad_pos = mobile_css.index(".stage-card{padding:14px 13px")
+        params_pad_pos = mobile_css.index(".stage-card.params-card{padding:0;overflow:hidden}")
+        self.assertGreater(
+            params_pad_pos, stage_pad_pos,
+            ".stage-card.params-card{padding:0} must appear after .stage-card{padding:14px 13px} in mobile media query",
+        )
+
+        # Mobile .chart-heading must stay on a single row and .telemetry-band must stay compact side-by-side
+        self.assertIn(".chart-heading{flex-wrap:nowrap", mobile_css)
+        self.assertIn(".telemetry-band{order:4;grid-template-columns:minmax(0,1fr) auto", mobile_css)
+
+        # Mobile #hero-taste collapses when no taste feedback is active and remains reachable in taster role
+        self.assertIn("mobile-collapsed", coach_js)
+        self.assertIn(".detail.role-barista .hero-taste.mobile-collapsed{display:none}", mobile_css)
+        self.assertIn(".detail.role-taster #hero-taste:not([hidden]){display:grid!important}", mobile_css)
+
+        # Secondary bean card controls fold on mobile while remaining accessible via lightbox, sheet, and recipe toggle
+        self.assertIn("bean-recipe-toggle", beans_js)
+        self.assertIn("bean-recipe-body", beans_js)
+        self.assertIn(".bean-media .media-toggle{display:none}", mobile_css)
+        self.assertIn(".bean-recipe:not(.mobile-open) .bean-recipe-body{display:none}", mobile_css)
+
 
 if __name__ == "__main__":
     unittest.main()
