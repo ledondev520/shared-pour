@@ -57,11 +57,16 @@ const bleState = {
   flowCgps: 0,
   timerMs: 0,
   lastTimerMs: null,
+  scaleTickBaseMs: null,
+  scaleTickBaseAt: 0,
   lastWeightAt: 0,
   lastWeightCgForFlow: null,
   lastRxAt: 0,
   recording: false,
   manualRecStartAt: 0,
+  _onDisc: null,
+  _onWeight: null,
+  _onCmd: null,
   rawPoints: [],
   points: [],
   trimStartIdx: 0,
@@ -332,16 +337,34 @@ function _handleDecodedFrame(frame) {
   }
 
   if (bleState.recording) {
-    const recT = bleState.manualRecStartAt ? Math.max(0, now - bleState.manualRecStartAt) : t;
-    bleState.timerMs = recT;
-    const lastPt = bleState.rawPoints[bleState.rawPoints.length - 1];
-    if (!lastPt || recT > lastPt[0] || (recT === lastPt[0] && frame.weight_cg !== lastPt[1])) {
-      bleState.rawPoints.push([recT, frame.weight_cg, frame.flow_cgps]);
-      if (bleState.rawPoints.length > 3600) bleState.rawPoints.shift();
-      bleState.trimStartIdx = 0;
-      bleState.trimEndIdx = bleState.rawPoints.length - 1;
-      _syncBleTrimSlice();
+    let recT;
+    if (bleState.manualRecStartAt) {
+      recT = Math.max(0, now - bleState.manualRecStartAt);
+    } else if (bleState.protocol === 'timemore_open') {
+      if (bleState.scaleTickBaseMs !== t) {
+        bleState.scaleTickBaseMs = t;
+        bleState.scaleTickBaseAt = now;
+      }
+      recT = t + Math.min(950, Math.max(0, now - bleState.scaleTickBaseAt));
+    } else {
+      recT = t;
     }
+    const lastPt = bleState.rawPoints[bleState.rawPoints.length - 1];
+    if (lastPt && recT <= lastPt[0]) {
+      if (frame.weight_cg !== lastPt[1]) {
+        recT = lastPt[0] + 100;
+      } else {
+        bleState.timerMs = Math.max(bleState.timerMs, recT);
+        renderBleUI();
+        return;
+      }
+    }
+    bleState.timerMs = recT;
+    bleState.rawPoints.push([recT, frame.weight_cg, frame.flow_cgps]);
+    if (bleState.rawPoints.length > 3600) bleState.rawPoints.shift();
+    bleState.trimStartIdx = 0;
+    bleState.trimEndIdx = bleState.rawPoints.length - 1;
+    _syncBleTrimSlice();
     if (recT >= 20000) {
       if (frame.weight_cg > bleState.peakWeightCg) {
         bleState.peakWeightCg = frame.weight_cg;
@@ -365,6 +388,8 @@ function _startBleRecording(manual) {
   bleState.recording = true;
   bleState.settled = false;
   bleState.manualRecStartAt = manual ? Date.now() : 0;
+  bleState.scaleTickBaseMs = null;
+  bleState.scaleTickBaseAt = 0;
   bleState.rawPoints = [[0, Math.max(0, bleState.weightCg), 0]];
   bleState.trimStartIdx = 0;
   bleState.trimEndIdx = 0;
@@ -372,6 +397,7 @@ function _startBleRecording(manual) {
   _syncBleTrimSlice();
   bleState.peakWeightCg = Math.max(0, bleState.weightCg);
   bleState.dropSinceAt = 0;
+  if (typeof _acquireTimerWakeLock === 'function') _acquireTimerWakeLock();
   renderBleUI();
 }
 
@@ -384,6 +410,7 @@ function _finishBleRecording(autoLiftoff) {
   bleState.trimEndIdx = _computeAutoLiftoffEndIdx(bleState.rawPoints);
   bleState.scrubIdx = -1;
   _syncBleTrimSlice();
+  if (typeof _releaseTimerWakeLock === 'function') _releaseTimerWakeLock();
   renderBleUI();
   const last = bleState.points[bleState.points.length - 1];
   if (autoLiftoff && last && last[0] >= 15000 && last[1] >= 3000) {
@@ -395,6 +422,8 @@ function _finishBleRecording(autoLiftoff) {
 function _resetBleRecording() {
   bleState.recording = false;
   bleState.manualRecStartAt = 0;
+  bleState.scaleTickBaseMs = null;
+  bleState.scaleTickBaseAt = 0;
   bleState.settled = false;
   bleState.rawPoints = [];
   bleState.points = [];
@@ -404,6 +433,7 @@ function _resetBleRecording() {
   bleState.peakWeightCg = 0;
   bleState.dropSinceAt = 0;
   bleState.timerMs = 0;
+  if (typeof _releaseTimerWakeLock === 'function') _releaseTimerWakeLock();
   renderBleUI();
 }
 
@@ -427,7 +457,7 @@ function _renderBleSparkline() {
   if (pts.length < 2) {
     svg.innerHTML =
       `<line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#d8dad0" stroke-dasharray="3 4"/>`
-      + `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" fill="#8b8e83" font-size="12">开秤计时或点下方「开始录制」后实时绘制重量 / 流速双通道曲线</text>`;
+      + `<text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" fill="#8b8e83" font-size="12">开秤计时或点「开始录制」实时绘曲线</text>`;
     if ($('ble-scrub-readout')) $('ble-scrub-readout').textContent = recipeMarks.length ? `参考配方 ${(targetWaterCg / 100).toFixed(0)}g` : '';
     if ($('ble-trim-bar')) $('ble-trim-bar').hidden = true;
     return;
@@ -727,14 +757,37 @@ async function _writeBleCmd(bytes) {
   }
 }
 
+function _detachBleListeners() {
+  try {
+    if (bleState.weightChar && bleState._onWeight) {
+      bleState.weightChar.removeEventListener('characteristicvaluechanged', bleState._onWeight);
+    }
+  } catch {}
+  try {
+    if (bleState.cmdChar && bleState._onCmd) {
+      bleState.cmdChar.removeEventListener('characteristicvaluechanged', bleState._onCmd);
+    }
+  } catch {}
+  try {
+    if (bleState.device && bleState._onDisc) {
+      bleState.device.removeEventListener('gattserverdisconnected', bleState._onDisc);
+    }
+  } catch {}
+  bleState._onWeight = null;
+  bleState._onCmd = null;
+  bleState._onDisc = null;
+}
+
 async function connectBleScale() {
   if (!isWebBluetoothSupported()) {
-    toast('当前浏览器不支持网页直连蓝牙，请使用电脑/安卓 Chrome 或 Edge');
+    toast('当前浏览器不支持网页蓝牙，请改用计时记杯');
     return;
   }
   if (bleState.connecting) return;
   bleState.connecting = true;
   renderBleUI();
+  let pendingDev = null;
+  let pendingWChar = null, pendingCChar = null, pendingOnW = null, pendingOnC = null, pendingOnDisc = null;
   try {
     const dev = await navigator.bluetooth.requestDevice({
       filters: [
@@ -749,26 +802,40 @@ async function connectBleScale() {
       ],
       optionalServices: [BOOKOO_SVC_UUID, TIMEMORE_OPEN_SVC_UUID, TIMEMORE_CLASSIC_SVC_UUID],
     });
-    dev.addEventListener('gattserverdisconnected', () => {
+    if (bleState.device && bleState.device !== dev) {
+      _detachBleListeners();
+      try { bleState.device.gatt?.disconnect(); } catch {}
+    } else {
+      _detachBleListeners();
+    }
+    pendingDev = dev;
+    pendingOnDisc = () => {
+      _detachBleListeners();
       bleState.connected = false;
       bleState.weightChar = null;
       bleState.cmdChar = null;
       if (bleState.recording) _finishBleRecording(false);
+      else if (typeof _releaseTimerWakeLock === 'function') _releaseTimerWakeLock();
       renderBleUI();
       if (typeof applySpaceStatus === 'function' && lastStatus) applySpaceStatus(lastStatus);
       toast('蓝牙电子秤已断开');
-    });
+    };
+    dev.addEventListener('gattserverdisconnected', pendingOnDisc);
     const server = await dev.gatt.connect();
 
     let proto = 'bookoo', wChar = null, cChar = null;
     try {
       const svc = await server.getPrimaryService(BOOKOO_SVC_UUID);
       wChar = await svc.getCharacteristic(BOOKOO_WEIGHT_UUID);
-      wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
+      pendingWChar = wChar;
+      pendingOnW = ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value));
+      wChar.addEventListener('characteristicvaluechanged', pendingOnW);
       await wChar.startNotifications();
       try {
         cChar = await svc.getCharacteristic(BOOKOO_CMD_UUID);
-        cChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
+        pendingCChar = cChar;
+        pendingOnC = ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value));
+        cChar.addEventListener('characteristicvaluechanged', pendingOnC);
         await cChar.startNotifications();
       } catch {}
     } catch {
@@ -776,14 +843,18 @@ async function connectBleScale() {
         const svc = await server.getPrimaryService(TIMEMORE_OPEN_SVC_UUID);
         proto = 'timemore_open';
         wChar = await svc.getCharacteristic(TIMEMORE_OPEN_NOTIFY_UUID);
-        wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeTimemoreOpenFrame(ev.target.value)));
+        pendingWChar = wChar;
+        pendingOnW = ev => _handleDecodedFrame(decodeTimemoreOpenFrame(ev.target.value));
+        wChar.addEventListener('characteristicvaluechanged', pendingOnW);
         await wChar.startNotifications();
         try { cChar = await svc.getCharacteristic(TIMEMORE_OPEN_WRITE_UUID); } catch {}
       } catch {
         const svc = await server.getPrimaryService(TIMEMORE_CLASSIC_SVC_UUID);
         proto = 'timemore_classic';
         wChar = await svc.getCharacteristic(TIMEMORE_CLASSIC_WEIGHT_UUID);
-        wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeTimemoreClassicFrame(ev.target.value)));
+        pendingWChar = wChar;
+        pendingOnW = ev => _handleDecodedFrame(decodeTimemoreClassicFrame(ev.target.value));
+        wChar.addEventListener('characteristicvaluechanged', pendingOnW);
         await wChar.startNotifications();
         try { cChar = await svc.getCharacteristic(TIMEMORE_CLASSIC_CMD_UUID); } catch {}
       }
@@ -794,20 +865,30 @@ async function connectBleScale() {
     bleState.protocol = proto;
     bleState.weightChar = wChar;
     bleState.cmdChar = cChar;
+    bleState._onDisc = pendingOnDisc;
+    bleState._onWeight = pendingOnW;
+    bleState._onCmd = pendingOnC;
     bleState.deviceName = dev.name || (proto === 'bookoo' ? 'BOOKOO 电子秤' : '泰摩黑镜电子秤');
     bleState.connected = true;
     bleState.batteryPct = null;
     bleState.lastTimerMs = null;
+    bleState.scaleTickBaseMs = null;
+    bleState.scaleTickBaseAt = 0;
     bleState.lastWeightAt = 0;
     bleState.lastWeightCgForFlow = null;
     if (proto === 'timemore_open' && cChar) {
       _writeBleCmd(TIMEMORE_OPEN_BAT_READ_CMD).catch(() => {});
     }
     const tip = proto === 'timemore_classic'
-      ? `已连上 ${bleState.deviceName}，点「手动开始录制」即可同步重量曲线`
-      : `已连上 ${bleState.deviceName}，开秤计时即可自动记录`;
+      ? `已连上 ${bleState.deviceName}，点「开始录制」同步曲线`
+      : `已连上 ${bleState.deviceName}，开秤计时自动记录`;
     toast(tip);
   } catch (err) {
+    // Always release GATT and listeners on partial handshake failure so scale never locks up
+    try { if (pendingWChar && pendingOnW) pendingWChar.removeEventListener('characteristicvaluechanged', pendingOnW); } catch {}
+    try { if (pendingCChar && pendingOnC) pendingCChar.removeEventListener('characteristicvaluechanged', pendingOnC); } catch {}
+    try { if (pendingDev && pendingOnDisc) pendingDev.removeEventListener('gattserverdisconnected', pendingOnDisc); } catch {}
+    try { pendingDev?.gatt?.disconnect(); } catch {}
     if (err && err.name !== 'NotFoundError') toast(err.message || '蓝牙连接失败，请确认电子秤已开机');
   } finally {
     bleState.connecting = false;
@@ -816,10 +897,13 @@ async function connectBleScale() {
 }
 
 function disconnectBleScale() {
+  _detachBleListeners();
   try { bleState.device?.gatt?.disconnect(); } catch {}
   bleState.connected = false;
   bleState.weightChar = null;
   bleState.cmdChar = null;
+  if (bleState.recording) _finishBleRecording(false);
+  else if (typeof _releaseTimerWakeLock === 'function') _releaseTimerWakeLock();
   renderBleUI();
   if (typeof applySpaceStatus === 'function' && lastStatus) applySpaceStatus(lastStatus);
 }

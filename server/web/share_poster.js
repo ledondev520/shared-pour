@@ -1124,11 +1124,11 @@ function _downloadCurrentPoster() {
   if (!_curBlob) return;
   const ua = navigator.userAgent || '';
   if (/MicroMessenger/i.test(ua)) {
-    if (typeof toast === 'function') toast('微信内请长按上方图卡保存或转发');
+    if (typeof toast === 'function') toast('微信内长按图卡即可保存或转发');
     return;
   }
   if (/iPhone|iPad|iPod/i.test(ua)) {
-    if (typeof toast === 'function') toast('请长按上方图卡「存储到照片」，或点「发图」');
+    if (typeof toast === 'function') toast('长按图卡存相册，或点「分享」');
     return;
   }
   const u = URL.createObjectURL(_curBlob);
@@ -1272,7 +1272,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
     if (loadingEl) {
       loadingEl.hidden = false;
       const sp = loadingEl.querySelector('span:last-child');
-      if (sp) sp.textContent = '图卡生成失败，可直接点右下角复制链接';
+      if (sp) sp.textContent = '图卡生成失败，可点「复制」分享';
     }
     sendBtn.disabled = true;
     sendBtn.textContent = '暂不可用';

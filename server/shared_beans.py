@@ -310,7 +310,7 @@ def get_shared_bean_hub(
         recipes.append({
             "brew_id": bid if bsid == int(space_id) else None,
             "bar_title": sp_info["title"],
-            "bar_slug": sp_info["slug"],
+            "bar_slug": sp_info["slug"] if (bsid == 0 or bsid == int(space_id)) else "",
             "is_current_space": bsid == int(space_id),
             "started_ms": int(b["started_ms"]),
             "dose_g": dose_g,
