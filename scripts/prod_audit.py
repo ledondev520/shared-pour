@@ -91,10 +91,17 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
                 entry["steps"].append(step)
         personal_bar_sessions = list(by_sess.values())[:25]
 
+    watermarks = {
+        "max_ux_id": (cur.execute("SELECT coalesce(max(id), 0) FROM ux_events").fetchone()[0] if "ux_events" in tables else 0),
+        "max_err_id": (cur.execute("SELECT coalesce(max(id), 0) FROM client_errors").fetchone()[0] if "client_errors" in tables else 0),
+        "max_ai_err_id": cur.execute("SELECT coalesce(max(id), 0) FROM ai_usage_log WHERE status != 'ok'").fetchone()[0],
+    }
+
     conn.close()
     return {
         "generated_at_ms": int(time.time() * 1000),
         "window_days": days,
+        "watermarks": watermarks,
         "spaces_funnel": spaces,
         "ai_usage_by_day": ai_by_day,
         "ai_errors": ai_errors,

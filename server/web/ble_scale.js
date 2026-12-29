@@ -492,8 +492,24 @@ function _renderBleSparkline() {
     html += `<text x="${xx}" y="${H - 6}" text-anchor="${frac === 0 ? 'start' : (frac === 1 ? 'end' : 'middle')}" fill="#8b8e82" font-size="9.5" font-family="Georgia,serif">${_bleFmtSec(ms)}</text>`;
   }
 
-  // Recipe target ghost curve overlay
-  if (recipeMarks.length) {
+  // Recipe target ghost curve overlay (prefer exact structured timeline timestamps when available)
+  const recipeTl = typeof _getTimerRecipeTimeline === 'function' ? _getTimerRecipeTimeline() : [];
+  if (recipeTl.length) {
+    let gd = `M${sx(0).toFixed(1)} ${syW(0).toFixed(1)}`;
+    let prevG = 0;
+    for (const seg of recipeTl) {
+      gd += ` L${sx(seg.start_s * 1000).toFixed(1)} ${syW(prevG * 100).toFixed(1)} L${sx(seg.pour_end_s * 1000).toFixed(1)} ${syW(seg.target_g * 100).toFixed(1)}`;
+      if (seg.hold_end_s > seg.pour_end_s) {
+        gd += ` L${sx(seg.hold_end_s * 1000).toFixed(1)} ${syW(seg.target_g * 100).toFixed(1)}`;
+      }
+      prevG = seg.target_g;
+    }
+    const lastHoldMs = recipeTl[recipeTl.length - 1].hold_end_s * 1000;
+    if (targetDurMs > lastHoldMs) {
+      gd += ` L${sx(Math.min(maxT, targetDurMs)).toFixed(1)} ${syW(prevG * 100).toFixed(1)}`;
+    }
+    html += `<path d="${gd}" fill="none" stroke="#9aa896" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  } else if (recipeMarks.length) {
     const ghostDur = Math.max(30000, targetDurMs * 0.78);
     const segSpan = ghostDur / recipeMarks.length;
     let gd = `M${sx(0).toFixed(1)} ${syW(0).toFixed(1)}`;

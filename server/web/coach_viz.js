@@ -388,17 +388,24 @@ function initChartPointerScrub() {
     toast('已还原建议曲线');
   });
   $('chart-ghost-timer')?.addEventListener('click', () => {
-    if (!current || typeof openBrewTimerSheet !== 'function') return;
-    const tl = getActiveCoachingTimeline(current);
-    const lastG = tl.length ? Math.round(tl[tl.length - 1].target_g) : null;
-    openBrewTimerSheet('live', {
-      beanId: current.bean_id || null,
-      doseG: current.dose_g || null,
-      tempC: current.temp_c || null,
-      waterG: lastG,
-      customTimeline: tl,
-    });
+    if (current) launchCoachedTimer(current);
   });
+}
+
+function launchCoachedTimer(data) {
+  if (!data || typeof openBrewTimerSheet !== 'function') return false;
+  const tl = getActiveCoachingTimeline(data);
+  if (!tl.length) return false;
+  const lastG = Math.round(Number(tl[tl.length - 1].target_g) || 0) || null;
+  const mode = (typeof bleState !== 'undefined' && bleState.connected) ? 'ble' : 'live';
+  openBrewTimerSheet(mode, {
+    beanId: data.bean_id || null,
+    doseG: data.dose_g || null,
+    tempC: data.temp_c || null,
+    waterG: lastG,
+    customTimeline: tl,
+  });
+  return true;
 }
 
 function stopPacer() {
@@ -1313,7 +1320,11 @@ function renderHeroCoaching(data) {
     } else {
       box.hidden = true;
     }
-    if (tl.length && _openPacerFn) {
+    const canRecord = typeof openBrewTimerSheet === 'function'
+      && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly());
+    if (tl.length && canRecord) {
+      setHeroPrimary('冲下一杯', 'play', () => launchCoachedTimer(data));
+    } else if (tl.length && _openPacerFn) {
       setHeroPrimary('冲下一杯', 'play', () => { if (_openPacerFn) _openPacerFn(); });
     } else {
       setHeroPrimary('写品鉴', 'comment', () => {

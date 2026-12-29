@@ -154,9 +154,58 @@ function _targetTotalWater() {
   return 240;
 }
 
-function _targetDurationSec() {
+function _getTimerRecipeTimeline() {
+  const customW = Number($('tm-target-water')?.value || 0);
+  const hasCustomW = Number.isFinite(customW) && customW >= 30 && customW <= 2000;
+  const scaleToTarget = (segs, baseScale = 1) => {
+    const out = [];
+    let prevEnd = 0, prevG = 0;
+    for (const raw of segs) {
+      const tgRaw = Number(raw?.target_g || 0) * baseScale;
+      if (!Number.isFinite(tgRaw) || tgRaw < 5) continue;
+      const startS = Math.max(prevEnd, Math.round(Number(raw.start_s ?? prevEnd)));
+      const pourEndS = Math.max(startS + 2, Math.round(Number(raw.pour_end_s ?? raw.end_s ?? (startS + 10))));
+      const holdEndS = Math.max(pourEndS, Math.round(Number(raw.hold_end_s ?? pourEndS)));
+      const targetG = Math.max(prevG + 1, Math.round(tgRaw));
+      out.push({start_s: startS, pour_end_s: pourEndS, hold_end_s: holdEndS, target_g: targetG});
+      prevEnd = holdEndS;
+      prevG = targetG;
+    }
+    if (out.length && hasCustomW) {
+      const lastG = out[out.length - 1].target_g;
+      if (lastG > 0 && Math.abs(customW - lastG) >= 2) {
+        const ratio = customW / lastG;
+        let pg = 0;
+        for (let i = 0; i < out.length; i++) {
+          const g = i === out.length - 1 ? Math.round(customW) : Math.max(pg + 1, Math.round(out[i].target_g * ratio));
+          out[i].target_g = g;
+          pg = g;
+        }
+      }
+    }
+    return out;
+  };
   if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
-    const last = timerCustomTimeline[timerCustomTimeline.length - 1];
+    return scaleToTarget(timerCustomTimeline, 1);
+  }
+  const b = _selectedTimerBean();
+  const steps = Array.isArray(b?.recipe?.steps) ? b.recipe.steps : [];
+  if (steps.length && typeof parseStepsToTimeline === 'function') {
+    const segs = parseStepsToTimeline(steps);
+    if (segs.length) {
+      const recDose = Number(b?.recipe?.dose_g || 0);
+      const curDose = Number($('tm-dose')?.value || 0);
+      const doseScale = (recDose >= 5 && curDose >= 5 && Math.abs(curDose - recDose) >= 0.25) ? (curDose / recDose) : 1;
+      return scaleToTarget(segs, doseScale);
+    }
+  }
+  return [];
+}
+
+function _targetDurationSec() {
+  const tl = _getTimerRecipeTimeline();
+  if (tl.length) {
+    const last = tl[tl.length - 1];
     const endS = Math.round(Number(last.hold_end_s || last.pour_end_s || 0));
     if (endS >= 45) return Math.min(420, endS);
   }
@@ -168,27 +217,12 @@ function _targetDurationSec() {
 }
 
 function _getTimerRecipeMarks() {
-  if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
-    const marks = timerCustomTimeline.map(s => Math.round(Number(s.target_g) || 0)).filter(g => g >= 10);
+  const tl = _getTimerRecipeTimeline();
+  if (tl.length) {
+    const marks = tl.map(s => Math.round(Number(s.target_g) || 0)).filter(g => g >= 10);
     if (marks.length) return marks;
   }
-  const b = _selectedTimerBean();
-  const steps = Array.isArray(b?.recipe?.steps) ? b.recipe.steps : [];
   const total = _targetTotalWater();
-  if (steps.length && typeof parseStepsToTimeline === 'function') {
-    const segs = parseStepsToTimeline(steps);
-    const rawMarks = [];
-    for (const s of segs) {
-      const g = Math.round(Number(s?.target_g || 0));
-      if (g >= 10 && (!rawMarks.length || g > rawMarks[rawMarks.length - 1])) rawMarks.push(g);
-    }
-    if (rawMarks.length) {
-      const recDose = Number(b?.recipe?.dose_g || 0);
-      const curDose = Number($('tm-dose')?.value || 0);
-      const scale = (recDose >= 5 && curDose >= 5 && Math.abs(curDose - recDose) >= 0.25) ? (curDose / recDose) : 1;
-      return rawMarks.map(g => Math.max(10, Math.round(g * scale)));
-    }
-  }
   return [
     Math.round(total * 0.2),
     Math.round(total * 0.55),
@@ -569,8 +603,23 @@ function _renderTimerCurve() {
     html += `<text x="${xx}" y="${H - 6}" text-anchor="${s === 0 ? 'start' : (s >= maxDur - 2 ? 'end' : 'middle')}" fill="#8b8e82" font-size="9.5" font-family="Georgia,serif">${_fmtClock(s * 1000)}</text>`;
   }
 
-  // Target ghost curve in live mode
-  if (!isQuick && recipeMarks.length) {
+  // Target ghost curve in live mode (prefer real parsed/coached timeline timestamps over synthetic spacing)
+  const recipeTl = !isQuick ? _getTimerRecipeTimeline() : [];
+  if (!isQuick && recipeTl.length) {
+    let gd = `M${sx(0).toFixed(1)} ${sy(0).toFixed(1)}`;
+    let prevG = 0;
+    for (const seg of recipeTl) {
+      gd += ` L${sx(seg.start_s).toFixed(1)} ${sy(prevG).toFixed(1)} L${sx(seg.pour_end_s).toFixed(1)} ${sy(seg.target_g).toFixed(1)}`;
+      if (seg.hold_end_s > seg.pour_end_s) {
+        gd += ` L${sx(seg.hold_end_s).toFixed(1)} ${sy(seg.target_g).toFixed(1)}`;
+      }
+      prevG = seg.target_g;
+    }
+    if (targetDur > recipeTl[recipeTl.length - 1].hold_end_s) {
+      gd += ` L${sx(targetDur).toFixed(1)} ${sy(prevG).toFixed(1)}`;
+    }
+    html += `<path d="${gd}" fill="none" stroke="#9aa896" stroke-width="1.6" stroke-dasharray="5 4"/>`;
+  } else if (!isQuick && recipeMarks.length) {
     const ghostDur = Math.max(30, targetDur * 0.78);
     const segSpan = ghostDur / recipeMarks.length;
     let gd = `M${sx(0).toFixed(1)} ${sy(0).toFixed(1)}`;

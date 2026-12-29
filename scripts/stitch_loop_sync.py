@@ -52,14 +52,12 @@ def fetch_remote_audit(ssh_host: str, remote_script: str, days: int, journal_hou
 
 
 def _signal_fingerprint(audit: dict) -> str:
+    # Hash monotonic watermarks + cumulative space counts so quiet hours with sliding-window expirations cleanly SKIP
     stable = {
+        "watermarks": audit.get("watermarks", {}),
         "spaces_funnel": audit.get("spaces_funnel", []),
-        "ai_usage_by_day": audit.get("ai_usage_by_day", []),
-        "ai_errors": audit.get("ai_errors", []),
-        "client_errors": audit.get("client_errors", []),
-        "ux_funnel": audit.get("ux_funnel", []),
-        "personal_bar_sessions": audit.get("personal_bar_sessions", []),
-        "journal_highlights": audit.get("journal_highlights", []),
+        "ai_errors_cnt": len(audit.get("ai_errors", [])),
+        "client_errors_cnt": len(audit.get("client_errors", [])),
     }
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 

@@ -96,6 +96,12 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn('id="sp-claim-unlock-btn"', html)
         self.assertIn("has_beans", space_js)
         self.assertIn("_telemetryHeaders()", perf_js)
+        # Coached recipe primary button launches timer/BLE and both canvases plot real timeline timestamps
+        coach_js = (WEB_DIR / "coach_viz.js").read_text("utf-8")
+        ble_js = (WEB_DIR / "ble_scale.js").read_text("utf-8")
+        self.assertIn("launchCoachedTimer", coach_js)
+        self.assertIn("_getTimerRecipeTimeline", timer_js)
+        self.assertIn("_getTimerRecipeTimeline", ble_js)
 
 
 if __name__ == "__main__":
