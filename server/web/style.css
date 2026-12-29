@@ -1182,29 +1182,29 @@ body.space-readonly .roast-date svg{display:none}
   .latte-curtain-picks{grid-template-columns:1fr;gap:6px}
   .detail{gap:10px}
   .stage-card{padding:14px 13px;border-radius:12px}
-  .hero-card{padding:14px 13px 13px}
-  .hero-grid{gap:10px}
+  .hero-card{padding:11px 12px 11px}
+  .hero-grid{gap:7px}
   .hero-left{display:contents}
   .hero-top{order:1}
   .hero-head{order:2}
   #quality{order:3}
-  .telemetry-band{order:4;grid-template-columns:1fr;gap:8px;padding:9px 10px}
+  .telemetry-band{order:4;grid-template-columns:1fr;gap:6px;padding:7px 10px}
   .phase-explain{order:4}
-  .hero-right{order:5;padding:9px 10px 8px}
-  .hero-takeaway{order:6;padding:8px 10px}
+  .hero-right{order:5;padding:7px 9px 6px}
+  .hero-takeaway{order:6;padding:7px 9px}
   .hero-actions{order:7;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
-  .hero-taste{order:8;padding-top:9px;gap:6px}
-  .hero-head h2{font-size:20px}
+  .hero-taste{order:8;padding-top:8px;gap:6px}
+  .hero-head h2{font-size:19px}
   .hero-flavor{font-size:11.5px}
-  .metrics strong{font-size:19px}
-  .hero-svg-viz{padding-left:0;padding-top:7px;border-left:0;border-top:1px solid #e5e2d7;justify-content:space-around}
-  .ring-svg{width:34px;height:34px}
-  #chart{min-height:152px}
-  .chart-tabs button{min-height:26px;padding:0 8px;font-size:11px}
+  .metrics strong{font-size:18px}
+  .hero-svg-viz{padding-left:0;padding-top:6px;border-left:0;border-top:1px solid #e5e2d7;justify-content:space-around}
+  .ring-svg{width:32px;height:32px}
+  #chart{min-height:130px;max-height:142px}
+  .chart-tabs button{min-height:25px;padding:0 8px;font-size:11px}
   .replay-readout{font-size:10.5px}
-  .hero-takeaway-text{font-size:12.5px}
-  .hero-primary{width:100%;min-height:42px;font-size:13.5px}
-  .hero-sec-btn{min-height:42px;padding:0 11px;font-size:12px}
+  .hero-takeaway-text{font-size:12px}
+  .hero-primary{width:100%;min-height:40px;font-size:13.5px}
+  .hero-sec-btn{min-height:40px;padding:0 11px;font-size:12px}
   .taste-inline-row{flex-direction:column;align-items:stretch;gap:6px}
   .taste-cal-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%}
   .taste-cal-btn{min-height:30px;padding:0 4px;font-size:11px}
