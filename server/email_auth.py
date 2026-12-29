@@ -163,6 +163,9 @@ def request_email_code(db, email_raw: str, *, client_id: str, ip_raw: str, secre
 
     code = f"{secrets.randbelow(1_000_000):06d}"
     code_hash = _hash_code(email, code, secret)
+    # Dispatch email BEFORE persisting so delivery failures never invalidate a prior valid OTP
+    send_fn = sender or send_smtp_code
+    send_fn(email, code)
     with db:
         db.execute(
             """INSERT INTO email_codes(email, code_hash, client_id, ip_hash, attempts, expires_ms, used_ms, created_ms)
@@ -171,8 +174,6 @@ def request_email_code(db, email_raw: str, *, client_id: str, ip_raw: str, secre
         )
         db.execute("DELETE FROM email_codes WHERE created_ms < ?", (now - 86_400_000,))
 
-    send_fn = sender or send_smtp_code
-    send_fn(email, code)
     logging.info("Email verification code dispatched for %s", email.split("@")[-1])
     return {"ok": True, "expires_in_s": CODE_TTL_MS // 1000}
 

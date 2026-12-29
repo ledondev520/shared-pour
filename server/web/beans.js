@@ -162,6 +162,11 @@ function openBeanCardScanner(source = 'toolbar') {
 
 $('bean-scan-btn').addEventListener('click', () => openBeanCardScanner('toolbar'));
 
+$('bean-file').addEventListener('cancel', () => {
+  if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_cancel', uploadTargetBeanId ? 'update_bean' : 'new_bean');
+  uploadTargetBeanId = null;
+});
+
 $('bean-file').addEventListener('change', async () => {
   const file = $('bean-file').files[0];
   if (!file) return;
@@ -186,7 +191,10 @@ $('bean-file').addEventListener('change', async () => {
     renderBeans(true);
     persistCurrentSnapshot();
     schedulePoll(350);
-  } catch (error) { toast(error.message); }
+  } catch (error) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_err', String(error?.message || 'err').slice(0, 60));
+    toast(error.message);
+  }
   finally { uploadTargetBeanId = null; btn.disabled = false; }
 });
 
@@ -535,15 +543,16 @@ function renderBeans(force = false) {
   renderAdvisor(cachedAdvisor);
   const sig = computeBeansSig();
   const container = $('bean-list');
-  const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
+  const showSearch = beanList.length > 1;
+  const filtered = (showSearch && typeof getFilteredBeans === 'function') ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
   if ($('beans-toolbar')) $('beans-toolbar').hidden = beanList.length === 0;
   if ($('bean-scan-btn')) $('bean-scan-btn').hidden = beanList.length === 0;
-  if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
+  if ($('bean-search-bar')) $('bean-search-bar').hidden = !showSearch;
   if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
-  if ($('bean-filter-empty')) $('bean-filter-empty').hidden = beanList.length === 0 || filtered.length > 0;
+  if ($('bean-filter-empty')) $('bean-filter-empty').hidden = !showSearch || filtered.length > 0;
   if ($('bean-match-count')) {
-    $('bean-match-count').textContent = beanList.length ? `显示 ${filtered.length} / ${beanList.length} 支` : '';
+    $('bean-match-count').textContent = showSearch ? `显示 ${filtered.length} / ${beanList.length} 支` : '';
   }
   if (!force && sig === lastBeansSig && container.childElementCount === filtered.length) return;
   lastBeansSig = sig;
@@ -693,8 +702,8 @@ function renderBeans(force = false) {
     const st = b.shared_stats;
     const isMultiBar = Boolean(st && st.bar_count >= 2);
     const hubLbl = isMultiBar
-      ? `共饮 · ${st.bar_count}吧台 ${st.brew_count}杯`
-      : (st && st.brew_count >= 1 ? `共饮 · ${st.brew_count}杯` : '共饮');
+      ? `共饮 ${st.bar_count}台${st.brew_count}杯`
+      : (st && st.brew_count >= 1 ? `共饮 ${st.brew_count}杯` : '共饮');
     const hubBtn = element('button', 'bean-shared-btn' + (isMultiBar ? ' multi' : ''), hubLbl);
     hubBtn.type = 'button';
     hubBtn.addEventListener('click', () => openSharedBeanSheet({beanId: b.id, title: b.name}));
@@ -792,10 +801,10 @@ function renderBeans(force = false) {
       }
       const recalBtn = element('button', 'icon-btn recipe-rerun-btn owner-only');
       recalBtn.type = 'button';
-      recalBtn.setAttribute('aria-label', '重新生成推荐配方');
-      recalBtn.title = '重新生成推荐配方';
+      recalBtn.setAttribute('aria-label', '重算配方');
+      recalBtn.title = '重算配方';
       recalBtn.append(tinyIcon('refresh'));
-      recalBtn.addEventListener('click', () => triggerBeanAnalyze(b, '正在重新生成推荐配方...'));
+      recalBtn.addEventListener('click', () => triggerBeanAnalyze(b, '正在重算配方...'));
       rActs.append(recalBtn);
       rHead.append(rActs);
       box.append(rHead);
@@ -875,7 +884,7 @@ function renderBeans(force = false) {
       if (r.tip) box.append(element('p', 'bean-tip', r.tip));
       card.append(box);
     } else if (b.ai_status !== 'pending' && !b.recipe) {
-      const retry = element('button', 'quiet-btn copy-btn', '生成推荐配方');
+      const retry = element('button', 'quiet-btn copy-btn', '生成配方');
       retry.type = 'button';
       retry.addEventListener('click', () => triggerBeanAnalyze(b, '正在识别豆卡并生成配方...'));
       card.append(retry);
@@ -907,11 +916,23 @@ async function shareSameBeanLink(bean, btn) {
     const url = _sharedBeanShareUrl(code);
     const txt = `同款豆「${bean.name}」共饮本，点开收进你的吧台，一起叠雷达比冲法：${url}`;
     if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_share', code);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(txt);
-      toast('已复制同款豆链接，直接发群里即可');
-    } else if (typeof _copyTextToClipboard === 'function') {
+    if (navigator.share && (navigator.maxTouchPoints > 0 || /iPhone|iPad|Android/i.test(navigator.userAgent || ''))) {
+      try {
+        await navigator.share({title: `同豆共饮 · ${bean.name}`, text: `同款豆「${bean.name}」共饮本`, url});
+        return;
+      } catch (se) {
+        if (se && se.name === 'AbortError') return;
+      }
+    }
+    if (typeof _copyTextToClipboard === 'function') {
       _copyTextToClipboard(txt, '已复制同款豆链接，直接发群里即可');
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(txt);
+        toast('已复制同款豆链接，直接发群里即可');
+      } catch {
+        prompt('复制同款豆共饮链接：', txt);
+      }
     } else {
       prompt('复制同款豆共饮链接：', txt);
     }
@@ -925,6 +946,7 @@ async function shareSameBeanLink(bean, btn) {
 let _sbBound = false;
 let _sbCurrentCode = '';
 let _sbCurrentTitle = '';
+const _revealedSharedBeans = new Set();
 
 function closeSharedBeanSheet() {
   const bd = $('shared-bean-backdrop');
@@ -953,14 +975,14 @@ function _ensureSharedBeanBound() {
 }
 
 async function importSharedBeanToCurrentSpace(code, opts = {}) {
-  if (!code) return;
+  if (!code) return null;
   beginMutation();
   try {
     const res = await api('/api/beans/import', {shared_code: code});
     if (res?._versions) applyReturnedVersions(res._versions);
     if (res?.bean) upsertBeanLocal(res.bean);
     if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_import', code);
-    closeSharedBeanSheet();
+    if (!opts.keepOpen) closeSharedBeanSheet();
     if (!opts.stayOnView && typeof setView === 'function') setView('beans');
     renderBeans(true);
     if (lastStatus && res?.bean?.active) {
@@ -969,11 +991,15 @@ async function importSharedBeanToCurrentSpace(code, opts = {}) {
     }
     persistCurrentSnapshot();
     const nm = res?.bean?.name || '同款豆';
-    toast(opts.stayOnView
-      ? `已收「${nm}」，点「记第一杯」开冲`
-      : (res?.already_existed ? `「${nm}」已在你的豆库，已设为正在喝` : `已将「${nm}」收进你的吧台`));
+    if (!opts.silent) {
+      toast(opts.stayOnView
+        ? `已收「${nm}」，点「记第一杯」开冲`
+        : (res?.already_existed ? `「${nm}」已在你的豆库，已设为正在喝` : `已将「${nm}」收进你的吧台`));
+    }
+    return res?.bean || null;
   } catch (err) {
     if (!opts.silent) toast(err?.message || '收豆入库失败，请重试');
+    return null;
   } finally {
     endMutation();
   }
@@ -1038,30 +1064,54 @@ function _renderSharedBeanBody(hub) {
     actRow.append(element('span', 'sb-owned-pill', '已收豆库'));
   }
 
+  const launchSharedTimer = async (preset) => {
+    let beanId = hub.my_bean_id || null;
+    if (!beanId && !hub.already_in_space && _sbCurrentCode) {
+      const imported = await importSharedBeanToCurrentSpace(_sbCurrentCode, {stayOnView: true, silent: true});
+      if (imported && imported.id) {
+        beanId = imported.id;
+        hub.my_bean_id = imported.id;
+        hub.already_in_space = true;
+      }
+    }
+    closeSharedBeanSheet();
+    openBrewTimerSheet('live', {...preset, beanId});
+  };
+
   if (b.recipe && typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
     const base = _parseRecipeMetrics(b.recipe);
     const goTimer = element('button', 'quiet-btn copy-btn', '去计时');
     goTimer.type = 'button';
     goTimer.addEventListener('click', () => {
-      closeSharedBeanSheet();
-      openBrewTimerSheet('live', {
-        beanId: hub.my_bean_id || null,
-        doseG: base.dose,
-        tempC: base.temp,
-        waterG: base.water,
-      });
+      goTimer.disabled = true;
+      launchSharedTimer({doseG: base.dose, tempC: base.temp, waterG: base.water}).finally(() => { goTimer.disabled = false; });
     });
     actRow.append(goTimer);
   }
   frag.append(actRow);
 
-  // Cross-bar overlaid 5D sensory radar
+  // Cross-bar overlaid 5D sensory radar (respect blind tasting until viewer has tasted or explicitly peeks)
   if (hub.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
-    const sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
-      compact: true,
-      title: '同豆五维',
-    });
-    if (sBlock) frag.append(sBlock);
+    const blindHub = Boolean(hub.sensory_summary.count > 0 && !hub.viewer_has_tasted && !_revealedSharedBeans.has(_sbCurrentCode));
+    if (blindHub) {
+      const bar = element('div', 'sensory-blind-bar');
+      bar.append(element('span', 'sensory-blind-text', `已有 ${hub.sensory_summary.count} 次品鉴 · 盲评后揭晓`));
+      const peek = element('button', 'sensory-blind-peek', '看雷达');
+      peek.type = 'button';
+      peek.addEventListener('click', () => {
+        _revealedSharedBeans.add(_sbCurrentCode);
+        if (typeof trackUxEvent === 'function') trackUxEvent('blind_reveal', 'shared_bean');
+        _renderSharedBeanBody(hub);
+      });
+      bar.append(peek);
+      frag.append(bar);
+    } else {
+      const sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
+        compact: true,
+        title: '同豆五维',
+      });
+      if (sBlock) frag.append(sBlock);
+    }
   }
 
   // Multi-bar brew parameter comparison list
@@ -1107,13 +1157,12 @@ function _renderSharedBeanBody(hub) {
         const useBtn = element('button', 'quiet-btn copy-btn', '用这组冲');
         useBtn.type = 'button';
         useBtn.addEventListener('click', () => {
-          closeSharedBeanSheet();
-          openBrewTimerSheet('live', {
-            beanId: hub.my_bean_id || null,
+          useBtn.disabled = true;
+          launchSharedTimer({
             doseG: r.dose_g || 15,
             tempC: r.temp_c || 92,
             waterG: r.water_g || 240,
-          });
+          }).finally(() => { useBtn.disabled = false; });
         });
         foot.append(useBtn);
       }

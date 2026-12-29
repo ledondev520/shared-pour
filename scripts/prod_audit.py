@@ -78,9 +78,10 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
         ]
         rows = cur.execute(
             "SELECT space_id, client_hash, ua_short, event, detail, ts_ms "
-            "FROM ux_events WHERE space_id > 0 AND ts_ms >= ? ORDER BY ts_ms ASC LIMIT 200",
+            "FROM ux_events WHERE space_id > 0 AND ts_ms >= ? ORDER BY ts_ms DESC LIMIT 200",
             (cutoff_ms,),
         ).fetchall()
+        rows.reverse()
         by_sess = {}
         for r in rows:
             key = f"s{r['space_id']}:{r['client_hash']}"

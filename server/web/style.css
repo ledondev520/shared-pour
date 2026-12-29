@@ -1044,7 +1044,7 @@ body:has(.sheet-backdrop:not([hidden])) .toast{bottom:auto;top:16px}
 .quota-progress::-webkit-progress-bar{background:#e4e2d7;border-radius:999px}
 .quota-progress::-webkit-progress-value{background:var(--green);border-radius:999px}
 .sp-edit-form{display:grid;gap:11px}
-.sp-text-link{display:block;text-align:center;font-size:12.5px;color:var(--muted);text-decoration:none;padding:4px 0}
+.sp-text-link{display:block;width:100%;text-align:center;font-size:12.5px;color:var(--muted);text-decoration:none;padding:4px 0;background:none;border:0;cursor:pointer}
 .sp-text-link:hover{color:var(--green)}
 .sp-unlock-footer{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .sp-unlock-footer a{text-decoration:none;color:var(--ink)}
@@ -1237,21 +1237,22 @@ body.space-readonly .roast-date svg{display:none}
   .hero-right{order:5;padding:7px 9px 6px}
   .hero-takeaway{order:6;padding:7px 9px}
   .hero-actions{order:7;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
-  .hero-taste{order:8;padding-top:8px;gap:6px}
+  .hero-taste{order:8;padding-top:6px;gap:5px}
   .hero-head h2{font-size:19px}
   .hero-flavor{font-size:11.5px}
   .metrics strong{font-size:18px}
   .hero-svg-viz{padding-left:0;padding-top:6px;border-left:0;border-top:1px solid #e5e2d7;justify-content:space-around}
   .ring-svg{width:32px;height:32px}
-  #chart{min-height:130px;max-height:142px}
+  #chart{min-height:116px;max-height:126px}
   .chart-tabs button{min-height:25px;padding:0 8px;font-size:11px}
   .replay-readout{font-size:10.5px}
   .hero-takeaway-text{font-size:12px}
   .hero-primary{width:100%;min-height:40px;font-size:13.5px}
   .hero-sec-btn{min-height:40px;padding:0 11px;font-size:12px}
-  .taste-inline-row{flex-direction:column;align-items:stretch;gap:6px}
-  .taste-cal-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%}
-  .taste-cal-btn{min-height:30px;padding:0 4px;font-size:11px}
+  .taste-inline-row{flex-direction:row;align-items:center;gap:6px}
+  .taste-inline-label{flex-shrink:0;font-size:11px}
+  .taste-cal-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;flex:1;min-width:0}
+  .taste-cal-btn{min-height:28px;padding:0 4px;font-size:11px}
   .onboard-steps{grid-template-columns:1fr}
   .latte-stats{grid-template-columns:1fr;gap:12px;padding:12px 13px}
   .latte-avg-rings{padding-left:0;padding-top:10px;border-left:0;border-top:1px solid var(--line);justify-content:space-around}

@@ -279,7 +279,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         return res
 
     def _build_bootstrap(db, query: str, ai_on: bool, guest_profile: dict,
-                         space: dict, is_owner: bool, my_space: dict | None) -> tuple[dict, str]:
+                         space: dict, is_owner: bool, my_space: dict | None, user_id: int = 0) -> tuple[dict, str]:
         sid = int(space['id'])
         qs = parse_qs(query)
         req_bid = _parse_int_param(qs, 'brew')
@@ -303,7 +303,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             return {'unchanged': True, 'status': st}, etag
 
         bean_map = {b['id']: b for b in bean_list}
-        detail = _load_detail(db, first_id, compact=True, cid=cid, ai_on=ai_on, bean_map=bean_map, space_id=sid) if first_id else None
+        detail = _load_detail(db, first_id, compact=True, cid=cid, ai_on=ai_on, bean_map=bean_map, space_id=sid, user_id=user_id) if first_id else None
         l_list = store.cached_list_latte_arts(db, client_id=cid, space_id=sid)
         result = {'status': st, 'brews': b_list, 'beans': bean_list, 'latte_arts': l_list, 'detail': detail, 'advisor': adv}
         etag = _status_etag(st, extra=f"boot:{sid}:{asset_ver}:{first_id}:{detail['ver'] if detail else ''}")
@@ -515,10 +515,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 ai_on = bool(reviewer and reviewer.enabled)
                 sid = int(space['id'])
                 try:
+                    uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                     with closing(store.connect()) as db:
-                        g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
+                        g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                         my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
-                        boot, boot_etag = _build_bootstrap(db, parts.query, ai_on, g_prof, space, is_owner, my_sp)
+                        boot, boot_etag = _build_bootstrap(db, parts.query, ai_on, g_prof, space, is_owner, my_sp, user_id=uid)
                     page_cache = 'private, no-cache' if public_notebook else 'private, no-store'
                     if public_notebook and g_cookie is None and _etag_matches(self.headers.get('If-None-Match'), boot_etag):
                         self.reply(304, b'', mime='text/html; charset=utf-8', cache=page_cache, etag=boot_etag)
@@ -628,7 +629,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 if route == '/api/bootstrap':
                     g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                     my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
-                    result, etag = _build_bootstrap(db, query, ai_on, g_prof, space, is_owner, my_sp)
+                    result, etag = _build_bootstrap(db, query, ai_on, g_prof, space, is_owner, my_sp, user_id=uid)
                     self._reply_json_etag(result, etag, cookie=resp_cookies)
                     return
 
@@ -655,7 +656,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
                     items = notebook.batch_brew_details(
                         db, ids, compact=compact, client_id=cid, no_bean_card=no_bc,
-                        db_path=store.path, points_cache=store.points_cache, ai_enabled=ai_on, space_id=sid,
+                        db_path=store.path, points_cache=store.points_cache, ai_enabled=ai_on, space_id=sid, user_id=uid,
                     )
                     raw = json.dumps({'items': items}, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
@@ -705,7 +706,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 m_sb = RE_SHARED_BEAN.fullmatch(route)
                 if m_sb:
                     result = shared_beans.get_shared_bean_hub(
-                        db, store.path, shared_code=m_sb.group(1), space_id=sid, client_id=cid,
+                        db, store.path, shared_code=m_sb.group(1), space_id=sid, client_id=cid, user_id=uid,
                     )
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
@@ -714,7 +715,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 m_bsh = RE_BEAN_SHARED.fullmatch(route)
                 if m_bsh:
                     result = shared_beans.get_shared_bean_hub(
-                        db, store.path, bean_id=int(m_bsh.group(1)), space_id=sid, client_id=cid,
+                        db, store.path, bean_id=int(m_bsh.group(1)), space_id=sid, client_id=cid, user_id=uid,
                     )
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
@@ -738,6 +739,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         def _handle_sync(self, query: str, qs: dict, cid: str, g_cookie, cookie_hdr: str,
                          ip_name: str, ai_on: bool, space: dict, is_owner: bool):
             sid = int(space['id'])
+            uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
             owner_hdr = (self.headers.get('X-Space-Owner') or '').strip()
             heal_cookie = spaces.heal_owner_cookie(
                 space, is_owner, cookie_hdr, space_secret, client_id=cid, owner_header=owner_hdr
@@ -756,7 +758,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             def _snapshot():
                 gen = store.stamp()[0]
                 with closing(store.connect()) as db:
-                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                     my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
                     b_list = store.cached_list_brews(db, space_id=sid)
                     ov = store.cached_overview(db, space_id=sid)
@@ -782,7 +784,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         bmap = {b['id']: b for b in bean_list} if bean_list is not None else None
                         try:
                             detail = _load_detail(db, req_bid, compact=True, cid=cid, ai_on=ai_on,
-                                                  no_bean_card=no_bc, bean_map=bmap, space_id=sid)
+                                                  no_bean_card=no_bc, bean_map=bmap, space_id=sid, user_id=uid)
                             cur_dv = detail['ver']
                         except LookupError:
                             detail = None
@@ -1001,10 +1003,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             m = RE_BREW_ID.fullmatch(route)
             if m:
                 brew_id = int(m.group(1))
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                 with closing(store.connect()) as db:
                     notebook.annotate(db, brew_id, body, space_id=sid, is_owner=is_owner)
                     store.bump()
-                    result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
+                    result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid, user_id=uid)
                     result['_versions'] = store.current_versions(db, space_id=sid)
                 if isinstance(body, dict) and ('dose_g' in body or 'bean_id' in body):
                     schedule_advisor(space_id=sid)
@@ -1034,9 +1037,9 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 schedule_share_card(brew_id)
                 with closing(store.connect()) as db:
                     if lite:
-                        result = self._lite_comments_reply(db, brew_id, cid, sid)
+                        result = self._lite_comments_reply(db, brew_id, cid, sid, user_id=uid)
                     else:
-                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid, user_id=uid)
                         result['_versions'] = store.current_versions(db, space_id=sid)
                 self.reply(200, result, cookie=g_cookie)
                 return
@@ -1044,16 +1047,17 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             m = RE_BREW_COMMENT_DEL.fullmatch(route)
             if m:
                 brew_id, comment_id = int(m.group(1)), int(m.group(2))
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                 with closing(store.connect()) as db:
                     notebook.delete_comment(db, brew_id, comment_id, db_path=store.path,
-                                            space_id=sid, client_id=cid, is_owner=is_owner)
+                                            space_id=sid, client_id=cid, is_owner=is_owner, user_id=uid)
                 store.bump()
                 schedule_share_card(brew_id)
                 with closing(store.connect()) as db:
                     if lite:
-                        result = self._lite_comments_reply(db, brew_id, cid, sid)
+                        result = self._lite_comments_reply(db, brew_id, cid, sid, user_id=uid)
                     else:
-                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid, user_id=uid)
                         result['_versions'] = store.current_versions(db, space_id=sid)
                 self.reply(200, result)
                 return
@@ -1061,26 +1065,29 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             m = RE_BREW_COMMENT_RETRY.fullmatch(route)
             if m:
                 brew_id, comment_id = int(m.group(1)), int(m.group(2))
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                 if not comment_coach or not comment_coach.enabled:
                     self.reply(503, {'error': 'AI 回复尚未启用'})
                     return
                 with closing(store.connect()) as db:
                     row = db.execute(
-                        """SELECT c.id, c.client_id, c.ai_reply_status
+                        """SELECT c.id, c.client_id, c.user_id, c.ai_reply_status
                            FROM brew_comments c JOIN brews b ON b.id=c.brew_id
                            WHERE c.id=? AND c.brew_id=? AND b.space_id=?""",
                         (comment_id, brew_id, sid),
                     ).fetchone()
                     if not row:
                         raise LookupError('comment not found')
-                    if sid > 0 and not is_owner and (row['client_id'] or '') != cid:
+                    ruid = int(row['user_id'] or 0) if 'user_id' in row.keys() else 0
+                    is_author = bool((cid and (row['client_id'] or '') == cid) or (uid and ruid and ruid == uid))
+                    if sid > 0 and not is_owner and not is_author:
                         raise spaces.SpaceForbiddenError('仅留言本人或吧主可重发回复')
                 comment_coach.schedule(brew_id, comment_id)
                 with closing(store.connect()) as db:
                     if lite:
-                        result = self._lite_comments_reply(db, brew_id, cid, sid)
+                        result = self._lite_comments_reply(db, brew_id, cid, sid, user_id=uid)
                     else:
-                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid, user_id=uid)
                         result['_versions'] = store.current_versions(db, space_id=sid)
                 self.reply(200, result, cookie=g_cookie)
                 return
@@ -1177,8 +1184,9 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     return
 
             if route.startswith('/api/latte'):
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                 with closing(store.connect()) as db:
-                    g_prof = notebook.get_guest_profile(db, cid, self.ip_guest_name(), space_id=sid)
+                    g_prof = notebook.get_guest_profile(db, cid, self.ip_guest_name(), space_id=sid, user_id=uid)
                 l_res = latte_art.handle_post(
                     store, route, body, client_id=cid, guest_profile=g_prof,
                     latte_coach=latte_coach, space_id=sid, is_owner=is_owner,
@@ -1189,11 +1197,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
             self.reply(404, {'error': 'not found'})
 
-        def _lite_comments_reply(self, db, brew_id: int, cid: str, space_id: int = 0) -> dict:
+        def _lite_comments_reply(self, db, brew_id: int, cid: str, space_id: int = 0, user_id: int = 0) -> dict:
             row = db.execute('SELECT * FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone()
             if not row:
                 raise LookupError('brew not found')
-            comments = notebook.list_comments(db, brew_id, client_id=cid, db_path=store.path)
+            comments = notebook.list_comments(db, brew_id, client_id=cid, db_path=store.path, user_id=user_id)
             review = ai_review.read_review(db, brew_id)
             sc = ai_review.read_kv(db, f'share_card:{brew_id}')
             b = notebook.public_brew(row, len(comments), review['status'] if review else None)

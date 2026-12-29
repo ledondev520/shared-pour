@@ -107,7 +107,9 @@ function applySpaceStatus(status) {
   if (typeof trackUxEvent === 'function' && sp) {
     const roleKind = sp.is_main ? 'main' : (sp.is_owner ? 'personal_owner' : 'personal_guest');
     const brewCnt = Number(status.stats?.total || 0);
-    trackUxEvent('page_open', `${roleKind}:${brewCnt > 0 ? 'active' : 'empty'}`);
+    const beanCnt = Number(status.stats?.beans || 0);
+    const stateKind = brewCnt > 0 ? 'active' : (beanCnt > 0 ? 'has_beans' : 'empty');
+    trackUxEvent('page_open', `${roleKind}:${stateKind}`);
   }
   if (typeof checkSharedBeanQueryParams === 'function') {
     queueMicrotask(() => checkSharedBeanQueryParams());
@@ -138,7 +140,12 @@ function _ensurePinyinSlugLoaded() {
       if (typeof _updateSlugPreview === 'function') _updateSlugPreview();
       resolve();
     };
-    sc.onerror = () => resolve();
+    sc.onerror = () => {
+      // Clear cached promise so subsequent claim opens or title edits can retry after flaky mobile networks
+      _pinyinScriptPromise = null;
+      sc.remove();
+      resolve();
+    };
     document.head.append(sc);
   });
   return _pinyinScriptPromise;
@@ -219,10 +226,15 @@ function openSpaceClaimSheet() {
   const bd = $('space-claim-backdrop');
   if (!bd) return;
   _ensurePinyinSlugLoaded();
-  if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_open', currentSpace?.slug || 'main');
-  const hasSlug = Boolean($('sp-slug')?.value.trim());
-  _slugManualTouched = hasSlug;
-  if (!hasSlug) _claimFallbackSlug = '';
+  if (typeof trackUxEvent === 'function') {
+    trackUxEvent('bar_claim_open', (currentSpace && !currentSpace.is_main) ? 'personal' : 'main');
+  }
+  const curSlug = ($('sp-slug')?.value || '').trim();
+  if (!curSlug) {
+    _slugManualTouched = false;
+    _claimFallbackSlug = '';
+  }
+  if ($('sp-claim-unlock-btn')) $('sp-claim-unlock-btn').hidden = !isCurrentSpaceReadOnly();
   if ($('sp-more-fields')) $('sp-more-fields').open = false;
   if ($('sp-claim-error')) $('sp-claim-error').textContent = '';
   _updateSlugPreview();
@@ -523,7 +535,10 @@ function initSpaceUI() {
     if (!currentSpace) return;
     _copyTextToClipboard(_spaceAbsoluteUrl(currentSpace.slug), '已复制专属吧台链接');
   });
-  $('sp-title')?.addEventListener('input', _updateSlugPreview);
+  $('sp-title')?.addEventListener('input', () => {
+    if (typeof window.chineseToPinyinSlug !== 'function') _ensurePinyinSlugLoaded();
+    _updateSlugPreview();
+  });
   $('sp-slug')?.addEventListener('input', () => {
     _slugManualTouched = Boolean($('sp-slug')?.value.trim());
     _updateSlugPreview();
@@ -539,7 +554,20 @@ function initSpaceUI() {
   $('space-claim-backdrop')?.addEventListener('click', e => {
     if (e.target === $('space-claim-backdrop')) closeSpaceClaimSheet();
   });
+  let _lastNativeInvalidAt = 0;
+  $('space-claim-form')?.addEventListener('invalid', e => {
+    const now = Date.now();
+    if (now - _lastNativeInvalidAt < 400) return;
+    _lastNativeInvalidAt = now;
+    if (typeof trackUxEvent === 'function') {
+      trackUxEvent('bar_claim_err', `native_${e.target?.id || 'field'}`);
+    }
+  }, true);
   $('space-claim-form')?.addEventListener('submit', _submitClaimSpace);
+  $('sp-claim-unlock-btn')?.addEventListener('click', () => {
+    closeSpaceClaimSheet();
+    openSpaceManageSheet();
+  });
 
   $('space-manage-close')?.addEventListener('click', closeSpaceManageSheet);
   $('space-manage-backdrop')?.addEventListener('click', e => {

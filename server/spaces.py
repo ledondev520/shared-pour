@@ -392,7 +392,14 @@ def create_space(db, body: dict, *, client_id: str, ip_raw: str, secret: str,
                  cookie_header: str = "") -> tuple[dict, str]:
     if not isinstance(body, dict):
         raise ValueError("参数格式不正确")
+    owner_uid = email_auth.parse_user_id(cookie_header, secret) if (cookie_header and secret) else 0
     existing_mine = get_space_by_owner(db, client_id)
+    if not existing_mine and owner_uid > 0:
+        row = db.execute(
+            "SELECT * FROM spaces WHERE id > 0 AND owner_user_id=? ORDER BY id ASC LIMIT 1",
+            (owner_uid,),
+        ).fetchone()
+        existing_mine = dict(row) if row else None
     if existing_mine:
         raise ValueError(f"你已经认领过「{existing_mine['title']}」吧台（/s/{existing_mine['slug']}/），每人限认领 1 间")
     slug = _clean_slug(body.get("slug", ""))
@@ -418,7 +425,6 @@ def create_space(db, body: dict, *, client_id: str, ip_raw: str, secret: str,
         raise PermissionError("当前网络创建吧台过于频繁，请 1 小时后再试")
 
     pw_hash = hash_passcode(passcode)
-    owner_uid = email_auth.parse_user_id(cookie_header, secret) if (cookie_header and secret) else 0
     with db:
         cur = db.execute(
             """INSERT INTO spaces(slug, title, subtitle, owner_name, owner_hash, owner_client_id, owner_user_id, daily_ai_limit, created_ms, updated_ms)
@@ -530,7 +536,8 @@ def record_client_error(db, space_id: int, body: dict, *, ua: str = "", ip_raw: 
 
 ALLOWED_UX_EVENTS = frozenset({
     "page_open", "bar_claim_open", "bar_claim_ok", "bar_claim_err",
-    "timer_open", "brew_save", "bean_scan_open", "bean_scan_ok",
+    "timer_open", "timer_abandon", "brew_save",
+    "bean_scan_open", "bean_scan_ok", "bean_scan_cancel", "bean_scan_err",
     "share_open", "share_send", "share_save", "share_copy",
     "role_switch", "tasting_submit", "blind_reveal",
     "shared_bean_open", "shared_bean_share", "shared_bean_import",
@@ -544,7 +551,7 @@ def record_ux_event(db, space_id: int, body: dict, *, ua: str = "", client_id: s
     event = re.sub(r"[^a-z0-9_-]", "", str(body.get("event") or "").lower())[:32]
     if event not in ALLOWED_UX_EVENTS:
         return None
-    detail = re.sub(r"\s+", " ", str(body.get("detail") or "")).strip()[:80]
+    detail = _ERR_SLUG_REDACT_RE.sub("/s/[bar]", re.sub(r"\s+", " ", str(body.get("detail") or "")).strip())[:80]
     ua_short = _short_ua(ua)
     seed = (client_id or ip_raw or "anon")[:64]
     client_hash = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]

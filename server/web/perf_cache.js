@@ -930,6 +930,15 @@ function _sanitizeErrPath(raw) {
     .replace(/\/s\/[a-z0-9][a-z0-9-]{0,30}(?=\/|$)/gi, '/s/[bar]')
     .slice(0, 80);
 }
+function _telemetryHeaders() {
+  const hdrs = {'Content-Type': 'application/json', 'X-Notebook': '1'};
+  let cid = (typeof guestInfo !== 'undefined' && guestInfo && guestInfo.client_id) ? String(guestInfo.client_id) : '';
+  if (!cid) {
+    try { cid = (localStorage.getItem(GUEST_ID_KEY) || '').trim(); } catch {}
+  }
+  if (cid) hdrs['X-Guest-Id'] = cid;
+  return hdrs;
+}
 function reportClientError(kind, message, source = '') {
   try {
     if (_clientErrSent >= 8) return;
@@ -952,7 +961,7 @@ function reportClientError(kind, message, source = '') {
     });
     fetch('./api/client-error', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Notebook': '1'},
+      headers: _telemetryHeaders(),
       body: payload,
       keepalive: true,
     }).catch(() => {});
@@ -973,7 +982,7 @@ function trackUxEvent(event, detail = '') {
     _uxEventSent++;
     fetch('./api/event', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Notebook': '1'},
+      headers: _telemetryHeaders(),
       body: JSON.stringify({event: ev, detail: String(detail || '').slice(0, 80)}),
       keepalive: true,
     }).catch(() => {});

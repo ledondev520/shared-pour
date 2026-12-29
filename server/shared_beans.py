@@ -23,18 +23,29 @@ _TASTE_LABELS = {
 }
 
 
+def _norm_part(raw: str) -> str:
+    return _NORM_STRIP_RE.sub("", str(raw or "").strip().lower())
+
+
 def norm_bean_key(name: str, roaster: str = "") -> str:
-    n = _NORM_STRIP_RE.sub("", str(name or "").strip().lower())
+    n = _norm_part(name)
     if not n or n == "正在识别豆卡":
         return ""
-    r = _NORM_STRIP_RE.sub("", str(roaster or "").strip().lower())
+    r = _norm_part(roaster)
     return f"{r}:{n}" if r else n
 
 
-def _row_matches_target(row, target_code: str, target_norm: str, target_name_only: str) -> bool:
+def _row_matches_target(row, target_code: str, target_norm: str, target_name_only: str, target_roaster: str = "") -> bool:
     rc = (row["shared_code"] or "").strip().lower()
     if target_code and rc == target_code:
         return True
+    row_roaster = _norm_part(row["roaster"])
+    tgt_roaster = _norm_part(target_roaster)
+    if not tgt_roaster and ":" in (target_norm or ""):
+        tgt_roaster = target_norm.split(":", 1)[0]
+    # Never merge two beans that explicitly specify different roasters
+    if row_roaster and tgt_roaster and row_roaster != tgt_roaster:
+        return False
     rn_full = norm_bean_key(row["name"], row["roaster"])
     rn_name = norm_bean_key(row["name"], "")
     if target_norm and len(target_norm) >= 3 and rn_full == target_norm:
@@ -61,7 +72,7 @@ def ensure_shared_code(db, bean_id: int, *, space_id: int) -> str:
     for other in all_rows:
         if int(other["id"]) == int(row["id"]):
             continue
-        if _row_matches_target(other, "", n_full, n_name):
+        if _row_matches_target(other, "", n_full, n_name, target_roaster=row["roaster"]):
             oc = (other["shared_code"] or "").strip().lower()
             if oc and SHARED_CODE_RE.fullmatch(oc) and not code:
                 code = oc
@@ -114,7 +125,7 @@ def shared_stats_map(db, local_rows: list) -> dict[int, dict]:
         total_tastings = 0
         found_code = code
         for b in all_beans:
-            if int(b["id"]) == int(row["id"]) or _row_matches_target(b, code, n_full, n_name):
+            if int(b["id"]) == int(row["id"]) or _row_matches_target(b, code, n_full, n_name, target_roaster=row["roaster"]):
                 matched_spaces.add(int(b["space_id"] or 0))
                 bid = int(b["id"])
                 total_brews += brew_counts.get(bid, 0)
@@ -163,7 +174,7 @@ def _find_group_rows(db, *, shared_code: str | None = None, bean_id: int | None 
     n_full = norm_bean_key(target["name"], target["roaster"])
     n_name = norm_bean_key(target["name"], "")
     all_rows = db.execute("SELECT * FROM beans ORDER BY id ASC").fetchall()
-    matched = [r for r in all_rows if int(r["id"]) == int(target["id"]) or _row_matches_target(r, code, n_full, n_name)]
+    matched = [r for r in all_rows if int(r["id"]) == int(target["id"]) or _row_matches_target(r, code, n_full, n_name, target_roaster=target["roaster"])]
     if not code:
         for r in matched:
             if r["shared_code"]:
@@ -195,6 +206,7 @@ def get_shared_bean_hub(
     bean_id: int | None = None,
     space_id: int = 0,
     client_id: str = "",
+    user_id: int = 0,
 ) -> dict:
     """Return canonical bean info + cross-bar overlaid 5D sensory radar + recipe comparison list."""
     matched, code = _find_group_rows(db, shared_code=shared_code, bean_id=bean_id, space_id=space_id if bean_id is not None else None)
@@ -233,7 +245,7 @@ def get_shared_bean_hub(
     if brew_ids:
         bph = ",".join("?" for _ in brew_ids)
         c_rows = db.execute(
-            f"SELECT id, brew_id, author, client_id, taste_tag, content, sensory_json "
+            f"SELECT id, brew_id, author, client_id, user_id, taste_tag, content, sensory_json "
             f"FROM brew_comments WHERE brew_id IN ({bph}) ORDER BY id ASC",
             brew_ids,
         ).fetchall()
@@ -243,7 +255,8 @@ def get_shared_bean_hub(
             comments_by_brew.setdefault(bid, []).append(c)
             s_obj = sensory.parse_sensory(c["sensory_json"])
             if s_obj:
-                if client_id and c["client_id"] and c["client_id"] == client_id:
+                c_uid = int(c["user_id"] or 0) if "user_id" in c.keys() else 0
+                if (client_id and c["client_id"] and c["client_id"] == client_id) or (user_id and c_uid and c_uid == int(user_id)):
                     viewer_has_tasted = True
                 brow = brew_lookup.get(bid)
                 sp_title = sp_map.get(int(brow["space_id"] or 0), {}).get("title", "分杯") if brow else "分杯"

@@ -444,6 +444,30 @@ class MultiSpaceTests(unittest.TestCase):
                 st, imp, _ = self._req(port, "POST", "/s/ming-bar/api/beans/import", {"shared_code": code}, headers={"X-Guest-Id": owner_cid})
                 self.assertEqual(st, 200)
                 self.assertEqual(imp["bean"]["name"], "埃塞 耶加雪菲")
+
+                # Shared bean hub never merges two beans from different explicit roasters
+                st, rb1, _ = self._req(port, "POST", "/api/beans", {"name": "花魁日晒", "roaster": "烘焙商A", "analyze": False})
+                self.assertEqual(st, 200)
+                st, rb2, _ = self._req(port, "POST", "/s/ming-bar/api/beans", {"name": "花魁日晒", "roaster": "烘焙商B", "analyze": False}, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                st, sh1, _ = self._req(port, "POST", f"/api/beans/{rb1['id']}/share", {})
+                st, sh2, _ = self._req(port, "POST", f"/s/ming-bar/api/beans/{rb2['id']}/share", {}, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                self.assertNotEqual(sh1["shared_code"], sh2["shared_code"])
+                st, hub1, _ = self._req(port, "GET", f"/api/shared-bean/{sh1['shared_code']}")
+                self.assertEqual(st, 200)
+                self.assertEqual(hub1["stats"]["bar_count"], 1)
+
+                # UX telemetry accepts drop-off events and redacts personal bar slugs
+                st, _, _ = self._req(port, "POST", "/s/ming-bar/api/event", {
+                    "event": "timer_abandon", "detail": "/s/ming-bar/running",
+                }, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.row_factory = sqlite3.Row
+                    ev = db.execute("SELECT event, detail FROM ux_events ORDER BY id DESC LIMIT 1").fetchone()
+                self.assertEqual(ev["event"], "timer_abandon")
+                self.assertNotIn("ming-bar", ev["detail"])
             finally:
                 srv.shutdown()
                 srv.server_close()

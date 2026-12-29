@@ -851,17 +851,20 @@ def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_i
     return {'id': comment_id, 'brew_id': brew_id, 'parent_id': parent_id, 'author': author, 'content': content, 'created_ms': now, 'has_image': bool(raw_img), 'sensory': clean_sens}
 
 
-def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, client_id: str = '', is_owner: bool = True):
+def delete_comment(db, brew_id, comment_id, db_path=None, *, space_id: int = 0, client_id: str = '', is_owner: bool = True, user_id: int = 0):
     if not db.execute('SELECT 1 FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone():
         raise LookupError('brew not found')
-    row = db.execute('SELECT id, parent_id, client_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
+    row = db.execute('SELECT id, parent_id, client_id, user_id FROM brew_comments WHERE id=? AND brew_id=?', (comment_id, brew_id)).fetchone()
     if not row:
         raise LookupError('comment not found')
     if int(space_id) == 0:
         if not is_owner:
             raise spaces.SpaceForbiddenError('仅吧主可以删除留言')
-    elif not is_owner and (not client_id or row['client_id'] != client_id):
-        raise spaces.SpaceForbiddenError('仅吧主或留言本人可以删除')
+    else:
+        ruid = int(row['user_id'] or 0) if 'user_id' in row.keys() else 0
+        is_author = bool((client_id and row['client_id'] == client_id) or (user_id and ruid and ruid == int(user_id)))
+        if not is_owner and not is_author:
+            raise spaces.SpaceForbiddenError('仅吧主或留言本人可以删除')
     ids = [int(row['id'])]
     if row['parent_id'] is None:
         children = db.execute('SELECT id FROM brew_comments WHERE brew_id=? AND parent_id=?', (brew_id, comment_id)).fetchall()
@@ -974,7 +977,7 @@ def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
 
 def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_id: str = '',
                        no_bean_card: bool = True, db_path: str | None = None,
-                       points_cache=None, ai_enabled: bool = False, space_id: int = 0) -> dict[str, dict]:
+                       points_cache=None, ai_enabled: bool = False, space_id: int = 0, user_id: int = 0) -> dict[str, dict]:
     clean: list[int] = []
     seen: set[int] = set()
     for raw_id in brew_ids:
@@ -994,12 +997,12 @@ def batch_brew_details(db, brew_ids: list[int], *, compact: bool = True, client_
     comments_by: dict[int, list[dict]] = {bid: [] for bid in rows}
     rq = ','.join('?' * len(rows))
     for cr in db.execute(
-        f'SELECT brew_id, id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
+        f'SELECT brew_id, id, parent_id, author, client_id, user_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
         f'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval, sensory_json '
         f'FROM brew_comments WHERE brew_id IN ({rq}) ORDER BY id ASC',
         tuple(rows.keys()),
     ):
-        comments_by[cr['brew_id']].append(_format_comment_row(cr, now, client_id, media_dir))
+        comments_by[cr['brew_id']].append(_format_comment_row(cr, now, client_id, media_dir, user_id=user_id))
     reviews_by: dict[int, dict] = {}
     for bid in rows:
         rv = ai_review.read_review(db, bid)

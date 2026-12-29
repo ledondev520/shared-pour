@@ -51,12 +51,39 @@ function _saveTimerSession() {
       startAt: timerStartAt,
       elapsedMs: timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs,
       stages: timerStages,
+      beanId: $('tm-bean-select')?.value || '',
+      dose: $('tm-dose')?.value || '',
+      temp: $('tm-temp')?.value || '',
+      targetWater: $('tm-target-water')?.value || '',
+      notes: $('tm-notes')?.value || '',
+      finWater: timerFinishing ? ($('tm-fin-water')?.value || '') : '',
+      finMin: timerFinishing ? ($('tm-fin-min')?.value || '') : '',
+      finSec: timerFinishing ? ($('tm-fin-sec')?.value || '') : '',
       savedAt: Date.now(),
     }));
   } catch {}
 }
 
-function _restoreTimerSession() {
+function _populateFinishInputs(elapsedMs, overrides = null) {
+  const rawDurS = Math.round(Math.max(0, Number(elapsedMs) || 0) / 1000);
+  const targetW = _targetTotalWater();
+  const lastStageG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
+  const defaultW = (lastStageG >= Math.round(targetW * 0.55) && lastStageG >= 30) ? Math.round(lastStageG) : targetW;
+  const useDurS = rawDurS >= 15 ? Math.min(900, rawDurS) : _targetDurationSec();
+  const finW = (overrides && overrides.finWater !== '' && overrides.finWater != null) ? String(overrides.finWater) : String(defaultW);
+  const finM = (overrides && overrides.finMin !== '' && overrides.finMin != null) ? String(overrides.finMin) : String(Math.floor(useDurS / 60));
+  const finS = (overrides && overrides.finSec !== '' && overrides.finSec != null) ? String(overrides.finSec) : String(useDurS % 60);
+  if ($('tm-fin-water')) $('tm-fin-water').value = finW;
+  if ($('tm-fin-min')) $('tm-fin-min').value = finM;
+  if ($('tm-fin-sec')) $('tm-fin-sec').value = finS;
+  if ($('tm-fin-hint')) {
+    $('tm-fin-hint').textContent = rawDurS < 15
+      ? '不足 15 秒，已按参考时长预填可改'
+      : (timerStages.length ? `已含 ${timerStages.length} 段节点` : '自动生成平滑曲线');
+  }
+}
+
+function _restoreTimerSession(hasPreset = false) {
   try {
     const raw = sessionStorage.getItem(TIMER_SESSION_KEY);
     if (!raw) return false;
@@ -65,18 +92,32 @@ function _restoreTimerSession() {
       sessionStorage.removeItem(TIMER_SESSION_KEY);
       return false;
     }
+    if (!hasPreset) {
+      if (s.beanId && $('tm-bean-select') && (beanList || []).some(b => String(b.id) === String(s.beanId))) {
+        $('tm-bean-select').value = String(s.beanId);
+      }
+      if (s.dose && $('tm-dose')) $('tm-dose').value = String(s.dose);
+      if (s.temp && $('tm-temp')) $('tm-temp').value = String(s.temp);
+      if (s.targetWater != null && $('tm-target-water')) $('tm-target-water').value = String(s.targetWater);
+      if (s.notes != null && $('tm-notes')) $('tm-notes').value = String(s.notes);
+      _updateTimerParamSummary();
+      _renderTimerGuide();
+    }
     timerStages = Array.isArray(s.stages) ? s.stages : [];
     timerFinishing = Boolean(s.finishing);
-    if (s.running && s.startAt > 0) {
+    if (s.running && s.startAt > 0 && !timerFinishing) {
       timerStartAt = Number(s.startAt);
       timerElapsedMs = Math.max(0, Date.now() - timerStartAt);
-      timerRunning = !timerFinishing;
-      if (timerRunning) _acquireTimerWakeLock();
+      timerRunning = true;
+      _acquireTimerWakeLock();
     } else {
       timerRunning = false;
       timerElapsedMs = Math.max(0, Number(s.elapsedMs) || 0);
     }
-    return timerRunning || timerElapsedMs > 0 || timerFinishing;
+    if (timerFinishing) {
+      _populateFinishInputs(timerElapsedMs, s);
+    }
+    return timerRunning || timerElapsedMs > 0 || timerStages.length > 0 || timerFinishing;
   } catch { return false; }
 }
 
@@ -828,7 +869,8 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   const bd = $('timer-sheet-backdrop');
   if (!bd) return;
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) {
-    toast('当前为只读参观模式，解锁吧主后可记录冲煮');
+    toast('请先解锁吧主权限');
+    if (typeof openSpaceManageSheet === 'function') openSpaceManageSheet();
     return;
   }
   timerCustomTimeline = (Array.isArray(preset?.customTimeline) && preset.customTimeline.length)
@@ -838,6 +880,10 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   if (preset) {
     if (preset.doseG && $('tm-dose')) $('tm-dose').value = String(preset.doseG);
     if (preset.tempC && $('tm-temp')) $('tm-temp').value = String(preset.tempC);
+    if ($('tm-target-water')) {
+      $('tm-target-water').value = preset.waterG ? String(Math.round(preset.waterG)) : '';
+      $('tm-target-water').placeholder = String(_targetTotalWater());
+    }
     if (preset.waterG && $('qk-water')) $('qk-water').value = String(Math.round(preset.waterG));
     else if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
     if (timerCustomTimeline?.length) {
@@ -847,6 +893,9 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
     }
     _updateTimerParamSummary();
     _renderTimerGuide();
+  } else if (!timerRunning && timerElapsedMs === 0 && !timerFinishing && $('tm-target-water')) {
+    $('tm-target-water').value = '';
+    $('tm-target-water').placeholder = String(_targetTotalWater());
   }
   _renderQuickPresets();
   _setTimerParamDrawer(false);
@@ -855,7 +904,7 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   _syncQuickBeanInputVisibility();
   setTimerMode(initialMode);
   if (!timerRunning && timerElapsedMs === 0 && !timerFinishing) {
-    const restored = _restoreTimerSession();
+    const restored = _restoreTimerSession(Boolean(preset));
     if (!restored) _resetTimerState();
     else {
       _syncTimerControls();
@@ -880,6 +929,10 @@ function closeBrewTimerSheet(force = false) {
   const bd = $('timer-sheet-backdrop');
   if (!bd || bd.hidden) return;
   if (timerRunning && !force && !confirm('正在计时中，确定先关闭并重置本次计时？')) return;
+  if (!force && typeof trackUxEvent === 'function') {
+    const state = timerFinishing ? 'finishing' : (timerRunning ? 'running' : (timerElapsedMs > 0 ? 'paused' : 'idle'));
+    trackUxEvent('timer_abandon', `${timerMode}:${state}`);
+  }
   if (timerRunning || force) _resetTimerState();
   else _releaseTimerWakeLock();
   bd.querySelector('.sheet')?.classList.remove('sheet-expanded');
@@ -1015,19 +1068,7 @@ function _enterFinishConfirm() {
   cancelAnimationFrame(timerRaf);
   _releaseTimerWakeLock();
 
-  const rawDurS = Math.round(elapsedMs / 1000);
-  const targetW = _targetTotalWater();
-  const lastStageG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
-  const defaultW = (lastStageG >= Math.round(targetW * 0.55) && lastStageG >= 30) ? Math.round(lastStageG) : targetW;
-  const useDurS = rawDurS >= 15 ? Math.min(900, rawDurS) : _targetDurationSec();
-  if ($('tm-fin-water')) $('tm-fin-water').value = String(defaultW);
-  if ($('tm-fin-min')) $('tm-fin-min').value = String(Math.floor(useDurS / 60));
-  if ($('tm-fin-sec')) $('tm-fin-sec').value = String(useDurS % 60);
-  if ($('tm-fin-hint')) {
-    $('tm-fin-hint').textContent = rawDurS < 15
-      ? '不足 15 秒，已按参考时长预填可改'
-      : (timerStages.length ? `已含 ${timerStages.length} 段节点` : '自动生成平滑曲线');
-  }
+  _populateFinishInputs(elapsedMs);
   _saveTimerSession();
   _syncTimerControls();
   _paintTimerRing();
@@ -1040,8 +1081,16 @@ async function _finishLiveTimer() {
   const durS = Math.round((mins * 60 + secs) * 10) / 10;
   const finalG = Number($('tm-fin-water')?.value || 0);
   const notes = ($('tm-notes')?.value || '').trim();
+  // Include stages ending right at or slightly near durS (clamped inside [0, durS]) so tapping save after a stage never drops it
   const stagesToSend = timerStages.length
-    ? timerStages.filter(s => s.end_s < durS && s.target_g <= finalG + 5)
+    ? timerStages
+        .filter(s => s.end_s <= durS + 1.5 && s.target_g <= finalG + 5)
+        .map(s => {
+          const endS = Math.min(durS, Math.max(2, Number(s.end_s) || 2));
+          const startS = Math.min(Math.max(0, endS - 2), Math.max(0, Number(s.start_s) || 0));
+          return {start_s: Math.round(startS * 10) / 10, end_s: Math.round(endS * 10) / 10, target_g: Math.min(finalG, Number(s.target_g) || 0)};
+        })
+        .filter(s => s.target_g >= 1)
     : [];
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
@@ -1142,7 +1191,9 @@ function initBrewTimerUI() {
   });
   $('tm-notes')?.addEventListener('input', _updateTimerParamSummary);
   $('tm-stage-g')?.addEventListener('input', () => _paintTimerRing());
-  $('tm-fin-water')?.addEventListener('input', () => _paintTimerRing());
+  $('tm-fin-water')?.addEventListener('input', () => { _saveTimerSession(); _paintTimerRing(); });
+  $('tm-fin-min')?.addEventListener('input', _saveTimerSession);
+  $('tm-fin-sec')?.addEventListener('input', _saveTimerSession);
   document.querySelectorAll('.tm-fin-step').forEach(btn => {
     btn.addEventListener('click', () => {
       const inp = $('tm-fin-water');
@@ -1150,6 +1201,7 @@ function initBrewTimerUI() {
       const delta = Number(btn.dataset.delta || 0);
       const next = Math.max(30, Math.min(2000, Math.round(Number(inp.value || _targetTotalWater()) + delta)));
       inp.value = String(next);
+      _saveTimerSession();
       _paintTimerRing();
     });
   });
