@@ -680,6 +680,36 @@
       </div>
       <div id="weight-rem-preview" class="wt-rem-preview" hidden></div>
       <input id="roast-date-input" type="date" aria-label="烘焙日期" hidden disabled>
+      <div id="bean-meta-fields" class="bm-fields-grid" hidden>
+        <label class="bm-field bm-field-full">
+          <span>豆名</span>
+          <input id="bean-meta-name" type="text" maxlength="100" placeholder="例：埃塞 · 沃卡水洗" disabled>
+        </label>
+        <label class="bm-field bm-field-full">
+          <span>烘焙商</span>
+          <input id="bean-meta-roaster" type="text" maxlength="80" placeholder="例：明谦" disabled>
+        </label>
+        <label class="bm-field">
+          <span>产地</span>
+          <input id="bean-meta-origin" type="text" maxlength="100" placeholder="例：耶加雪菲" disabled>
+        </label>
+        <label class="bm-field">
+          <span>品种</span>
+          <input id="bean-meta-variety" type="text" maxlength="80" placeholder="例：原生种" disabled>
+        </label>
+        <label class="bm-field">
+          <span>处理法</span>
+          <input id="bean-meta-process" type="text" maxlength="80" placeholder="例：水洗" disabled>
+        </label>
+        <label class="bm-field">
+          <span>烘焙度</span>
+          <input id="bean-meta-roast-level" type="text" maxlength="40" placeholder="例：浅烘" disabled>
+        </label>
+        <label class="bm-field bm-field-full">
+          <span>风味</span>
+          <textarea id="bean-meta-notes" maxlength="300" rows="2" placeholder="花香 · 柑橘 · 蜂蜜" disabled></textarea>
+        </label>
+      </div>
       <div class="guest-actions">
         <button id="weight-save-btn" class="primary" type="submit">保存</button>
       </div>

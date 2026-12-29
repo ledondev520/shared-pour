@@ -430,6 +430,63 @@ class BeanLibraryTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_update_bean_metadata_saves_all_fields_and_propagates_rename_to_brews(self):
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(path, body=None):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            c.request(
+                "GET" if body is None else "POST",
+                path,
+                None if body is None else json.dumps(body),
+                {"Content-Type": "application/json", "X-Notebook": "1"},
+            )
+            r = c.getresponse()
+            data = json.loads(r.read())
+            c.close()
+            return r.status, data
+
+        try:
+            code, bean = req("/api/beans", {"name": "识别错误豆名", "active": True, "analyze": False})
+            self.assertEqual(code, 200)
+            code, brew = req("/api/brews/manual", {
+                "source": "manual", "duration_s": 140, "final_g": 240,
+                "dose_g": 15, "temp_c": 92, "bean_id": bean["id"],
+            })
+            self.assertEqual(code, 200)
+            self.assertEqual(brew["bean"], "识别错误豆名")
+
+            meta_payload = {
+                "name": "巴拿马 · 翡翠庄园绿标瑰夏",
+                "roaster": "冶光",
+                "origin": "巴拿马 波奎特",
+                "variety": "瑰夏",
+                "process": "水洗",
+                "roast_level": "浅烘",
+                "notes": "茉莉花 · 佛手柑 · 白桃",
+            }
+            code, updated = req(f"/api/beans/{bean['id']}", meta_payload)
+            self.assertEqual(code, 200)
+            for field, expected in meta_payload.items():
+                self.assertEqual(updated[field], expected)
+
+            code, fetched = req(f"/api/beans/{bean['id']}")
+            self.assertEqual(code, 200)
+            for field, expected in meta_payload.items():
+                self.assertEqual(fetched[field], expected)
+
+            code, brew_after = req(f"/api/brews/{brew['id']}")
+            self.assertEqual(code, 200)
+            self.assertEqual(brew_after["bean"], meta_payload["name"])
+            self.assertEqual(brew_after["bean_card"]["roaster"], meta_payload["roaster"])
+            self.assertEqual(brew_after["bean_card"]["notes"], meta_payload["notes"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == "__main__":
     unittest.main()
