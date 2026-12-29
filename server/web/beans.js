@@ -4,6 +4,7 @@ let lightboxState = null;
 let lastBeansSig = '';
 let _webpEncodeSupported = null;
 const beanRecipeDoseMap = new Map();
+const _mobileOpenBeanRecipes = new Set();
 
 function _parseRecipeMetrics(r) {
   const dose = Math.max(5, Math.min(80, Number(r?.dose_g) || 15));
@@ -327,6 +328,35 @@ function openLightbox(bean, mode) {
       onClick: () => { uploadTargetBeanId = bean.id; $('bean-file').value = ''; $('bean-file').click(); },
     },
   ];
+  if (bean.has_image && bean.has_art) {
+    actions.push({
+      label: bean.show_art ? '封面改原图' : '封面改插画',
+      onClick: async () => {
+        const nextArt = !Boolean(bean.show_art);
+        const prevArt = Boolean(bean.show_art);
+        bean.show_art = nextArt;
+        markBeansDirty();
+        renderBeans(true);
+        persistCurrentSnapshot();
+        beginMutation();
+        try {
+          const saved = await api(`/api/beans/${bean.id}`, {show_art: nextArt});
+          if (saved && saved.id) upsertBeanLocal(saved);
+          renderBeans(true);
+          persistCurrentSnapshot();
+          toast(nextArt ? '已设为显示插画封面' : '已设为显示豆卡原图');
+        } catch (err) {
+          bean.show_art = prevArt;
+          markBeansDirty();
+          renderBeans(true);
+          persistCurrentSnapshot();
+          toast(err.message);
+        } finally {
+          endMutation();
+        }
+      },
+    });
+  }
   if (bean.art_status !== 'pending') {
     actions.push({
       label: bean.has_art ? '重绘插画' : '绘插画',
@@ -384,7 +414,7 @@ function closeBeanSheet() {
 }
 function _updateWeightDialogPreview() {
   const prev = $('weight-rem-preview');
-  if (!prev || !editingBean || editingBean.field !== 'weight_g') return;
+  if (!prev || !editingBean || (editingBean.field !== 'weight_g' && editingBean.field !== 'all')) return;
   const total = Number($('weight-input')?.value);
   const used = Number($('weight-used-input')?.value || 0);
   if (!Number.isFinite(total) || total <= 0) {
@@ -401,33 +431,38 @@ function _updateWeightDialogPreview() {
 }
 function openBeanSheet(bean, field) {
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
-  if (field === 'weight_g' && typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
-  const isDate = field === 'roast_date';
+  if ((field === 'weight_g' || field === 'all') && typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
+  const isAll = field === 'all';
+  const showWeight = isAll || field === 'weight_g';
+  const showDate = isAll || field === 'roast_date';
   const grid = $('weight-fields-grid');
   const wtInp = $('weight-input');
   const usedInp = $('weight-used-input');
+  const dateField = $('roast-date-field');
   const dateInp = $('roast-date-input');
   const prev = $('weight-rem-preview');
-  if (grid) grid.hidden = isDate;
-  if (wtInp) { wtInp.disabled = isDate; wtInp.hidden = isDate; }
-  if (usedInp) { usedInp.disabled = isDate; usedInp.hidden = isDate; }
-  if (dateInp) { dateInp.disabled = !isDate; dateInp.hidden = !isDate; }
-  if (prev) prev.hidden = isDate;
-  $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isDate ? '烘焙日期' : '库存调整'}`;
+  if (grid) grid.hidden = !showWeight;
+  if (wtInp) { wtInp.disabled = !showWeight; wtInp.hidden = !showWeight; }
+  if (usedInp) { usedInp.disabled = !showWeight; usedInp.hidden = !showWeight; }
+  if (dateField) dateField.hidden = !showDate;
+  if (dateInp) { dateInp.disabled = !showDate; dateInp.hidden = !showDate; }
+  if (prev) prev.hidden = !showWeight;
+  $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isAll ? '豆子信息' : (showDate ? '烘焙日期' : '库存调整')}`;
   $('weight-save-btn').textContent = '保存';
-  if (isDate) {
+  if (showDate) {
     const raw = bean.roast_date ?? '';
     const m = String(raw).match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
     dateInp.value = m ? [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('-') : '';
-  } else {
+  }
+  if (showWeight) {
     wtInp.value = bean.weight_g != null ? String(bean.weight_g) : '';
     usedInp.value = bean.used_g != null ? String(bean.used_g) : '0';
   }
   editingBean = {id: bean.id, field, refDose: bean.recipe?.dose_g || 15};
-  if (!isDate) _updateWeightDialogPreview();
+  if (showWeight) _updateWeightDialogPreview();
   $('weight-sheet-backdrop').hidden = false;
   $('weight-sheet-backdrop').setAttribute('aria-hidden', 'false');
-  const targetInp = isDate ? dateInp : (bean.weight_g ? usedInp : wtInp);
+  const targetInp = !showWeight ? dateInp : (bean.weight_g ? usedInp : wtInp);
   setTimeout(() => targetInp?.focus({preventScroll: true}), 30);
 }
 $('weight-input')?.addEventListener('input', _updateWeightDialogPreview);
@@ -443,6 +478,7 @@ $('weight-form').addEventListener('submit', async ev => {
   ev.preventDefault();
   if (!editingBean || $('weight-save-btn').disabled) return;
   const edit = editingBean;
+  const isAll = edit.field === 'all';
   const isDate = edit.field === 'roast_date';
   let payload;
   if (isDate) {
@@ -461,6 +497,7 @@ $('weight-form').addEventListener('submit', async ev => {
       return;
     }
     payload = {weight_g: weightG, used_g: Math.round(usedG * 10) / 10};
+    if (isAll) payload.roast_date = $('roast-date-input').value;
   }
   $('weight-save-btn').disabled = true;
   beginMutation();
@@ -470,7 +507,7 @@ $('weight-form').addEventListener('submit', async ev => {
     renderBeans(true);
     persistCurrentSnapshot();
     if (editingBean === edit) closeBeanSheet();
-    toast(isDate ? '烘焙日期已保存' : '库存已更新');
+    toast(isDate ? '烘焙日期已保存' : (isAll ? '豆子信息已更新' : '库存已更新'));
   } catch (err) {
     toast(err.message);
   } finally {
@@ -627,6 +664,7 @@ function renderBeans(force = false) {
           tog.append(tb);
         }
         media.append(tog);
+        media.append(element('span', 'bean-media-badge', showingArt ? '插画' : '原图'));
       }
     } else {
       const emptyThumb = element('button', 'bean-thumb bean-thumb-empty');
@@ -693,6 +731,7 @@ function renderBeans(force = false) {
     roastDate.append(tinyIcon('pencil'));
     roastDate.addEventListener('click', () => openBeanSheet(b, 'roast_date'));
     tags.append(roastDate);
+    if (b.roast_date) tags.append(element('span', 'bean-tag roast-date-static', `烘于 ${b.roast_date}`));
     if (b.brew_count && !finished) tags.append(element('span', 'bean-tag', `已冲 ${b.brew_count} 杯`));
     info.append(tags);
     if (b.card_hint) info.append(element('p', 'bean-hint', b.card_hint));
@@ -719,10 +758,10 @@ function renderBeans(force = false) {
     const stockText = element('span', '', '');
     const editBtn = element('button', 'bean-wt-edit owner-only');
     editBtn.type = 'button';
-    editBtn.setAttribute('aria-label', '修改整袋净重');
-    editBtn.title = '修改整袋净重';
+    editBtn.setAttribute('aria-label', '编辑库存与烘焙日期');
+    editBtn.title = '编辑库存与烘焙日期';
     editBtn.append(tinyIcon('pencil'));
-    editBtn.addEventListener('click', () => openBeanSheet(b, 'weight_g'));
+    editBtn.addEventListener('click', () => openBeanSheet(b, window.innerWidth <= 760 ? 'all' : 'weight_g'));
     if (b.weight_g) {
       const pct = Math.max(0, Math.min(100, (b.remaining_g / b.weight_g) * 100));
       const low = b.remaining_g <= 35;
@@ -775,7 +814,10 @@ function renderBeans(force = false) {
       card.append(element('p', 'muted-sm', '插画暂未生成'));
     }
     if (b.ai_status !== 'pending' && b.recipe) {
-      const r = b.recipe, box = element('div', 'bean-recipe'), grid = element('div', 'bean-recipe-grid');
+      const r = b.recipe;
+      const isRecipeOpen = _mobileOpenBeanRecipes.has(b.id);
+      const box = element('div', 'bean-recipe' + (isRecipeOpen ? ' mobile-open' : ''));
+      const grid = element('div', 'bean-recipe-grid');
       const base = _parseRecipeMetrics(r);
       const customDose = beanRecipeDoseMap.get(b.id);
       const activeDose = (customDose && Number.isFinite(customDose) && customDose >= 5) ? customDose : base.dose;
@@ -806,6 +848,20 @@ function renderBeans(force = false) {
       recalBtn.append(tinyIcon('refresh'));
       recalBtn.addEventListener('click', () => triggerBeanAnalyze(b, '正在重算配方...'));
       rActs.append(recalBtn);
+
+      const recipeToggle = element('button', 'bean-recipe-toggle', isRecipeOpen ? '收起' : '详情');
+      recipeToggle.type = 'button';
+      recipeToggle.setAttribute('aria-expanded', String(isRecipeOpen));
+      recipeToggle.addEventListener('click', () => {
+        const nextOpen = !box.classList.contains('mobile-open');
+        box.classList.toggle('mobile-open', nextOpen);
+        recipeToggle.setAttribute('aria-expanded', String(nextOpen));
+        recipeToggle.textContent = nextOpen ? '收起' : '详情';
+        if (nextOpen) _mobileOpenBeanRecipes.add(b.id);
+        else _mobileOpenBeanRecipes.delete(b.id);
+      });
+      rActs.append(recipeToggle);
+
       rHead.append(rActs);
       box.append(rHead);
 
@@ -828,6 +884,7 @@ function renderBeans(force = false) {
       }
       box.append(grid);
 
+      const recipeBody = element('div', 'bean-recipe-body');
       if (!finished) {
         const scaler = element('div', 'bean-scaler-row');
         scaler.append(element('span', 'bean-scaler-lbl', '等比换算'));
@@ -873,15 +930,16 @@ function renderBeans(force = false) {
           });
           scaler.append(rstBtn);
         }
-        box.append(scaler);
+        recipeBody.append(scaler);
       }
 
       if (r.steps?.length) {
         const ol = document.createElement('ol');
         for (const s of r.steps) ol.append(element('li', '', isScaled ? _scaleStepGrams(s, scale) : s));
-        box.append(ol);
+        recipeBody.append(ol);
       }
-      if (r.tip) box.append(element('p', 'bean-tip', r.tip));
+      if (r.tip) recipeBody.append(element('p', 'bean-tip', r.tip));
+      box.append(recipeBody);
       card.append(box);
     } else if (b.ai_status !== 'pending' && !b.recipe) {
       const retry = element('button', 'quiet-btn copy-btn', '生成配方');
