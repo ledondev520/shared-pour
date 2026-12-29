@@ -324,6 +324,95 @@ class BeanLibraryTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_cross_bar_shared_bean_share_import_and_aggregation(self):
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(path, body=None, cookie=None, raw_resp=False):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            headers = {"Content-Type": "application/json", "X-Notebook": "1"}
+            if cookie:
+                headers["Cookie"] = cookie
+            c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+            r = c.getresponse()
+            data = r.read()
+            set_cookies = r.headers.get_all("Set-Cookie") or []
+            c.close()
+            return r.status, (data if raw_resp else json.loads(data)), "; ".join(sc.split(";", 1)[0] for sc in set_cookies)
+
+        try:
+            # 1) Create bean on main bar + manual brew + sensory tasting
+            code, b1, _ = req("/api/beans", {
+                "name": "黄老师 135 日晒", "roaster": "黄老师", "origin": "埃塞俄比亚",
+                "process": "日晒", "notes": "芒果 · 杏桃", "weight_g": 200,
+                "image_data": TINY_PNG_DATA_URL, "analyze": False,
+            })
+            self.assertEqual(code, 200)
+            code, br1, _ = req("/api/brews/manual", {
+                "source": "manual", "duration_s": 190, "final_g": 300,
+                "dose_g": 20, "temp_c": 91, "bean_id": b1["id"],
+            })
+            self.assertEqual(code, 200)
+            code, _, _ = req(f"/api/brews/{br1['id']}/comments", {
+                "author": "Stans", "content": "十段很甜",
+                "sensory": {"radar": {"aroma": 4, "acidity": 4, "sweetness": 5, "body": 3, "aftertaste": 4}, "colors": ["orange"], "notes": ["芒果"]},
+            })
+            self.assertEqual(code, 200)
+
+            # 2) Mint share code for this bean
+            code, sh, _ = req(f"/api/beans/{b1['id']}/share", {})
+            self.assertEqual(code, 200)
+            shared_code = sh["shared_code"]
+            self.assertTrue(len(shared_code) >= 6)
+
+            # 3) Friend claims personal bar /s/bar607/ and imports the same bean in one tap
+            code, sp_res, sp_cookie = req("/api/spaces", {
+                "title": "607的吧台", "slug": "bar607", "passcode": "6070", "subtitle": "泰摩秤手冲",
+            })
+            self.assertEqual(code, 200)
+            code, imp, _ = req("/s/bar607/api/beans/import", {"shared_code": shared_code}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertFalse(imp["already_existed"])
+            b2 = imp["bean"]
+            self.assertEqual(b2["name"], "黄老师 135 日晒")
+            self.assertEqual(b2["shared_code"], shared_code)
+            self.assertTrue(b2["has_image"])
+            # Cloned bean photo is directly served on the new bar
+            img_code, img_bytes, _ = req(f"/s/bar607/api/beans/{b2['id']}/image", raw_resp=True)
+            self.assertEqual((img_code, img_bytes), (200, TINY_PNG))
+            # Idempotent re-import does not duplicate
+            code, imp2, _ = req("/s/bar607/api/beans/import", {"shared_code": shared_code}, cookie=sp_cookie)
+            self.assertEqual((code, imp2["already_existed"], imp2["bean"]["id"]), (200, True, b2["id"]))
+
+            # 4) Friend logs a brew + tasting on /s/bar607/
+            code, br2, _ = req("/s/bar607/api/brews/manual", {
+                "source": "web_ble", "duration_s": 145, "final_g": 240,
+                "dose_g": 15, "temp_c": 90, "bean_id": b2["id"],
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            code, _, _ = req(f"/s/bar607/api/brews/{br2['id']}/comments", {
+                "author": "607", "content": "四段尾段降到90度不涩了",
+                "sensory": {"radar": {"aroma": 5, "acidity": 4, "sweetness": 4, "body": 4, "aftertaste": 5}, "colors": ["yellow"], "notes": ["白桃"]},
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+
+            # 5) Shared bean hub aggregates BOTH bars' brews, overlaid 5D radars & recipes
+            code, hub, _ = req(f"/api/shared-bean/{shared_code}")
+            self.assertEqual(code, 200)
+            self.assertEqual(hub["stats"]["bar_count"], 2)
+            self.assertEqual(hub["stats"]["brew_count"], 2)
+            self.assertEqual(hub["stats"]["tasting_count"], 2)
+            self.assertEqual(len(hub["sensory_summary"]["layers"]), 2)
+            self.assertEqual({r["bar_title"] for r in hub["recipes"]}, {"分杯", "607的吧台"})
+            # Shared media endpoint also works publicly
+            mcode, mbytes, _ = req(f"/api/shared-bean/{shared_code}/image", raw_resp=True)
+            self.assertEqual((mcode, mbytes), (200, TINY_PNG))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == "__main__":
     unittest.main()

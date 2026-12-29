@@ -132,9 +132,11 @@ def initialize(db) -> None:
     )
     for tbl in ("brews", "beans", "latte_arts"):
         _ensure_column(db, tbl, "space_id", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(db, "beans", "shared_code", "TEXT NOT NULL DEFAULT ''")
     db.execute("CREATE INDEX IF NOT EXISTS idx_brews_space_order ON brews(space_id, started_ms DESC, id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_beans_space_active ON beans(space_id, active DESC, updated_ms DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_beans_space_created ON beans(space_id, created_ms DESC, id DESC)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_beans_shared_code ON beans(shared_code) WHERE shared_code != ''")
     db.execute("CREATE INDEX IF NOT EXISTS idx_latte_space_order ON latte_arts(space_id, created_ms DESC, id DESC)")
 
 
@@ -474,6 +476,7 @@ ALLOWED_UX_EVENTS = frozenset({
     "timer_open", "brew_save", "bean_scan_open", "bean_scan_ok",
     "share_open", "share_send", "share_save", "share_copy",
     "role_switch", "tasting_submit", "blind_reveal",
+    "shared_bean_open", "shared_bean_share", "shared_bean_import",
 })
 
 

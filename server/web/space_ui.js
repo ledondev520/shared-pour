@@ -110,6 +110,9 @@ function applySpaceStatus(status) {
     const brewCnt = Number(status.stats?.total || 0);
     trackUxEvent('page_open', `${roleKind}:${brewCnt > 0 ? 'active' : 'empty'}`);
   }
+  if (typeof checkSharedBeanQueryParams === 'function') {
+    queueMicrotask(() => checkSharedBeanQueryParams());
+  }
   if (strip) {
     strip.hidden = !isPersonal;
     if (isPersonal) {
@@ -284,7 +287,10 @@ async function _submitClaimSpace(e) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_ok', `len:${slug.length}`);
     toast('专属吧台已建好，正在进入...');
     closeSpaceClaimSheet();
-    location.href = res.url || `./s/${res.space.slug}/`;
+    const baseUrl = res.url || `./s/${res.space.slug}/`;
+    const pendImp = window.__pendingImportBeanCode;
+    window.__pendingImportBeanCode = '';
+    location.href = pendImp ? `${baseUrl}?import_bean=${encodeURIComponent(pendImp)}` : baseUrl;
   } catch (err) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', String(err?.message || 'server_err').slice(0, 60));
     if (errEl) errEl.textContent = err.message || '认领失败，请检查填写信息';

@@ -6,9 +6,47 @@ const BOOKOO_CMD_UUID = 0xFF12;
 const BOOKOO_TARE_CMD = new Uint8Array([0x03, 0x0A, 0x01, 0x00, 0x00, 0x08]);
 const BOOKOO_STOP_TIMER_CMD = new Uint8Array([0x03, 0x0A, 0x05, 0x00, 0x00, 0x0C]);
 
+// Timemore Black Mirror Open Protocol (DOT TES017 / Basic 3 Link TES016)
+const TIMEMORE_OPEN_SVC_UUID = 0xFFF0;
+const TIMEMORE_OPEN_NOTIFY_UUID = 0xFFF1;
+const TIMEMORE_OPEN_WRITE_UUID = 0xFFF2;
+// Timemore Classic Black Mirror (Single / Dual Sensor)
+const TIMEMORE_CLASSIC_SVC_UUID = 0x181D;
+const TIMEMORE_CLASSIC_WEIGHT_UUID = 0x2A9D;
+const TIMEMORE_CLASSIC_CMD_UUID = '553f4e49-bf21-4468-9c6c-0e4fb5b17697';
+
+function _crc16Modbus(bytes, len = bytes.length) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < len; i++) {
+    crc ^= bytes[i];
+    for (let j = 0; j < 8; j++) crc = (crc & 1) ? ((crc >> 1) ^ 0xA001) : (crc >> 1);
+  }
+  return crc & 0xFFFF;
+}
+
+function buildTimemoreOpenCmd(opcode, cmd, payload = []) {
+  const plen = payload.length;
+  const out = new Uint8Array(6 + plen + 2);
+  out[0] = 0xA5; out[1] = 0x5A;
+  out[2] = opcode & 0xFF; out[3] = cmd & 0xFF;
+  out[4] = (plen >> 8) & 0xFF; out[5] = plen & 0xFF;
+  for (let i = 0; i < plen; i++) out[6 + i] = payload[i] & 0xFF;
+  const crc = _crc16Modbus(out, 6 + plen);
+  out[6 + plen] = (crc >> 8) & 0xFF;
+  out[7 + plen] = crc & 0xFF;
+  return out;
+}
+
+const TIMEMORE_OPEN_TARE_CMD = buildTimemoreOpenCmd(0x03, 0x0D);
+const TIMEMORE_OPEN_STOP_CMD = buildTimemoreOpenCmd(0x03, 0x02, [0x02]);
+const TIMEMORE_OPEN_BAT_READ_CMD = buildTimemoreOpenCmd(0x02, 0x05);
+const TIMEMORE_CLASSIC_TARE_CMD = new Uint8Array([0x00]);
+const TIMEMORE_CLASSIC_STOP_CMD = new Uint8Array([0x09]);
+
 const bleState = {
   device: null,
   server: null,
+  protocol: 'bookoo', // 'bookoo' | 'timemore_open' | 'timemore_classic'
   weightChar: null,
   cmdChar: null,
   connected: false,
@@ -19,6 +57,8 @@ const bleState = {
   flowCgps: 0,
   timerMs: 0,
   lastTimerMs: null,
+  lastWeightAt: 0,
+  lastWeightCgForFlow: null,
   lastRxAt: 0,
   recording: false,
   manualRecStartAt: 0,
@@ -38,6 +78,75 @@ const bleState = {
   platMax: 0,
   saving: false,
 };
+
+function _toU8(input) {
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  if (typeof input === 'string' && input.length >= 4 && input.length % 2 === 0 && /^[0-9a-f]+$/i.test(input)) {
+    const out = new Uint8Array(input.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(input.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  return null;
+}
+
+function decodeTimemoreOpenFrame(input) {
+  const b = _toU8(input);
+  if (!b || b.length < 8 || b[0] !== 0xA5 || b[1] !== 0x5A) return null;
+  const opcode = b[2];
+  const cmd = b[3];
+  const plen = (b[4] << 8) | b[5];
+  if (b.length < 6 + plen + 2) return null;
+  const rxCrc = (b[6 + plen] << 8) | b[7 + plen];
+  if (rxCrc !== 0 && rxCrc !== _crc16Modbus(b, 6 + plen)) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (opcode === 0x01 && cmd === 0x01 && plen >= 9) {
+    const wDeci = dv.getInt32(6, false);
+    const fDeci = dv.getInt16(10, false);
+    const timerS = dv.getUint16(12, false);
+    if (b[14] === 1) return null; // overload
+    return {
+      kind: 'weight',
+      timer_ms: timerS * 1000,
+      weight_cg: wDeci * 10,
+      flow_cgps: fDeci * 10,
+      battery_pct: bleState.batteryPct,
+    };
+  }
+  if (opcode === 0x01 && cmd === 0x02 && plen >= 1) {
+    const st = b[6];
+    // 1=start, 2=pause, 3=reset
+    return {kind: 'event', event: st === 1 ? 1 : 0, timer_ms: bleState.timerMs};
+  }
+  if ((opcode === 0x01 || opcode === 0x02) && cmd === 0x05 && plen >= 2) {
+    return {kind: 'battery', battery_pct: Math.max(0, Math.min(100, b[7]))};
+  }
+  return null;
+}
+
+function decodeTimemoreClassicFrame(input) {
+  const b = _toU8(input);
+  if (!b || b.length < 4) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const wDeci = dv.getInt16(1, true);
+  const wCg = wDeci * 10;
+  const now = Date.now();
+  let fCgps = 0;
+  if (bleState.lastWeightAt && bleState.lastWeightCgForFlow != null) {
+    const dt = (now - bleState.lastWeightAt) / 1000;
+    if (dt >= 0.05 && dt <= 2.5) {
+      fCgps = Math.round((wCg - bleState.lastWeightCgForFlow) / dt);
+    }
+  }
+  bleState.lastWeightAt = now;
+  bleState.lastWeightCgForFlow = wCg;
+  return {
+    kind: 'weight',
+    timer_ms: bleState.recording && bleState.manualRecStartAt ? Math.max(0, now - bleState.manualRecStartAt) : 0,
+    weight_cg: wCg,
+    flow_cgps: fCgps,
+    battery_pct: bleState.batteryPct,
+  };
+}
 
 function decodeBookooFrame(input) {
   let b;
@@ -175,6 +284,12 @@ function _handleDecodedFrame(frame) {
   const now = Date.now();
   bleState.lastRxAt = now;
 
+  if (frame.kind === 'battery' && Number.isFinite(frame.battery_pct)) {
+    bleState.batteryPct = frame.battery_pct;
+    renderBleUI();
+    return;
+  }
+
   if (frame.kind === 'powder' && frame.powder_cg >= 500 && frame.powder_cg <= 4500) {
     bleState.detectedDoseG = Math.round(frame.powder_cg / 10) / 10;
     if ($('tm-dose')) $('tm-dose').value = String(bleState.detectedDoseG);
@@ -195,7 +310,7 @@ function _handleDecodedFrame(frame) {
   if (frame.kind !== 'weight') return;
   bleState.weightCg = frame.weight_cg;
   bleState.flowCgps = frame.flow_cgps;
-  bleState.batteryPct = frame.battery_pct;
+  if (frame.battery_pct != null) bleState.batteryPct = frame.battery_pct;
 
   const prevT = bleState.lastTimerMs;
   const t = frame.timer_ms;
@@ -553,7 +668,7 @@ function renderBleUI() {
   if ($('ble-connect-btn')) {
     $('ble-connect-btn').hidden = bleState.connected;
     $('ble-connect-btn').disabled = bleState.connecting;
-    $('ble-connect-btn').textContent = bleState.connecting ? '扫描中...' : '配对 BOOKOO 蓝牙秤';
+    $('ble-connect-btn').textContent = bleState.connecting ? '扫描中...' : '配对蓝牙秤（BOOKOO / 泰摩）';
   }
   if ($('ble-disconnect-btn')) $('ble-disconnect-btn').hidden = !bleState.connected;
   if ($('ble-tare-btn')) $('ble-tare-btn').hidden = !bleState.connected;
@@ -593,6 +708,25 @@ function renderBleUI() {
   _renderBleSparkline();
 }
 
+async function _writeBleCmd(bytes) {
+  if (!bleState.cmdChar || !bytes) return false;
+  try {
+    if (bleState.cmdChar.writeValueWithoutResponse) {
+      await bleState.cmdChar.writeValueWithoutResponse(bytes);
+    } else {
+      await bleState.cmdChar.writeValue(bytes);
+    }
+    return true;
+  } catch {
+    try {
+      await bleState.cmdChar.writeValue(bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 async function connectBleScale() {
   if (!isWebBluetoothSupported()) {
     toast('当前浏览器不支持网页直连蓝牙，请使用电脑/安卓 Chrome 或 Edge');
@@ -603,8 +737,17 @@ async function connectBleScale() {
   renderBleUI();
   try {
     const dev = await navigator.bluetooth.requestDevice({
-      filters: [{namePrefix: 'BOOKOO'}, {services: [BOOKOO_SVC_UUID]}],
-      optionalServices: [BOOKOO_SVC_UUID],
+      filters: [
+        {namePrefix: 'BOOKOO'},
+        {namePrefix: 'TIMEMORE'},
+        {namePrefix: 'Timemore'},
+        {namePrefix: 'Black Mirror'},
+        {namePrefix: 'TES01'},
+        {services: [BOOKOO_SVC_UUID]},
+        {services: [TIMEMORE_OPEN_SVC_UUID]},
+        {services: [TIMEMORE_CLASSIC_SVC_UUID]},
+      ],
+      optionalServices: [BOOKOO_SVC_UUID, TIMEMORE_OPEN_SVC_UUID, TIMEMORE_CLASSIC_SVC_UUID],
     });
     dev.addEventListener('gattserverdisconnected', () => {
       bleState.connected = false;
@@ -616,24 +759,54 @@ async function connectBleScale() {
       toast('蓝牙电子秤已断开');
     });
     const server = await dev.gatt.connect();
-    const svc = await server.getPrimaryService(BOOKOO_SVC_UUID);
-    const wChar = await svc.getCharacteristic(BOOKOO_WEIGHT_UUID);
-    wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
-    await wChar.startNotifications();
-    let cChar = null;
+
+    let proto = 'bookoo', wChar = null, cChar = null;
     try {
-      cChar = await svc.getCharacteristic(BOOKOO_CMD_UUID);
-      cChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
-      await cChar.startNotifications();
-    } catch {}
+      const svc = await server.getPrimaryService(BOOKOO_SVC_UUID);
+      wChar = await svc.getCharacteristic(BOOKOO_WEIGHT_UUID);
+      wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
+      await wChar.startNotifications();
+      try {
+        cChar = await svc.getCharacteristic(BOOKOO_CMD_UUID);
+        cChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeBookooFrame(ev.target.value)));
+        await cChar.startNotifications();
+      } catch {}
+    } catch {
+      try {
+        const svc = await server.getPrimaryService(TIMEMORE_OPEN_SVC_UUID);
+        proto = 'timemore_open';
+        wChar = await svc.getCharacteristic(TIMEMORE_OPEN_NOTIFY_UUID);
+        wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeTimemoreOpenFrame(ev.target.value)));
+        await wChar.startNotifications();
+        try { cChar = await svc.getCharacteristic(TIMEMORE_OPEN_WRITE_UUID); } catch {}
+      } catch {
+        const svc = await server.getPrimaryService(TIMEMORE_CLASSIC_SVC_UUID);
+        proto = 'timemore_classic';
+        wChar = await svc.getCharacteristic(TIMEMORE_CLASSIC_WEIGHT_UUID);
+        wChar.addEventListener('characteristicvaluechanged', ev => _handleDecodedFrame(decodeTimemoreClassicFrame(ev.target.value)));
+        await wChar.startNotifications();
+        try { cChar = await svc.getCharacteristic(TIMEMORE_CLASSIC_CMD_UUID); } catch {}
+      }
+    }
+
     bleState.device = dev;
     bleState.server = server;
+    bleState.protocol = proto;
     bleState.weightChar = wChar;
     bleState.cmdChar = cChar;
-    bleState.deviceName = dev.name || 'BOOKOO 电子秤';
+    bleState.deviceName = dev.name || (proto === 'bookoo' ? 'BOOKOO 电子秤' : '泰摩黑镜电子秤');
     bleState.connected = true;
+    bleState.batteryPct = null;
     bleState.lastTimerMs = null;
-    toast(`已连上 ${bleState.deviceName}，开秤计时即可自动记录`);
+    bleState.lastWeightAt = 0;
+    bleState.lastWeightCgForFlow = null;
+    if (proto === 'timemore_open' && cChar) {
+      _writeBleCmd(TIMEMORE_OPEN_BAT_READ_CMD).catch(() => {});
+    }
+    const tip = proto === 'timemore_classic'
+      ? `已连上 ${bleState.deviceName}，点「手动开始录制」即可同步重量曲线`
+      : `已连上 ${bleState.deviceName}，开秤计时即可自动记录`;
+    toast(tip);
   } catch (err) {
     if (err && err.name !== 'NotFoundError') toast(err.message || '蓝牙连接失败，请确认电子秤已开机');
   } finally {
@@ -652,27 +825,19 @@ function disconnectBleScale() {
 }
 
 async function stopBleScaleTimer() {
-  if (!bleState.cmdChar) return false;
-  try {
-    if (bleState.cmdChar.writeValueWithoutResponse) {
-      await bleState.cmdChar.writeValueWithoutResponse(BOOKOO_STOP_TIMER_CMD);
-    } else {
-      await bleState.cmdChar.writeValue(BOOKOO_STOP_TIMER_CMD);
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  const cmd = bleState.protocol === 'timemore_open'
+    ? TIMEMORE_OPEN_STOP_CMD
+    : (bleState.protocol === 'timemore_classic' ? TIMEMORE_CLASSIC_STOP_CMD : BOOKOO_STOP_TIMER_CMD);
+  return _writeBleCmd(cmd);
 }
 
 async function tareBleScale() {
   if (!bleState.cmdChar) { toast('当前秤暂不支持远程去皮，请按秤面去皮键'); return; }
-  try {
-    await bleState.cmdChar.writeValue(BOOKOO_TARE_CMD);
-    toast('已发送去皮指令');
-  } catch {
-    toast('远程去皮未响应，请按秤面去皮键');
-  }
+  const cmd = bleState.protocol === 'timemore_open'
+    ? TIMEMORE_OPEN_TARE_CMD
+    : (bleState.protocol === 'timemore_classic' ? TIMEMORE_CLASSIC_TARE_CMD : BOOKOO_TARE_CMD);
+  const ok = await _writeBleCmd(cmd);
+  toast(ok ? '已发送去皮指令' : '远程去皮未响应，请按秤面去皮键');
 }
 
 async function saveBleBrew() {
@@ -744,6 +909,9 @@ function initBleScaleUI() {
 
 window.__sharedPourBle = {
   decodeBookooFrame,
+  decodeTimemoreOpenFrame,
+  decodeTimemoreClassicFrame,
+  buildTimemoreOpenCmd,
   feedFrameForTest: raw => {
     bleState.connected = true;
     bleState.deviceName = 'BOOKOO_SC_U (测试)';

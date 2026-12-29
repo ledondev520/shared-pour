@@ -747,7 +747,7 @@
 
       <div id="tm-ble-panel" class="tm-ble-panel" hidden>
         <div id="ble-unsupported" class="notice" hidden>
-          当前浏览器暂不支持网页直连蓝牙。请用电脑或安卓 Chrome / Edge 直接配对 BOOKOO 蓝牙电子秤；iPhone 用户可用 Bluefy 浏览器打开本页，或先切回「实时计时」使用。
+          当前浏览器暂不支持网页直连蓝牙。请用电脑或安卓 Chrome / Edge 直接配对 BOOKOO / 泰摩蓝牙电子秤；iPhone 用户可用 Bluefy 浏览器打开本页，或先切回「实时计时」使用。
         </div>
         <div id="ble-connect-wrap" class="ble-connect-wrap">
           <div class="ble-head-row">
@@ -757,7 +757,7 @@
               <button id="ble-disconnect-btn" class="quiet-btn copy-btn" type="button" hidden>断开</button>
             </div>
           </div>
-          <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对 BOOKOO 蓝牙秤</button>
+          <button id="ble-connect-btn" class="primary tm-main-btn" type="button">配对蓝牙秤（BOOKOO / 泰摩）</button>
         </div>
 
         <div id="ble-telemetry" class="ble-telemetry" hidden>
@@ -922,6 +922,22 @@
         <a class="quiet-btn" href="../../">去主吧台</a>
       </div>
     </div>
+  </div>
+</div>
+
+<div id="shared-bean-backdrop" class="sheet-backdrop modal-backdrop" hidden aria-hidden="true">
+  <div class="sheet shared-bean-sheet" role="dialog" aria-modal="true" aria-labelledby="sb-sheet-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h3 id="sb-sheet-title">同豆共饮</h3>
+      <div class="sheet-head-actions">
+        <button id="sb-copy-link-btn" class="quiet-btn copy-btn" type="button" hidden>复制同款链接</button>
+        <button id="shared-bean-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="sb-body" class="sb-body"></div>
   </div>
 </div>
 

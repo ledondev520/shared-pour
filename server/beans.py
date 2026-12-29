@@ -199,7 +199,8 @@ def read_image(db, db_path: str, bean_id: int) -> tuple[bytes, str]:
     return path.read_bytes(), mime
 
 
-def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | None = None, sensory_summary: dict | None = None) -> dict:
+def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | None = None,
+                sensory_summary: dict | None = None, shared_stats: dict | None = None) -> dict:
     d = dict(row)
     now = time.time_ns() // 1_000_000
     ai_status = d.get("ai_status") or "idle"
@@ -267,6 +268,8 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | No
         "active": bool(d["active"]),
         "brew_count": int(brew_count),
         "sensory_summary": sensory_summary,
+        "shared_code": (shared_stats.get("shared_code") if isinstance(shared_stats, dict) and shared_stats.get("shared_code") else (d.get("shared_code") or "")),
+        "shared_stats": shared_stats,
         "created_ms": int(d["created_ms"]),
         "updated_ms": int(d["updated_ms"]),
     }
@@ -290,16 +293,20 @@ def _bean_usage_map(db, bean_id=None, *, space_id: int | None = None) -> dict[in
 
 
 def list_beans(db, db_path: str | None = None, *, space_id: int = 0) -> list[dict]:
+    from server import shared_beans
     sid = int(space_id)
     usage = _bean_usage_map(db, space_id=sid)
     smap = sensory.bean_sensory_map(db, space_id=sid)
+    rows = db.execute("SELECT * FROM beans WHERE space_id=? ORDER BY created_ms DESC, id DESC LIMIT 100", (sid,)).fetchall()
+    sh_map = shared_beans.shared_stats_map(db, rows)
     return [
-        public_bean(r, *usage.get(r["id"], (0, 0.0)), db_path=db_path, sensory_summary=smap.get(r["id"]))
-        for r in db.execute("SELECT * FROM beans WHERE space_id=? ORDER BY created_ms DESC, id DESC LIMIT 100", (sid,))
+        public_bean(r, *usage.get(r["id"], (0, 0.0)), db_path=db_path, sensory_summary=smap.get(r["id"]), shared_stats=sh_map.get(int(r["id"])))
+        for r in rows
     ]
 
 
 def get_bean(db, bean_id: int, db_path: str | None = None, *, space_id: int | None = None) -> dict:
+    from server import shared_beans
     if space_id is None:
         row = db.execute("SELECT * FROM beans WHERE id=?", (bean_id,)).fetchone()
     else:
@@ -308,7 +315,8 @@ def get_bean(db, bean_id: int, db_path: str | None = None, *, space_id: int | No
         raise LookupError("bean not found")
     usage = _bean_usage_map(db, bean_id)
     smap = sensory.bean_sensory_map(db, bean_id)
-    return public_bean(row, *usage.get(bean_id, (0, 0.0)), db_path=db_path, sensory_summary=smap.get(bean_id))
+    sh_map = shared_beans.shared_stats_map(db, [row])
+    return public_bean(row, *usage.get(bean_id, (0, 0.0)), db_path=db_path, sensory_summary=smap.get(bean_id), shared_stats=sh_map.get(int(row["id"])))
 
 
 def get_active_bean(db, db_path: str | None = None, *, space_id: int = 0) -> dict | None:

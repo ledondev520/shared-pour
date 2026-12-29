@@ -1058,8 +1058,10 @@ $('comment-form').addEventListener('submit', async e => {
         $('comment-photo-btn').classList.add('has-photo');
       }
     },
-    okToast: '已记录风味品鉴',
-    pendingToast: photo ? '照片已上传，Leon 正在看粉层并画方向图...' : '已记录品鉴，Leon 正在回复...',
+    okToast: guestInfo.custom ? '已记录风味品鉴' : '已记录品鉴 · 点右上角可改昵称',
+    pendingToast: photo
+      ? '照片已上传，Leon 正在看粉层并画方向图...'
+      : (guestInfo.custom ? '已记录品鉴，Leon 正在回复...' : '已记录品鉴 · 点右上角可改昵称'),
   });
 });
 

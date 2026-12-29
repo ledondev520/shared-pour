@@ -25,6 +25,7 @@ from server import (
     manual_brew,
     notebook,
     sensory,
+    shared_beans,
     spaces,
     usage_ledger,
 )
@@ -45,6 +46,10 @@ RE_BEAN_ART = re.compile(r"/api/beans/([1-9][0-9]*)/art\Z")
 RE_BEAN_ACTIVATE = re.compile(r"/api/beans/([1-9][0-9]*)/activate\Z")
 RE_BEAN_ANALYZE = re.compile(r"/api/beans/([1-9][0-9]*)/analyze\Z")
 RE_BEAN_ILLUSTRATE = re.compile(r"/api/beans/([1-9][0-9]*)/illustrate\Z")
+RE_BEAN_SHARED = re.compile(r"/api/beans/([1-9][0-9]*)/shared\Z")
+RE_BEAN_SHARE_CODE = re.compile(r"/api/beans/([1-9][0-9]*)/share\Z")
+RE_SHARED_BEAN = re.compile(r"/api/shared-bean/([a-z0-9]{6,16})\Z")
+RE_SHARED_BEAN_MEDIA = re.compile(r"/api/shared-bean/([a-z0-9]{6,16})/(art|image)\Z")
 RE_COMMENT_MEDIA = re.compile(r"/api/comments/([1-9][0-9]*)/(image|guide)\Z")
 
 
@@ -581,6 +586,13 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self._reply_media(mpath, ext, query, qs)
                 return
 
+            m_sbmed = RE_SHARED_BEAN_MEDIA.fullmatch(route)
+            if m_sbmed:
+                with closing(store.connect()) as db:
+                    mpath, ext = shared_beans.resolve_shared_media(db, store.path, m_sbmed.group(1), m_sbmed.group(2))
+                self._reply_media(mpath, ext, query, qs)
+                return
+
             m_limg = latte_art.RE_LATTE_IMAGE.fullmatch(route)
             if m_limg:
                 with closing(store.connect()) as db:
@@ -663,6 +675,24 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     has_beans = bool(store.cached_list_beans(db, space_id=sid))
                     maybe_schedule_daily_advisor(has_beans, adv, space_id=sid)
                     result = adv or {}
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                m_sb = RE_SHARED_BEAN.fullmatch(route)
+                if m_sb:
+                    result = shared_beans.get_shared_bean_hub(
+                        db, store.path, shared_code=m_sb.group(1), space_id=sid, client_id=cid,
+                    )
+                    raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
+                m_bsh = RE_BEAN_SHARED.fullmatch(route)
+                if m_bsh:
+                    result = shared_beans.get_shared_bean_hub(
+                        db, store.path, bean_id=int(m_bsh.group(1)), space_id=sid, client_id=cid,
+                    )
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
                     return
@@ -1019,6 +1049,31 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     return
                 res = advisor_jobs.await_or_run(f"advisor:{sid}", lambda: _run_advisor(force=True, space_id=sid))
                 self.reply(200, res)
+                return
+
+            if route == '/api/beans/import':
+                spaces.require_operator(sid, is_owner, '仅吧主可以收豆入库')
+                code = str((body or {}).get('shared_code') or '').strip().lower() if isinstance(body, dict) else ''
+                if not shared_beans.SHARED_CODE_RE.fullmatch(code):
+                    raise ValueError('同款豆链接无效')
+                with closing(store.connect()) as db:
+                    res = shared_beans.import_shared_bean(db, store.path, code, target_space_id=sid)
+                    store.bump()
+                    res['_versions'] = store.current_versions(db, space_id=sid)
+                schedule_advisor(space_id=sid)
+                self.reply(200, res)
+                return
+
+            m_bshare = RE_BEAN_SHARE_CODE.fullmatch(route)
+            if m_bshare:
+                spaces.require_operator(sid, is_owner, '仅吧主可以生成同款豆分享链接')
+                bid = int(m_bshare.group(1))
+                with closing(store.connect()) as db:
+                    code = shared_beans.ensure_shared_code(db, bid, space_id=sid)
+                    store.bump()
+                    b_obj = beans.get_bean(db, bid, db_path=store.path, space_id=sid)
+                    vers = store.current_versions(db, space_id=sid)
+                self.reply(200, {'shared_code': code, 'bean': b_obj, '_versions': vers})
                 return
 
             if route.startswith('/api/beans'):

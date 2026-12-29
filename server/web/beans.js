@@ -461,7 +461,7 @@ function computeBeansSig() {
     const sSig = ss
       ? `${ss.count}:${ss.radar_count || 0}:${(ss.layers || []).map(l => `${l.label}/${l.count}/${l.color_key || ''}/${l.brew?.id || 0}/${l.brew?.grind_eval || ''}/${Object.values(l.radar || {}).join('.')}`).join(',')}`
       : '0';
-    return `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${sSig}`;
+    return `${b.id}:${b.active ? 1 : 0}:${b.updated_ms || 0}:${b.show_art ? 1 : 0}:${b.weight_g ?? ''}:${b.used_g ?? ''}:${b.remaining_g ?? ''}:${b.roast_date || ''}:${b.ai_status}:${b.art_status}:${b.art_thumb_url || b.art_url || ''}:${b.image_thumb_url || b.image_url || ''}:${b.brew_count || 0}:${b.freshness_stage || ''}:${b.shared_code || ''}:${b.shared_stats?.bar_count || 0}:${b.shared_stats?.brew_count || 0}:${sSig}`;
   }).join(';');
 }
 
@@ -638,6 +638,21 @@ function renderBeans(force = false) {
     info.append(tags);
     if (b.card_hint) info.append(element('p', 'bean-hint', b.card_hint));
     if (b.notes) info.append(element('p', 'bean-flavors', b.notes));
+
+    const sbRow = element('div', 'bean-shared-row');
+    const st = b.shared_stats;
+    const isMultiBar = Boolean(st && st.bar_count >= 2);
+    const hubLbl = isMultiBar
+      ? `同豆共饮 · ${st.bar_count}吧台 ${st.brew_count}杯`
+      : (st && st.brew_count >= 1 ? `同豆共饮 · ${st.brew_count}杯` : '同豆共饮');
+    const hubBtn = element('button', 'bean-shared-btn' + (isMultiBar ? ' multi' : ''), hubLbl);
+    hubBtn.type = 'button';
+    hubBtn.addEventListener('click', () => openSharedBeanSheet({beanId: b.id, title: b.name}));
+    const shareBeanBtn = element('button', 'bean-share-code-btn', '分享同款豆');
+    shareBeanBtn.type = 'button';
+    shareBeanBtn.addEventListener('click', () => shareSameBeanLink(b, shareBeanBtn));
+    sbRow.append(hubBtn, shareBeanBtn);
+    info.append(sbRow);
 
     const stock = element('div', 'bean-stock');
     const row = element('div', 'bean-stock-row');
@@ -831,6 +846,296 @@ function renderBeans(force = false) {
     frag.append(card);
   }
   container.replaceChildren(frag);
+}
+
+function _sharedBeanShareUrl(code) {
+  const base = location.pathname.includes('/s/')
+    ? location.pathname.replace(/\/s\/[^/]+\/?$/, '/')
+    : (location.pathname.endsWith('/') ? location.pathname : location.pathname + '/');
+  return `${location.origin}${base}?share_bean=${encodeURIComponent(code)}`;
+}
+
+async function shareSameBeanLink(bean, btn) {
+  if (!bean || !bean.id) return;
+  if (btn) btn.disabled = true;
+  try {
+    let code = (bean.shared_code || '').trim();
+    if (!code) {
+      const res = await api(`/api/beans/${bean.id}/share`, {});
+      code = res?.shared_code || '';
+      if (res?.bean) upsertBeanLocal(res.bean);
+      if (res?._versions) applyReturnedVersions(res._versions);
+    }
+    if (!code) throw new Error('生成同款豆链接失败');
+    const url = _sharedBeanShareUrl(code);
+    const txt = `同款豆「${bean.name}」共饮本，点开一键收进你的吧台，一起叠雷达比冲法：${url}`;
+    if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_share', code);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+      toast('已复制同款豆链接，直接发群里即可');
+    } else if (typeof _copyTextToClipboard === 'function') {
+      _copyTextToClipboard(txt, '已复制同款豆链接，直接发群里即可');
+    } else {
+      prompt('复制同款豆共饮链接：', txt);
+    }
+  } catch (err) {
+    toast(err?.message || '分享失败，请重试');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+let _sbBound = false;
+let _sbCurrentCode = '';
+let _sbCurrentTitle = '';
+
+function closeSharedBeanSheet() {
+  const bd = $('shared-bean-backdrop');
+  if (!bd) return;
+  bd.hidden = true;
+  bd.setAttribute('aria-hidden', 'true');
+}
+
+function _ensureSharedBeanBound() {
+  if (_sbBound) return;
+  _sbBound = true;
+  $('shared-bean-close')?.addEventListener('click', closeSharedBeanSheet);
+  $('shared-bean-backdrop')?.addEventListener('click', ev => {
+    if (ev.target === $('shared-bean-backdrop')) closeSharedBeanSheet();
+  });
+  $('sb-copy-link-btn')?.addEventListener('click', async () => {
+    if (!_sbCurrentCode) return;
+    const url = _sharedBeanShareUrl(_sbCurrentCode);
+    const txt = `同款豆「${_sbCurrentTitle || '精品咖啡豆'}」共饮本，点开一键收进你的吧台，一起叠雷达比冲法：${url}`;
+    if (typeof _copyTextToClipboard === 'function') _copyTextToClipboard(txt, '已复制同款豆链接，直接发群里即可');
+    else { try { await navigator.clipboard.writeText(txt); toast('已复制同款豆链接'); } catch { prompt('复制链接：', txt); } }
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && $('shared-bean-backdrop') && !$('shared-bean-backdrop').hidden) closeSharedBeanSheet();
+  });
+}
+
+async function importSharedBeanToCurrentSpace(code, opts = {}) {
+  if (!code) return;
+  beginMutation();
+  try {
+    const res = await api('/api/beans/import', {shared_code: code});
+    if (res?._versions) applyReturnedVersions(res._versions);
+    if (res?.bean) upsertBeanLocal(res.bean);
+    if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_import', code);
+    closeSharedBeanSheet();
+    if (typeof setView === 'function') setView('beans');
+    renderBeans(true);
+    persistCurrentSnapshot();
+    const nm = res?.bean?.name || '同款豆';
+    toast(res?.already_existed ? `「${nm}」已在你的豆库，已设为正在喝` : `已将「${nm}」收进你的吧台，直接就能开冲`);
+  } catch (err) {
+    if (!opts.silent) toast(err?.message || '收豆入库失败，请重试');
+  } finally {
+    endMutation();
+  }
+}
+
+function _renderSharedBeanBody(hub) {
+  const body = $('sb-body');
+  if (!body) return;
+  const b = hub.bean || {};
+  const st = hub.stats || {};
+  _sbCurrentCode = hub.shared_code || '';
+  _sbCurrentTitle = b.name || '';
+  if ($('sb-sheet-title')) $('sb-sheet-title').textContent = `同豆共饮 · ${b.name || '咖啡豆'}`;
+  if ($('sb-copy-link-btn')) $('sb-copy-link-btn').hidden = !_sbCurrentCode;
+
+  const frag = document.createDocumentFragment();
+
+  // Header card: bean thumbnail + tags + cross-bar stats + one-tap import CTA
+  const hero = element('div', 'sb-hero');
+  const thumbUrl = b.art_url || b.image_url;
+  if (thumbUrl) {
+    const img = element('img', 'sb-thumb');
+    img.src = thumbUrl; img.alt = b.name || '';
+    hero.append(img);
+  }
+  const meta = element('div', 'sb-meta');
+  meta.append(element('strong', 'sb-name', b.name || '同款咖啡豆'));
+  const subBits = [b.roaster, b.origin, b.process, b.roast_level, b.roast_date ? `烘于 ${b.roast_date}` : ''].filter(Boolean);
+  if (subBits.length) meta.append(element('span', 'sb-sub', subBits.join(' · ')));
+  if (b.notes) meta.append(element('span', 'sb-notes', b.notes));
+  const barsTxt = (st.bars && st.bars.length) ? `（${st.bars.slice(0, 4).join('、')}${st.bars.length > 4 ? ' 等' : ''}）` : '';
+  meta.append(element('span', 'sb-stats', `${st.bar_count || 1} 间吧台 · ${st.brew_count || 0} 杯实测 · ${st.tasting_count || 0} 次五维品鉴${barsTxt}`));
+  hero.append(meta);
+  frag.append(hero);
+
+  // Action bar: clone into user's bar (or claim bar & auto-import) + launch timer with recipe
+  const actRow = element('div', 'sb-act-row');
+  const inPersonalOwned = Boolean(typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main && currentSpace.is_owner);
+  const mySp = typeof myOwnedSpace !== 'undefined' ? myOwnedSpace : null;
+  if (!hub.already_in_space) {
+    const impBtn = element('button', 'primary sb-import-btn');
+    impBtn.type = 'button';
+    if (inPersonalOwned) {
+      impBtn.textContent = '一键收进我的吧台';
+      impBtn.addEventListener('click', () => { impBtn.disabled = true; importSharedBeanToCurrentSpace(_sbCurrentCode).finally(() => { impBtn.disabled = false; }); });
+    } else if (mySp && mySp.slug) {
+      impBtn.textContent = `收进「${mySp.title}」`;
+      impBtn.addEventListener('click', () => {
+        const base = location.pathname.includes('/s/') ? '../' : './s/';
+        location.href = `${base}${encodeURIComponent(mySp.slug)}/?import_bean=${encodeURIComponent(_sbCurrentCode)}`;
+      });
+    } else {
+      impBtn.textContent = '开我的吧台并收进这支豆';
+      impBtn.addEventListener('click', () => {
+        window.__pendingImportBeanCode = _sbCurrentCode;
+        closeSharedBeanSheet();
+        if (typeof openSpaceClaimSheet === 'function') openSpaceClaimSheet();
+      });
+    }
+    actRow.append(impBtn);
+  } else {
+    actRow.append(element('span', 'sb-owned-pill', '已在当前吧台豆库'));
+  }
+
+  if (b.recipe && typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
+    const base = _parseRecipeMetrics(b.recipe);
+    const goTimer = element('button', 'quiet-btn copy-btn', '按推荐配方计时');
+    goTimer.type = 'button';
+    goTimer.addEventListener('click', () => {
+      closeSharedBeanSheet();
+      openBrewTimerSheet('live', {
+        beanId: hub.my_bean_id || null,
+        doseG: base.dose,
+        tempC: base.temp,
+        waterG: base.water,
+      });
+    });
+    actRow.append(goTimer);
+  }
+  frag.append(actRow);
+
+  // Cross-bar overlaid 5D sensory radar
+  if (hub.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
+    const sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
+      compact: true,
+      title: `全群同豆五维雷达（${hub.sensory_summary.count} 次品鉴）`,
+    });
+    if (sBlock) frag.append(sBlock);
+  }
+
+  // Multi-bar brew parameter comparison list
+  const recSec = element('div', 'sb-recipes-sec');
+  recSec.append(element('h4', 'sb-sec-title', `跨吧台实测配方对照（${(hub.recipes || []).length} 杯）`));
+  const recs = Array.isArray(hub.recipes) ? hub.recipes : [];
+  if (!recs.length) {
+    recSec.append(element('p', 'muted-sm', '还没有实测冲煮记录，收进你的吧台冲出第一杯即可参与对比。'));
+  } else {
+    const list = element('div', 'sb-recipe-list');
+    for (const r of recs) {
+      const card = element('div', 'sb-recipe-card' + (r.liked ? ' liked' : ''));
+      const top = element('div', 'sb-rec-top');
+      top.append(element('strong', 'sb-rec-bar', r.bar_title || '分杯'));
+      const badges = element('div', 'sb-rec-badges');
+      if (r.liked) badges.append(element('span', 'sb-rec-tag good', '好评'));
+      for (const tl of (r.taste_labels || [])) badges.append(element('span', 'sb-rec-tag', tl));
+      if (r.tendency) badges.append(element('span', 'sb-rec-tag warn', r.tendency));
+      top.append(badges);
+      card.append(top);
+
+      const paramBits = [];
+      if (r.dose_g && r.water_g) paramBits.push(`${r.dose_g}g → ${Math.round(r.water_g)}g`);
+      else if (r.water_g) paramBits.push(`${Math.round(r.water_g)}g水`);
+      if (r.ratio) paramBits.push(`1:${r.ratio}`);
+      if (r.temp_c) paramBits.push(`${r.temp_c}°C`);
+      if (r.duration_s) paramBits.push(`${Math.floor(r.duration_s / 60)}:${String(r.duration_s % 60).padStart(2, '0')}`);
+      if (r.grind_eval) paramBits.push(r.grind_eval);
+      if (paramBits.length) card.append(element('div', 'sb-rec-params', paramBits.join(' · ')));
+
+      const tr = r.triage || {};
+      const trBits = [];
+      if (tr.bloom_score) trBits.push(`闷蒸 ${tr.bloom_score}`);
+      if (tr.flow_stability) trBits.push(`稳流 ${tr.flow_stability}`);
+      if (tr.finish_cleanliness) trBits.push(`收尾 ${tr.finish_cleanliness}`);
+      if (r.tasting_notes?.length) trBits.push(`风味：${r.tasting_notes.join(' / ')}`);
+      if (trBits.length) card.append(element('div', 'sb-rec-sub', trBits.join(' · ')));
+
+      if (r.summary) card.append(element('p', 'sb-rec-sum', r.summary));
+
+      const foot = element('div', 'sb-rec-foot');
+      if (typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
+        const useBtn = element('button', 'quiet-btn copy-btn', '带入参数计时');
+        useBtn.type = 'button';
+        useBtn.addEventListener('click', () => {
+          closeSharedBeanSheet();
+          openBrewTimerSheet('live', {
+            beanId: hub.my_bean_id || null,
+            doseG: r.dose_g || 15,
+            tempC: r.temp_c || 92,
+            waterG: r.water_g || 240,
+          });
+        });
+        foot.append(useBtn);
+      }
+      if (r.brew_id && r.is_current_space && typeof jumpToBrewFromBean === 'function') {
+        const viewBtn = element('button', 'quiet-btn copy-btn', '看曲线 ›');
+        viewBtn.type = 'button';
+        viewBtn.addEventListener('click', () => { closeSharedBeanSheet(); jumpToBrewFromBean(r.brew_id); });
+        foot.append(viewBtn);
+      }
+      if (foot.childElementCount) card.append(foot);
+      list.append(card);
+    }
+    recSec.append(list);
+  }
+  frag.append(recSec);
+  body.replaceChildren(frag);
+}
+
+async function openSharedBeanSheet({sharedCode = '', beanId = null, title = ''} = {}) {
+  _ensureSharedBeanBound();
+  const bd = $('shared-bean-backdrop');
+  const body = $('sb-body');
+  if (!bd || !body) return;
+  _sbCurrentCode = sharedCode || '';
+  _sbCurrentTitle = title || '';
+  if ($('sb-sheet-title')) $('sb-sheet-title').textContent = title ? `同豆共饮 · ${title}` : '同豆共饮';
+  if ($('sb-copy-link-btn')) $('sb-copy-link-btn').hidden = true;
+  body.replaceChildren(element('div', 'ai-pending', '正在汇总跨吧台同豆记录...'));
+  bd.hidden = false;
+  bd.setAttribute('aria-hidden', 'false');
+  if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_open', sharedCode || `bean:${beanId || 0}`);
+  try {
+    const endpoint = sharedCode
+      ? `/api/shared-bean/${encodeURIComponent(sharedCode)}`
+      : `/api/beans/${encodeURIComponent(String(beanId))}/shared`;
+    const hub = await api(endpoint);
+    _renderSharedBeanBody(hub);
+  } catch (err) {
+    body.replaceChildren(element('p', 'muted-sm', err?.message || '暂未找到该同款豆记录'));
+  }
+}
+
+let _handledShareQuery = false;
+function checkSharedBeanQueryParams() {
+  if (_handledShareQuery) return;
+  const sp = new URLSearchParams(location.search);
+  const imp = (sp.get('import_bean') || '').trim().toLowerCase();
+  const sh = (sp.get('share_bean') || '').trim().toLowerCase();
+  if (!imp && !sh) return;
+  _handledShareQuery = true;
+  const cleanUrl = () => {
+    try {
+      const u = new URL(location.href);
+      u.searchParams.delete('import_bean');
+      u.searchParams.delete('share_bean');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch {}
+  };
+  if (imp && /^[a-z0-9]{6,16}$/.test(imp)) {
+    cleanUrl();
+    importSharedBeanToCurrentSpace(imp);
+  } else if (sh && /^[a-z0-9]{6,16}$/.test(sh)) {
+    cleanUrl();
+    openSharedBeanSheet({sharedCode: sh});
+  }
 }
 
 async function triggerBeanAnalyze(b, msg) {
