@@ -15,7 +15,8 @@ function canDeleteComment(c) {
   }
   if (c.is_mine || myCommentIds.has(c.id)) return true;
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return false;
-  const saved = (localStorage.getItem(AUTHOR_KEY) || '').trim();
+  let saved = '';
+  try { saved = (localStorage.getItem(AUTHOR_KEY) || '').trim(); } catch {}
   const mine = new Set([guestInfo.name, saved, guestName].filter(Boolean));
   return Boolean(c.author && mine.has(c.author));
 }
@@ -695,6 +696,37 @@ function renderCommentMedia(box, c) {
     const rp = element('div', 'comment-reply pending');
     rp.append(element('span', 'ai-spinner'), element('span', '', c.has_image ? 'Leon 正在看图与曲线...' : 'Leon 正在顺着聊回复...'));
     box.append(rp);
+  } else if (c.ai_reply_status === 'error' && !c.ai_reply) {
+    const rp = element('div', 'comment-reply');
+    const head = element('div', 'comment-reply-head');
+    head.append(svgIcon('spark', false), element('span', '', 'Leon 暂时没回复成功'));
+    if (current && current.ai_enabled) {
+      const retryBtn = element('button', 'quiet-btn copy-btn', '重试');
+      retryBtn.type = 'button';
+      retryBtn.addEventListener('click', async () => {
+        if (!current) return;
+        retryBtn.disabled = true;
+        retryBtn.textContent = '重发中...';
+        try {
+          const res = await api(`/api/brews/${current.id}/comments/${c.id}/retry?lite=1`, {});
+          if (res._versions) applyReturnedVersions(res._versions);
+          if (current && Array.isArray(res.comments)) {
+            current.comments = res.comments;
+            lastCommentsSig = '';
+            renderComments(current.comments, true);
+            pollDelayMs = 1200;
+            schedulePoll(400);
+          }
+        } catch (err) {
+          toast(err.message || '重发失败，请稍后重试');
+          retryBtn.disabled = false;
+          retryBtn.textContent = '重试';
+        }
+      });
+      head.append(retryBtn);
+    }
+    rp.append(head);
+    box.append(rp);
   } else if (c.ai_reply || c.guide_status === 'pending' || c.guide_url) {
     const rp = element('div', 'comment-reply');
     const head = element('div', 'comment-reply-head');
@@ -1075,6 +1107,16 @@ async function saveCurrentBrewParams(isAuto = false) {
   const beanName = picked ? picked.name : (current.bean_id ? '' : (current.bean || ''));
   const nextDose = $('dose').value === '' ? null : Number($('dose').value);
   const nextTemp = $('temp').value === '' ? null : Number($('temp').value);
+  if (nextDose !== null && (!Number.isFinite(nextDose) || nextDose <= 0 || nextDose > 200)) {
+    if ($('save-state')) $('save-state').textContent = '粉量需在 1–200g';
+    if (!isAuto) toast('粉量需在 1g 到 200g 之间');
+    return;
+  }
+  if (nextTemp !== null && (!Number.isFinite(nextTemp) || nextTemp < 50 || nextTemp > 100)) {
+    if ($('save-state')) $('save-state').textContent = '水温需在 50–100°C';
+    if (!isAuto) toast('水温需在 50°C 到 100°C 之间');
+    return;
+  }
   const nextGrind = ($('grind-eval')?.value || '').trim();
   const nextNotes = $('notes').value;
   const prev = {
@@ -1125,6 +1167,12 @@ async function saveCurrentBrewParams(isAuto = false) {
       _paramRetryAttempt = 0;
       if (current && current.id === id) {
         Object.assign(current, prev); dirty = false; updateDetailHeader(current);
+        if ($('bean-select')) $('bean-select').value = prev.bean_id ? String(prev.bean_id) : '';
+        if ($('dose')) $('dose').value = prev.dose_g != null ? String(prev.dose_g) : '';
+        if ($('temp')) $('temp').value = prev.temp_c != null ? String(prev.temp_c) : '';
+        if ($('grind-eval')) $('grind-eval').value = prev.grind_eval || '';
+        if ($('notes')) $('notes').value = prev.notes || '';
+        if (typeof syncGrindBedState === 'function') syncGrindBedState(current);
         if ($('save-state')) $('save-state').textContent = '';
       }
       brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);

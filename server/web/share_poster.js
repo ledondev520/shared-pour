@@ -1,15 +1,26 @@
 'use strict';
 
-// Minimal ISO/IEC 18004 QR Code encoder (Byte mode, EC Level M, Versions 1..6, up to 106 UTF-8 bytes)
+// Minimal ISO/IEC 18004 QR Code encoder (Byte mode, EC Level M, Versions 1..9, up to 180 UTF-8 bytes)
 const _QR_SPEC_M = [
   null,
-  {size: 21, total: 26, blocks: 1, dataPer: 16, ecPer: 10},
-  {size: 25, total: 44, blocks: 1, dataPer: 28, ecPer: 16},
-  {size: 29, total: 70, blocks: 1, dataPer: 44, ecPer: 26},
-  {size: 33, total: 100, blocks: 2, dataPer: 32, ecPer: 18},
-  {size: 37, total: 134, blocks: 2, dataPer: 43, ecPer: 24},
-  {size: 41, total: 172, blocks: 4, dataPer: 27, ecPer: 16},
+  {size: 21, total: 26, g1: 1, d1: 16, g2: 0, d2: 0, ecPer: 10, align: []},
+  {size: 25, total: 44, g1: 1, d1: 28, g2: 0, d2: 0, ecPer: 16, align: [6, 18]},
+  {size: 29, total: 70, g1: 1, d1: 44, g2: 0, d2: 0, ecPer: 26, align: [6, 22]},
+  {size: 33, total: 100, g1: 2, d1: 32, g2: 0, d2: 0, ecPer: 18, align: [6, 26]},
+  {size: 37, total: 134, g1: 2, d1: 43, g2: 0, d2: 0, ecPer: 24, align: [6, 30]},
+  {size: 41, total: 172, g1: 4, d1: 27, g2: 0, d2: 0, ecPer: 16, align: [6, 34]},
+  {size: 45, total: 196, g1: 4, d1: 31, g2: 0, d2: 0, ecPer: 18, align: [6, 22, 38]},
+  {size: 49, total: 242, g1: 2, d1: 38, g2: 2, d2: 39, ecPer: 22, align: [6, 24, 42]},
+  {size: 53, total: 292, g1: 3, d1: 36, g2: 2, d2: 37, ecPer: 22, align: [6, 26, 46]},
 ];
+
+function _versionBits(ver) {
+  let rem = ver << 12;
+  for (let i = 17; i >= 12; i--) {
+    if ((rem >> i) & 1) rem ^= 0x1f25 << (i - 12);
+  }
+  return (ver << 12) | rem;
+}
 
 const _GF_EXP = new Uint8Array(512);
 const _GF_LOG = new Uint8Array(256);
@@ -114,17 +125,24 @@ function _qrPenalty(m, size) {
 const _qrCache = new Map();
 
 function makeQrMatrix(text) {
-  const key = String(text || '');
+  let key = String(text || '');
   if (_qrCache.has(key)) return _qrCache.get(key);
-  const bytes = new TextEncoder().encode(key);
+  let bytes = new TextEncoder().encode(key);
+  const maxCap = _QR_SPEC_M[_QR_SPEC_M.length - 1];
+  const maxBytes = maxCap.g1 * maxCap.d1 + maxCap.g2 * maxCap.d2 - 2;
+  if (bytes.length > maxBytes && key.includes('#')) {
+    key = key.split('#')[0];
+    bytes = new TextEncoder().encode(key);
+  }
   let ver = 0;
   for (let v = 1; v < _QR_SPEC_M.length; v++) {
-    const cap = _QR_SPEC_M[v].blocks * _QR_SPEC_M[v].dataPer - 2;
+    const s = _QR_SPEC_M[v];
+    const cap = s.g1 * s.d1 + s.g2 * s.d2 - 2;
     if (bytes.length <= cap) { ver = v; break; }
   }
   if (!ver) throw new Error('二维码内容过长');
   const spec = _QR_SPEC_M[ver];
-  const totalData = spec.blocks * spec.dataPer;
+  const totalData = spec.g1 * spec.d1 + spec.g2 * spec.d2;
 
   const bits = [];
   const pushBits = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >> i) & 1); };
@@ -144,14 +162,29 @@ function makeQrMatrix(text) {
   while (dataBytes.length < totalData) dataBytes.push(padIdx++ % 2 === 0 ? 0xec : 0x11);
 
   const dBlocks = [], eBlocks = [];
-  for (let b = 0; b < spec.blocks; b++) {
-    const slice = dataBytes.slice(b * spec.dataPer, (b + 1) * spec.dataPer);
+  let offset = 0;
+  for (let b = 0; b < spec.g1; b++) {
+    const slice = dataBytes.slice(offset, offset + spec.d1);
+    offset += spec.d1;
+    dBlocks.push(slice);
+    eBlocks.push(_rsRemainder(slice, spec.ecPer));
+  }
+  for (let b = 0; b < spec.g2; b++) {
+    const slice = dataBytes.slice(offset, offset + spec.d2);
+    offset += spec.d2;
     dBlocks.push(slice);
     eBlocks.push(_rsRemainder(slice, spec.ecPer));
   }
   const codewords = [];
-  for (let i = 0; i < spec.dataPer; i++) for (let b = 0; b < spec.blocks; b++) codewords.push(dBlocks[b][i]);
-  for (let i = 0; i < spec.ecPer; i++) for (let b = 0; b < spec.blocks; b++) codewords.push(eBlocks[b][i]);
+  const maxDataLen = Math.max(spec.d1, spec.d2);
+  for (let i = 0; i < maxDataLen; i++) {
+    for (let b = 0; b < dBlocks.length; b++) {
+      if (i < dBlocks[b].length) codewords.push(dBlocks[b][i]);
+    }
+  }
+  for (let i = 0; i < spec.ecPer; i++) {
+    for (let b = 0; b < eBlocks.length; b++) codewords.push(eBlocks[b][i]);
+  }
 
   const size = spec.size;
   const base = Array.from({length: size}, () => new Array(size).fill(false));
@@ -174,12 +207,26 @@ function makeQrMatrix(text) {
   finder(0, 0);
   finder(0, size - 7);
   finder(size - 7, 0);
-  if (ver >= 2) {
-    const ac = size - 7;
-    for (let dr = -2; dr <= 2; dr++) {
-      for (let dc = -2; dc <= 2; dc++) {
-        setFn(ac + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+  if (spec.align.length) {
+    for (const ar of spec.align) {
+      for (const ac of spec.align) {
+        if ((ar < 9 && ac < 9) || (ar < 9 && ac > size - 10) || (ar > size - 10 && ac < 9)) continue;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            setFn(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+          }
+        }
       }
+    }
+  }
+  if (ver >= 7) {
+    const vbits = _versionBits(ver);
+    for (let i = 0; i < 18; i++) {
+      const bit = ((vbits >> i) & 1) === 1;
+      const r = Math.floor(i / 3);
+      const c = size - 11 + (i % 3);
+      setFn(r, c, bit);
+      setFn(c, r, bit);
     }
   }
   for (let i = 8; i < size - 8; i++) {
@@ -236,10 +283,24 @@ function brewShareUrl(brewId) {
 
 const _imgCache = new Map();
 let _measureCtx = null;
+function _create2dCanvas(w, h) {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    try {
+      const oc = new OffscreenCanvas(w, h);
+      const octx = oc.getContext('2d');
+      if (octx) return {canvas: oc, ctx: octx};
+    } catch {}
+  }
+  const el = document.createElement('canvas');
+  el.width = w; el.height = h;
+  const ctx = el.getContext('2d');
+  if (!ctx) throw new Error('当前浏览器暂不支持绘制分享图卡');
+  return {canvas: el, ctx};
+}
+
 function _getMeasureCtx() {
   if (_measureCtx) return _measureCtx;
-  const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
-  _measureCtx = c.getContext('2d');
+  _measureCtx = _create2dCanvas(1, 1).ctx;
   return _measureCtx;
 }
 
@@ -642,9 +703,7 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   // 1.5x DPR (1260px wide) + opaque JPEG avoids iOS WeChat Share Extension 120MB OOM while keeping Retina clarity
   const DPR = 1.5;
   const useOff = typeof OffscreenCanvas !== 'undefined';
-  const canvas = useOff ? new OffscreenCanvas(Math.round(W * DPR), Math.round(H * DPR)) : document.createElement('canvas');
-  if (!useOff) { canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR); }
-  const ctx = canvas.getContext('2d');
+  const {canvas, ctx} = _create2dCanvas(Math.round(W * DPR), Math.round(H * DPR));
   ctx.scale(DPR, DPR);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -959,6 +1018,8 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   let blob = await encodeJpeg(0.90);
   if (blob && blob.size > 750_000) blob = await encodeJpeg(0.82);
 
+  const mime = blob?.type || 'image/jpeg';
+  const ext = mime === 'image/png' ? 'png' : 'jpg';
   const isWeChat = /MicroMessenger/i.test(navigator.userAgent || '');
   const previewUrl = (!isWeChat && typeof URL !== 'undefined' && URL.createObjectURL)
     ? URL.createObjectURL(blob)
@@ -968,7 +1029,7 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
     isObjectUrl: !isWeChat && previewUrl.startsWith('blob:'),
     blob,
     shareUrl,
-    filename: `shared-pour-${brew.id}.jpg`,
+    filename: `shared-pour-${brew.id}.${ext}`,
   };
 }
 
@@ -981,8 +1042,10 @@ function _blobToDataUrl(blob) {
   });
 }
 
-function _dataUrlToBlob(dataUrl, mime = 'image/jpeg') {
-  const parts = dataUrl.split(',');
+function _dataUrlToBlob(dataUrl, fallbackMime = 'image/jpeg') {
+  const parts = String(dataUrl || '').split(',');
+  const m = /^data:([^;,]+)/i.exec(parts[0] || '');
+  const mime = (m && m[1]) ? m[1] : fallbackMime;
   const bin = atob(parts[1] || '');
   const buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -999,8 +1062,10 @@ const POSTER_LRU_MAX = 4;
 
 function _posterSig(brew, bean, card) {
   const comments = brew.comments || [];
+  const sp = (typeof currentSpace !== 'undefined' && currentSpace) ? currentSpace : null;
   return JSON.stringify([
-    'v6-compact-jpg', brew.id, brew.bean, brew.dose_g, brew.temp_c, brew.grind_eval, brew.grind_source,
+    'v6-compact-jpg', sp?.is_main, sp?.slug || '', sp?.title || '',
+    brew.id, brew.bean, brew.dose_g, brew.temp_c, brew.grind_eval, brew.grind_source,
     brew.duration_ms, brew.final_cg,
     bean?.id, bean?.has_art, bean?.has_image, bean?.art_url, bean?.image_url, bean?.notes,
     bean?.origin, bean?.variety, bean?.roaster, bean?.roast_date, bean?.freshness_label,
@@ -1057,8 +1122,13 @@ function _closeShareSheet() {
 
 function _downloadCurrentPoster() {
   if (!_curBlob) return;
-  if (/MicroMessenger/i.test(navigator.userAgent || '')) {
+  const ua = navigator.userAgent || '';
+  if (/MicroMessenger/i.test(ua)) {
     if (typeof toast === 'function') toast('微信内请长按上方图卡保存或转发');
+    return;
+  }
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    if (typeof toast === 'function') toast('请长按上方图卡「存储到照片」，或点「发图」');
     return;
   }
   const u = URL.createObjectURL(_curBlob);

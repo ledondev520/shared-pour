@@ -817,6 +817,16 @@ class AIReviewTests(unittest.TestCase):
         self.assertEqual(status, "ready")
         self.assertIn("自动重试后给出的建议", reply)
 
+    def test_extract_json_obj_repairs_fences_prose_and_trailing_commas(self):
+        from server import comment_coach
+        dirty = '好的，以下是回复：\n```json\n{"reply": "尾段降速 20%", "draw_guide": false,}\n```'
+        parsed = comment_coach._extract_json_obj(dirty)
+        self.assertEqual(parsed["reply"], "尾段降速 20%")
+        self.assertFalse(parsed["draw_guide"])
+        self.assertEqual(comment_coach._step_down_thinking("MEDIUM", 0), "MEDIUM")
+        self.assertEqual(comment_coach._step_down_thinking("MEDIUM", 1), "LOW")
+        self.assertEqual(comment_coach._step_down_thinking("MEDIUM", 2), "MINIMAL")
+
 
 if __name__ == "__main__":
     unittest.main()

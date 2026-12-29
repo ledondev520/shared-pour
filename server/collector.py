@@ -39,6 +39,7 @@ GUEST_ID = re.compile(r"[0-9a-f]{16,64}\Z")
 RE_BREW_ID = re.compile(r"/api/brews/([1-9][0-9]*)\Z")
 RE_BREW_COMMENTS = re.compile(r"/api/brews/([1-9][0-9]*)/comments\Z")
 RE_BREW_COMMENT_DEL = re.compile(r"/api/brews/([1-9][0-9]*)/comments/([1-9][0-9]*)/delete\Z")
+RE_BREW_COMMENT_RETRY = re.compile(r"/api/brews/([1-9][0-9]*)/comments/([1-9][0-9]*)/retry\Z")
 RE_BREW_REVIEW = re.compile(r"/api/brews/([1-9][0-9]*)/review\Z")
 RE_BREW_SHARE = re.compile(r"/api/brews/([1-9][0-9]*)/share-card\Z")
 RE_BEAN_ID = re.compile(r"/api/beans/([1-9][0-9]*)\Z")
@@ -415,7 +416,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             hdr_cid = (self.headers.get('X-Guest-Id') or '').strip().lower()
             if hdr_cid and not GUEST_ID.fullmatch(hdr_cid):
                 hdr_cid = ''
-            cid = cookie_cid or hdr_cid or secrets.token_hex(16)
+            cid = hdr_cid or cookie_cid or secrets.token_hex(16)
             set_cookie = None if cookie_cid == cid else f'bookoo_guest_id={cid}; Path=/; Max-Age=31536000; SameSite=Lax'
             return cid, set_cookie
 
@@ -928,7 +929,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     rec = spaces.record_client_error(db, sid, body, ua=ua, ip_raw=ip_raw)
                 if rec:
                     logging.warning('CLIENT_ERR space=%s kind=%s ua=%s path=%s msg=%s src=%s',
-                                    space.get('slug', 'main'), rec['kind'], rec['ua'], rec['path'], rec['message'], rec['source'])
+                                    'main' if sid == 0 else f'bar#{sid}', rec['kind'], rec['ua'], rec['path'], rec['message'], rec['source'])
                 self.reply(200, {'ok': True})
                 return
 
@@ -1037,6 +1038,33 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                         result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
                         result['_versions'] = store.current_versions(db, space_id=sid)
                 self.reply(200, result)
+                return
+
+            m = RE_BREW_COMMENT_RETRY.fullmatch(route)
+            if m:
+                brew_id, comment_id = int(m.group(1)), int(m.group(2))
+                if not comment_coach or not comment_coach.enabled:
+                    self.reply(503, {'error': 'AI 回复尚未启用'})
+                    return
+                with closing(store.connect()) as db:
+                    row = db.execute(
+                        """SELECT c.id, c.client_id, c.ai_reply_status
+                           FROM brew_comments c JOIN brews b ON b.id=c.brew_id
+                           WHERE c.id=? AND c.brew_id=? AND b.space_id=?""",
+                        (comment_id, brew_id, sid),
+                    ).fetchone()
+                    if not row:
+                        raise LookupError('comment not found')
+                    if sid > 0 and not is_owner and (row['client_id'] or '') != cid:
+                        raise spaces.SpaceForbiddenError('仅留言本人或吧主可重发回复')
+                comment_coach.schedule(brew_id, comment_id)
+                with closing(store.connect()) as db:
+                    if lite:
+                        result = self._lite_comments_reply(db, brew_id, cid, sid)
+                    else:
+                        result = _load_detail(db, brew_id, compact=compact, cid=cid, ai_on=ai_on, space_id=sid)
+                        result['_versions'] = store.current_versions(db, space_id=sid)
+                self.reply(200, result, cookie=g_cookie)
                 return
 
             m = RE_BREW_REVIEW.fullmatch(route)

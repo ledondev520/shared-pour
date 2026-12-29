@@ -11,7 +11,7 @@ import urllib.parse
 from contextlib import closing
 from pathlib import Path
 
-from server import beans, cache_media, spaces, usage_ledger
+from server import beans, cache_media, comment_coach, spaces, usage_ledger
 from server.ai_review import (
     DEFAULT_ENDPOINT,
     DEFAULT_GEMINI_ENDPOINT,
@@ -361,36 +361,65 @@ def call_gemini_latte_critique(
             "responseMimeType": "application/json",
             "responseJsonSchema": LATTE_CRITIQUE_SCHEMA,
             "thinkingConfig": {"thinkingLevel": "MEDIUM"},
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 8192,
             "temperature": 0.55,
         },
     }
     base_url = endpoint_tpl.format(model=urllib.parse.quote(model, safe=""))
     sep = "&" if "?" in base_url else "?"
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
-    try:
-        data = cache_media.https_post_json(
-            url, body, headers={"Content-Type": "application/json"}, timeout=timeout, ensure_ascii=False,
-        )
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:200]}") from None
-    except Exception as e:
-        raise RuntimeError(f"拉花点评请求失败: {type(e).__name__}") from None
-    if usage_out is not None:
-        usage_out.update(usage_ledger.parse_gemini_usage(data))
-        usage_out["_model"] = str(data.get("modelVersion") or model)
-    cands = data.get("candidates") or []
-    cparts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
-    raw = "".join(
-        str(p.get("text") or "")
-        for p in cparts
-        if isinstance(p, dict) and not p.get("thought") and p.get("text")
-    ).strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-    if not raw:
-        raise RuntimeError("拉花点评返回为空")
-    return _normalize_critique(json.loads(raw))
+    last_err: Exception | None = None
+    for attempt in range(3):
+        cur_level = comment_coach._step_down_thinking("MEDIUM", attempt)
+        req_body = body if cur_level == "MEDIUM" else {
+            **body,
+            "generationConfig": {**body["generationConfig"], "thinkingConfig": {"thinkingLevel": cur_level}},
+        }
+        try:
+            data = cache_media.https_post_json(
+                url, req_body, headers={"Content-Type": "application/json"}, timeout=timeout, ensure_ascii=False,
+            )
+        except urllib.error.HTTPError as e:
+            last_err = RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:200]}")
+            if e.code in (408, 429, 500, 502, 503, 504) and attempt < 2:
+                logging.warning("Gemini latte critique transient HTTP %d (attempt %d); auto-retrying", e.code, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
+        except Exception as e:
+            last_err = RuntimeError(f"拉花点评请求失败: {type(e).__name__}")
+            if attempt < 2:
+                logging.warning("Gemini latte critique network error (%s, attempt %d); auto-retrying", type(e).__name__, attempt + 1)
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise last_err from None
+        if usage_out is not None:
+            usage_out.update(usage_ledger.parse_gemini_usage(data))
+            usage_out["_model"] = str(data.get("modelVersion") or model)
+        cands = data.get("candidates") or []
+        finish_reason = str(cands[0].get("finishReason") or "") if cands and isinstance(cands[0], dict) else ""
+        if finish_reason and finish_reason != "STOP":
+            logging.warning("Gemini latte critique non-STOP finishReason=%s (attempt %d, level=%s)", finish_reason, attempt + 1, cur_level)
+        cparts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+        raw = "".join(
+            str(p.get("text") or "")
+            for p in cparts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ).strip()
+        if not raw:
+            last_err = RuntimeError(f"拉花点评返回为空 ({finish_reason or 'empty'})")
+            if attempt < 2:
+                continue
+            raise last_err
+        try:
+            return _normalize_critique(comment_coach._extract_json_obj(raw))
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            if attempt < 2:
+                logging.warning("Gemini latte critique invalid JSON (%s, attempt %d); auto-retrying", exc, attempt + 1)
+                continue
+            raise
+    raise last_err or RuntimeError("拉花点评返回为空")
 
 
 def call_openai_latte_critique(
@@ -515,6 +544,7 @@ class LatteCoach:
 
     def _run(self, art_id: int) -> None:
         t0 = time.perf_counter()
+        usage_out: dict = {}
         try:
             with closing(self.store.connect()) as db:
                 row = db.execute("SELECT * FROM latte_arts WHERE id=?", (art_id,)).fetchone()
@@ -541,10 +571,30 @@ class LatteCoach:
                 "brewer_note": row["note"] or "",
                 "recent_attempts": recent,
             }
-            usage_out: dict = {}
+            usage_out.clear()
             key = self.gemini_api_key if self.uses_gemini else self.api_key
             if self.caller in (call_gemini_latte_critique, call_openai_latte_critique):
-                critique = self.caller(key, img_bytes, img_mime, meta, model=self.model, usage_out=usage_out)
+                try:
+                    critique = self.caller(key, img_bytes, img_mime, meta, model=self.model, usage_out=usage_out)
+                except Exception as primary_err:
+                    if self.caller is call_gemini_latte_critique and self.api_key:
+                        logging.warning(
+                            "Gemini latte critique failed for art %d (%s); auto-failing over to OpenAI",
+                            art_id, primary_err,
+                        )
+                        if usage_out:
+                            usage_ledger.record_usage(
+                                self.store, feature="latte_critique", model=usage_out.get("_model", self.model),
+                                effort="medium", ref_type="latte", ref_id=art_id, usage=dict(usage_out),
+                                latency_ms=int((time.perf_counter() - t0) * 1000),
+                                status="error", error=str(primary_err),
+                            )
+                        usage_out.clear()
+                        critique = call_openai_latte_critique(
+                            self.api_key, img_bytes, img_mime, meta, model=DEFAULT_SOL_MODEL, usage_out=usage_out,
+                        )
+                    else:
+                        raise
             else:
                 critique = _normalize_critique(self.caller(key, img_bytes, img_mime, meta, model=self.model))
             now = time.time_ns() // 1_000_000
@@ -576,8 +626,9 @@ class LatteCoach:
             if hasattr(self.store, "bump"):
                 self.store.bump()
             usage_ledger.record_usage(
-                self.store, feature="latte_critique", model=self.model,
+                self.store, feature="latte_critique", model=usage_out.get("_model", self.model),
                 effort="medium", ref_type="latte", ref_id=art_id,
+                usage=dict(usage_out) if usage_out else None,
                 latency_ms=int((time.perf_counter() - t0) * 1000), status="error", error=str(e),
             )
         finally:

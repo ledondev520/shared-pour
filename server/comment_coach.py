@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -189,6 +190,37 @@ def call_openai_comment_diagnosis(
     return json.loads(raw)
 
 
+def _extract_json_obj(raw: str) -> dict:
+    """Parse a JSON object from model output, recovering from code fences, prose wrappers, and trailing commas."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError as orig_exc:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            candidate = text[start : end + 1]
+            repaired = re.sub(r",(\s*[}\]])", r"\1", candidate)
+            try:
+                parsed = json.loads(repaired)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+        raise orig_exc
+    raise json.JSONDecodeError("Expected JSON object", text, 0)
+
+
+def _step_down_thinking(level: str, attempt: int) -> str:
+    order = ("HIGH", "MEDIUM", "LOW", "MINIMAL")
+    idx = order.index(level) if level in order else 2
+    return order[min(len(order) - 1, idx + attempt)]
+
+
 def call_gemini_comment_diagnosis(
     api_key: str,
     payload_ctx: dict,
@@ -231,7 +263,7 @@ def call_gemini_comment_diagnosis(
     url = f"{base_url}{sep}key={urllib.parse.quote(api_key, safe='')}"
     last_err: Exception | None = None
     for attempt in range(3):
-        cur_level = "LOW" if (attempt >= 1 and level == "MEDIUM") else level
+        cur_level = _step_down_thinking(level, attempt)
         req_body = body if cur_level == level else {
             **body,
             "generationConfig": {**body["generationConfig"], "thinkingConfig": {"thinkingLevel": cur_level}},
@@ -263,26 +295,28 @@ def call_gemini_comment_diagnosis(
             usage_out.update(usage_ledger.parse_gemini_usage(data))
             usage_out["_model"] = str(data.get("modelVersion") or model)
         cands = data.get("candidates") or []
+        finish_reason = str(cands[0].get("finishReason") or "") if cands and isinstance(cands[0], dict) else ""
+        if finish_reason and finish_reason != "STOP":
+            logging.warning("Gemini comment coach non-STOP finishReason=%s (attempt %d, level=%s)", finish_reason, attempt + 1, cur_level)
         cparts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
         raw = "".join(
             str(p.get("text") or "")
             for p in cparts
             if isinstance(p, dict) and not p.get("thought") and p.get("text")
         ).strip()
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
         if not raw:
-            last_err = RuntimeError("Leon 回复为空")
+            last_err = RuntimeError(f"Leon 回复为空 ({finish_reason or 'empty'})")
             if attempt < 2:
                 logging.warning("Gemini comment coach returned empty text (attempt %d); auto-retrying", attempt + 1)
                 continue
             raise last_err
         try:
-            return json.loads(raw)
+            return _extract_json_obj(raw)
         except json.JSONDecodeError as exc:
             last_err = exc
             if attempt < 2:
-                logging.warning("Gemini comment coach returned invalid JSON (%s, attempt %d); auto-retrying", exc, attempt + 1)
+                logging.warning("Gemini comment coach returned invalid JSON (%s, finishReason=%s, attempt %d); auto-retrying",
+                                exc, finish_reason or "unknown", attempt + 1)
                 continue
             raise
     raise last_err or RuntimeError("Leon 回复为空")
@@ -435,6 +469,7 @@ class CommentCoach:
     def _run(self, brew_id: int, comment_id: int) -> None:
         img_bytes, img_mime = None, None
         t_reply = time.perf_counter()
+        u_rep: dict = {}
         try:
             with closing(self.store.connect()) as db:
                 ctx = build_prompt_payload(db, brew_id, include_history=False)
@@ -552,7 +587,7 @@ class CommentCoach:
             }
 
             t_reply = time.perf_counter()
-            u_rep: dict = {}
+            u_rep.clear()
             reply_key = self.gemini_api_key if self.uses_gemini else self.api_key
             if self.caller in (call_openai_comment_diagnosis, call_gemini_comment_diagnosis):
                 try:
@@ -568,6 +603,13 @@ class CommentCoach:
                             "Gemini comment coach failed after retries for comment %d (%s); auto-failing over to OpenAI",
                             comment_id, primary_err,
                         )
+                        if u_rep:
+                            usage_ledger.record_usage(
+                                self.store, feature="comment_reply", model=u_rep.get("_model", self.model),
+                                ref_type="comment", ref_id=comment_id, usage=dict(u_rep),
+                                latency_ms=int((time.perf_counter() - t_reply) * 1000),
+                                status="error", error=str(primary_err),
+                            )
                         u_rep.clear()
                         res = call_openai_comment_diagnosis(
                             self.api_key, payload,
@@ -748,8 +790,8 @@ class CommentCoach:
         except Exception as e:
             logging.exception("Comment coach failed for brew %d comment %d", brew_id, comment_id)
             usage_ledger.record_usage(
-                self.store, feature="comment_reply", model=self.model,
-                ref_type="comment", ref_id=comment_id,
+                self.store, feature="comment_reply", model=u_rep.get("_model", self.model),
+                ref_type="comment", ref_id=comment_id, usage=dict(u_rep) if u_rep else None,
                 latency_ms=int((time.perf_counter() - t_reply) * 1000), status="error", error=str(e),
             )
             requeue_delay = None
@@ -763,14 +805,22 @@ class CommentCoach:
             if requeue_delay is not None:
                 logging.info("Scheduling automatic background retry #%d for comment %d in %.1fs",
                              prev_retries + 1, comment_id, requeue_delay)
+                retry_ms = time.time_ns() // 1_000_000
+                with closing(self.store.connect()) as db:
+                    with db:
+                        db.execute("UPDATE brew_comments SET ai_reply_ms=? WHERE id=? AND ai_reply_status='pending'",
+                                   (retry_ms, comment_id))
                 with self._lock:
                     self._inflight.discard(comment_id)
                 def _requeue(bid=brew_id, cid=comment_id):
                     try:
+                        now_ms = time.time_ns() // 1_000_000
                         with closing(self.store.connect()) as db:
                             r = db.execute("SELECT ai_reply_status FROM brew_comments WHERE id=?", (cid,)).fetchone()
                             if not r or r["ai_reply_status"] != "pending":
                                 return
+                            with db:
+                                db.execute("UPDATE brew_comments SET ai_reply_ms=? WHERE id=?", (now_ms, cid))
                         with self._lock:
                             if cid in self._inflight:
                                 return

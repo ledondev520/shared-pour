@@ -805,14 +805,43 @@ function closeBrewTimerSheet(force = false) {
   if (typeof updateBleDockBar === 'function') updateBleDockBar();
 }
 
+function _validateBrewParams({durationS, finalG, doseG, tempC} = {}) {
+  if (durationS != null && (!Number.isFinite(durationS) || durationS < 15 || durationS > 900)) {
+    return {ok: false, error: '冲煮时长需在 15 秒到 15 分钟之间', field: 'qk-min'};
+  }
+  if (finalG != null && (!Number.isFinite(finalG) || finalG < 30 || finalG > 2000)) {
+    return {ok: false, error: '总注水量需在 30g 到 2000g 之间', field: 'qk-water'};
+  }
+  if (doseG != null && (!Number.isFinite(doseG) || doseG < 1 || doseG > 200)) {
+    return {ok: false, error: '粉量需在 1g 到 200g 之间', field: 'tm-dose'};
+  }
+  if (tempC != null && (!Number.isFinite(tempC) || tempC < 50 || tempC > 100)) {
+    return {ok: false, error: '水温需在 50°C 到 100°C 之间', field: 'tm-temp'};
+  }
+  return {ok: true};
+}
+
+function _handleBrewParamInvalid(check) {
+  if (!check || check.ok) return false;
+  if (check.field === 'tm-dose' || check.field === 'tm-temp') {
+    _setTimerParamDrawer(true);
+  }
+  toast(check.error);
+  const el = check.field ? $(check.field) : null;
+  if (el && typeof el.focus === 'function') setTimeout(() => el.focus(), 40);
+  return true;
+}
+
 async function _submitManualBrew(payload, btn) {
-  if (timerSubmitting) return;
+  if (timerSubmitting) return false;
   timerSubmitting = true;
   if (btn) btn.disabled = true;
   beginMutation();
   let resumeDelay;
+  let saved = false;
   try {
     const raw = await api('/api/brews/manual', payload);
+    saved = true;
     if (typeof trackUxEvent === 'function') trackUxEvent('brew_save', String(payload?.source || timerMode || 'manual'));
     if (raw._versions) applyReturnedVersions(raw._versions);
     const norm = normalizeDetail(raw);
@@ -841,13 +870,15 @@ async function _submitManualBrew(payload, btn) {
     if (payload.bean_id) lastVersions.beans = '';
     persistCurrentSnapshot();
     toast(detailIsPending(norm) ? '已记入这杯，Leon 正在复盘曲线...' : '已记入这杯手冲');
+    return true;
   } catch (err) {
     toast(err.message || '保存失败，请检查参数后重试');
+    return false;
   } finally {
     timerSubmitting = false;
     if (btn) btn.disabled = false;
     endMutation(resumeDelay);
-    if (lastVersions.beans === '') syncState({wait: 0});
+    if (saved && lastVersions.beans === '') syncState({wait: 0});
   }
 }
 
@@ -881,7 +912,7 @@ async function _finishLiveTimer() {
   const elapsedMs = timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs;
   const durS = Math.round(elapsedMs / 100) / 10;
   if (durS < 15) {
-    toast('计时还不到 15 秒，请再冲一会儿或切到「10 秒补录」');
+    toast('计时还不到 15 秒，请再冲一会儿或切到「补录」');
     return;
   }
   timerRunning = false;
@@ -891,10 +922,30 @@ async function _finishLiveTimer() {
   const lastStageG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
   const inputG = Number($('tm-stage-g')?.value || 0);
   const finalG = lastStageG >= 30 ? lastStageG : (inputG >= 30 ? inputG : _targetTotalWater());
-  const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
-  const doseG = $('tm-dose')?.value ? Number($('tm-dose').value) : null;
-  const tempC = $('tm-temp')?.value ? Number($('tm-temp').value) : null;
   const notes = ($('tm-notes')?.value || '').trim();
+  if (durS > 900) {
+    if ($('qk-water')) $('qk-water').value = String(Math.min(2000, Math.max(30, Math.round(finalG))));
+    if ($('qk-min')) $('qk-min').value = '15';
+    if ($('qk-sec')) $('qk-sec').value = '0';
+    if (notes && $('qk-notes') && !$('qk-notes').value.trim()) $('qk-notes').value = notes;
+    if (timerStages.length) {
+      const scale = 900 / durS;
+      quickStages = timerStages.map(s => ({
+        start_s: Math.round(s.start_s * scale * 10) / 10,
+        end_s: Math.min(900, Math.round(s.end_s * scale * 10) / 10),
+        target_g: s.target_g,
+      }));
+    } else {
+      _reseedQuickStages();
+    }
+    setTimerMode('quick');
+    toast('计时超过 15 分钟，已保留分段并切到补录，请调好时长后保存');
+    return;
+  }
+  const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
+  const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
+  const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
+  if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
   await _submitManualBrew({
     source: 'web_timer',
     duration_s: durS,
@@ -913,17 +964,10 @@ async function _submitQuickForm(e) {
   const secs = Number($('qk-sec')?.value || 0);
   const durS = Math.round((mins * 60 + secs) * 10) / 10;
   const finalG = Number($('qk-water')?.value || 0);
-  if (!Number.isFinite(durS) || durS < 15 || durS > 900) {
-    toast('冲煮时长需在 15 秒到 15 分钟之间');
-    return;
-  }
-  if (!Number.isFinite(finalG) || finalG < 30 || finalG > 2000) {
-    toast('总注水量需在 30g 到 2000g 之间');
-    return;
-  }
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
-  const doseG = $('tm-dose')?.value ? Number($('tm-dose').value) : null;
-  const tempC = $('tm-temp')?.value ? Number($('tm-temp').value) : null;
+  const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
+  const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
+  if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
   const notes = ($('qk-notes')?.value || '').trim();
   const stagesPayload = quickStages.length ? quickStages.map(s => ({
     start_s: s.start_s,

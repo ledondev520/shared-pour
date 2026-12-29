@@ -489,14 +489,40 @@ async function api(path, body, opts = {}) {
     const cacheMode = (!isGet || opts.noStore) ? 'no-store' : 'no-cache';
     const response = await fetch('.' + path, {...options, cache: cacheMode, signal: ctrl.signal});
     if (response.status === 304) return {unchanged: true, _notModified: true};
-    const data = await response.json();
+    let data = null;
+    const rawText = await response.text();
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+    }
     if (!response.ok) {
       if (response.status === 401 && path !== '/api/login') { purgeAuthCaches(); showLogin(); }
-      const err = new Error(data.error || '暂时无法连接，请重试');
+      const msg = (data && typeof data === 'object' && data.error)
+        ? String(data.error)
+        : (response.status >= 500 ? '服务暂时开小差，请稍后重试' : '请求失败，请检查输入后重试');
+      const err = new Error(msg);
       err.status = response.status;
+      if (response.status !== 401 && !path.startsWith('/api/client-error') && !path.startsWith('/api/event')) {
+        reportClientError('api_err', `${response.status} ${String(path).split('?')[0]}: ${msg}`, _bundleVersionTag());
+      }
+      throw err;
+    }
+    if (data === null) {
+      const err = new Error('服务返回格式异常，请稍后重试');
+      err.status = response.status;
+      reportClientError('api_err', `non_json ${response.status} ${String(path).split('?')[0]}`, _bundleVersionTag());
       throw err;
     }
     return data;
+  } catch (err) {
+    if (err && err.name !== 'AbortError' && !err.status && !path.startsWith('/api/client-error') && !path.startsWith('/api/event')) {
+      const kind = err.name === 'TimeoutError' ? 'api_timeout' : 'network_error';
+      reportClientError(kind, `${err.name || 'Error'} ${String(path).split('?')[0]}: ${err.message || ''}`, _bundleVersionTag());
+    }
+    throw err;
   } finally {
     clearTimeout(tid);
     if (opts.signal) opts.signal.removeEventListener('abort', onExtAbort);
@@ -833,20 +859,42 @@ async function forceRefresh() {
 
 let _clientErrSent = 0;
 const _clientErrSeen = new Set();
+let _cachedBundleVer = null;
+function _bundleVersionTag() {
+  if (_cachedBundleVer !== null) return _cachedBundleVer;
+  try {
+    const s = document.querySelector('script[src*="bundle.js"]');
+    const m = s && /[?&]v=([a-z0-9]+)/i.exec(s.getAttribute('src') || '');
+    _cachedBundleVer = m ? `v=${m[1]}` : '';
+  } catch {
+    _cachedBundleVer = '';
+  }
+  return _cachedBundleVer;
+}
+function _sanitizeErrPath(raw) {
+  return String(raw || '/')
+    .replace(/\/s\/[a-z0-9][a-z0-9-]{0,30}(?=\/|$)/gi, '/s/[bar]')
+    .slice(0, 80);
+}
 function reportClientError(kind, message, source = '') {
   try {
-    if (_clientErrSent >= 5) return;
-    const msg = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (_clientErrSent >= 8) return;
+    const msg = String(message || '')
+      .replace(/\/s\/[a-z0-9][a-z0-9-]{0,30}(?=\/|$)/gi, '/s/[bar]')
+      .replace(/\s+/g, ' ').trim().slice(0, 240);
     if (!msg || /AbortError|ResizeObserver loop/i.test(msg)) return;
     const key = `${kind}:${msg.slice(0, 80)}`;
     if (_clientErrSeen.has(key)) return;
     _clientErrSeen.add(key);
     _clientErrSent++;
+    const ver = _bundleVersionTag();
+    const srcRaw = String(source || '').replace(/\/s\/[a-z0-9][a-z0-9-]{0,30}(?=\/|$)/gi, '/s/[bar]');
+    const src = (ver && !srcRaw.includes(ver)) ? (srcRaw ? `${srcRaw} (${ver})` : ver) : srcRaw;
     const payload = JSON.stringify({
       kind: String(kind || 'js_error').slice(0, 24),
       message: msg,
-      source: String(source || '').slice(0, 120),
-      path: String(location.pathname || '/').slice(0, 80),
+      source: src.slice(0, 120),
+      path: _sanitizeErrPath(location.pathname || '/'),
     });
     fetch('./api/client-error', {
       method: 'POST',
@@ -880,13 +928,24 @@ function trackUxEvent(event, detail = '') {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('error', ev => {
+    const tgt = ev.target;
+    if (tgt && tgt !== window && tgt.tagName) {
+      const tag = String(tgt.tagName || '').toLowerCase();
+      if (tag === 'script' || tag === 'img' || tag === 'link') {
+        const rawUrl = tgt.src || tgt.href || '';
+        const cleanUrl = rawUrl.startsWith('data:') ? 'data:' : rawUrl.replace(/^https?:\/\/[^/]+/i, '').slice(0, 120);
+        reportClientError('resource_err', `${tag} load failed: ${cleanUrl}`, tag);
+      }
+      return;
+    }
     const src = ev.filename ? `${String(ev.filename).split('/').pop()}:${ev.lineno || 0}` : '';
     reportClientError('js_error', ev.message || ev.error?.message || 'Script error', src);
-  });
+  }, true);
   window.addEventListener('unhandledrejection', ev => {
     const r = ev.reason;
     const msg = (r && typeof r === 'object') ? (r.message || r.name || String(r)) : String(r || '');
-    if (!msg || /AbortError|NetworkError|Load failed|Failed to fetch/i.test(msg)) return;
-    reportClientError('promise', msg, 'unhandledrejection');
+    if (!msg || /AbortError/i.test(msg)) return;
+    const kind = /NetworkError|Load failed|Failed to fetch|Timeout/i.test(msg) ? 'network_error' : 'promise';
+    reportClientError(kind, msg, 'unhandledrejection');
   });
 }

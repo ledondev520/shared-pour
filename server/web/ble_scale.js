@@ -853,13 +853,16 @@ async function saveBleBrew() {
     return;
   }
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
-  const doseG = $('tm-dose')?.value ? Number($('tm-dose').value) : bleState.detectedDoseG;
-  const tempC = $('tm-temp')?.value ? Number($('tm-temp').value) : null;
+  const doseG = ($('tm-dose')?.value !== '' && $('tm-dose')?.value != null) ? Number($('tm-dose').value) : bleState.detectedDoseG;
+  const tempC = ($('tm-temp')?.value !== '' && $('tm-temp')?.value != null) ? Number($('tm-temp').value) : null;
+  if (typeof _validateBrewParams === 'function' && typeof _handleBrewParamInvalid === 'function') {
+    if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
+  }
   const notes = ($('ble-notes')?.value || '').trim();
   bleState.saving = true;
   renderBleUI();
   try {
-    await _submitManualBrew({
+    const ok = await _submitManualBrew({
       source: 'web_ble',
       duration_s: durS,
       final_g: finalG,
@@ -869,8 +872,10 @@ async function saveBleBrew() {
       points: pts,
       notes,
     }, $('ble-save-btn'));
-    _resetBleRecording();
-    if ($('ble-notes')) $('ble-notes').value = '';
+    if (ok) {
+      _resetBleRecording();
+      if ($('ble-notes')) $('ble-notes').value = '';
+    }
   } finally {
     bleState.saving = false;
     renderBleUI();

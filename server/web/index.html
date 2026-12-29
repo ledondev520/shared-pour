@@ -830,14 +830,14 @@
 
       <div class="sp-field">
         <label class="sp-lbl" for="sp-title"><span>吧台名称</span></label>
-        <input id="sp-title" type="text" maxlength="30" required placeholder="例如：阿明的手冲角">
+        <input id="sp-title" type="text" minlength="2" maxlength="30" required placeholder="例如：阿明的手冲角">
       </div>
 
       <div class="sp-field">
         <label class="sp-lbl" for="sp-slug"><span>专属网址</span><small>字母或数字</small></label>
         <div class="sp-slug-wrap">
           <span id="sp-slug-prefix" class="sp-slug-prefix">/s/</span>
-          <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" placeholder="aming-bar">
+          <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aming-bar">
         </div>
       </div>
 

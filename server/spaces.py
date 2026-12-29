@@ -452,16 +452,19 @@ def _short_ua(ua: str) -> str:
     return (s[:40] or "unknown").strip()
 
 
+_ERR_SLUG_REDACT_RE = re.compile(r"/s/[a-z0-9][a-z0-9-]{0,30}(?=/|$)", re.IGNORECASE)
+
+
 def record_client_error(db, space_id: int, body: dict, *, ua: str = "", ip_raw: str = "") -> dict | None:
-    """Persist a sanitized, rate-limited frontend error event (no PII, capped at 500 rows)."""
+    """Persist a sanitized, rate-limited frontend error event (no PII or personal slugs, capped at 500 rows)."""
     if not isinstance(body, dict):
         raise ValueError("invalid error payload")
     kind = re.sub(r"[^a-z0-9_-]", "", str(body.get("kind") or "js_error").lower())[:24] or "js_error"
-    message = re.sub(r"\s+", " ", str(body.get("message") or "")).strip()[:240]
+    message = _ERR_SLUG_REDACT_RE.sub("/s/[bar]", re.sub(r"\s+", " ", str(body.get("message") or "")).strip())[:240]
     if not message:
         return None
-    source = re.sub(r"\s+", " ", str(body.get("source") or "")).strip()[:120]
-    path = re.sub(r"\s+", "", str(body.get("path") or "")).strip()[:80]
+    source = _ERR_SLUG_REDACT_RE.sub("/s/[bar]", re.sub(r"\s+", " ", str(body.get("source") or "")).strip())[:120]
+    path = _ERR_SLUG_REDACT_RE.sub("/s/[bar]", re.sub(r"\s+", "", str(body.get("path") or "")).strip())[:80]
     ua_short = _short_ua(ua)
     ip_hash = hashlib.sha256((ip_raw or "local").encode("utf-8")).hexdigest()[:16]
     now = time.time_ns() // 1_000_000

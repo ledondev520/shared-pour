@@ -1495,7 +1495,7 @@ async function selectTasteFeedback(id, value, label) {
 
 async function triggerReview(id) {
   const rerun = $('ai-rerun');
-  rerun.disabled = true;
+  if (rerun) rerun.disabled = true;
   const prevReview = (current && current.id === id) ? current.ai_review : null;
   _tasteChangedBrews.delete(id);
   if (current && current.id === id) {
@@ -1521,7 +1521,7 @@ async function triggerReview(id) {
     }
     toast(error.message);
   } finally {
-    rerun.disabled = false;
+    if (rerun) rerun.disabled = false;
   }
 }
 

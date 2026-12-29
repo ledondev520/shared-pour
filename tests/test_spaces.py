@@ -365,6 +365,56 @@ class MultiSpaceTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_owner_x_guest_id_recovers_after_cookie_drop_and_client_error_redacts_slug(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "db.sqlite3"
+            srv, port = self._start(db_path)
+            try:
+                owner_cid = "11223344556677889900aabbccddeeff"
+                fresh_cookie_cid = "ffeeddccbbaa00998877665544332211"
+                st, created, _ = self._req(port, "POST", "/api/spaces", {
+                    "title": "小明的吧台", "slug": "ming-bar", "passcode": "pass1234",
+                }, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+
+                # Simulate WeChat/Safari cookie eviction: HTML visit issued a brand-new cookie,
+                # while JS still sends the saved owner X-Guest-Id from localStorage.
+                st, status_data, hdrs = self._req(
+                    port, "GET", "/s/ming-bar/api/status",
+                    headers={"Cookie": f"bookoo_guest_id={fresh_cookie_cid}", "X-Guest-Id": owner_cid},
+                )
+                self.assertEqual(st, 200)
+                self.assertTrue(status_data["space"]["is_owner"])
+                self.assertTrue(any(f"bookoo_guest_id={owner_cid}" in v for v in hdrs.get_all("Set-Cookie", [])))
+
+                # Client error telemetry redacts personal bar slugs on the server side
+                st, _, _ = self._req(port, "POST", "/s/ming-bar/api/client-error", {
+                    "kind": "api_err",
+                    "message": "400 /s/ming-bar/api/beans: invalid",
+                    "source": "/s/ming-bar/bundle.js",
+                    "path": "/coffee/s/ming-bar/",
+                }, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.row_factory = sqlite3.Row
+                    row = db.execute("SELECT message, source, path FROM client_errors ORDER BY id DESC LIMIT 1").fetchone()
+                self.assertNotIn("ming-bar", row["message"])
+                self.assertNotIn("ming-bar", row["source"])
+                self.assertNotIn("ming-bar", row["path"])
+                self.assertIn("/s/[bar]", row["path"])
+
+                # Verify frontend reserved slug parity & HTML mobile keyboard attributes
+                space_js = (Path(__file__).resolve().parents[1] / "server" / "web" / "space_ui.js").read_text("utf-8")
+                for reserved in spaces.RESERVED_SLUGS:
+                    self.assertIn(f"'{reserved}'", space_js)
+                index_html = (Path(__file__).resolve().parents[1] / "server" / "web" / "index.html").read_text("utf-8")
+                self.assertIn('id="sp-title" type="text" minlength="2"', index_html)
+                self.assertIn('autocapitalize="none" autocorrect="off" spellcheck="false"', index_html)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -140,7 +140,20 @@ function applySpaceStatus(status) {
 }
 
 const _SLUG_VALID_RE = /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/;
+const _RESERVED_SLUGS = new Set([
+  'api', 'main', 'admin', 'login', 'logout', 'static', 'assets',
+  'healthz', 'coffee', 'space', 'spaces', 'v1', 's', 'sw', 'demo',
+]);
 let _slugManualTouched = false;
+let _claimFallbackSlug = '';
+
+function _getClaimFallbackSlug() {
+  if (!_claimFallbackSlug) {
+    const rand = Math.random().toString(36).replace(/[^a-z0-9]/g, '').slice(0, 4) || 'pour';
+    _claimFallbackSlug = `bar-${rand.padEnd(4, '0')}`;
+  }
+  return _claimFallbackSlug;
+}
 
 function _normalizeSlugInput(raw) {
   return String(raw || '')
@@ -154,10 +167,14 @@ function _normalizeSlugInput(raw) {
 }
 
 function _suggestSlugFromTitle(title) {
-  const ascii = _normalizeSlugInput(title);
-  if (ascii.length >= 3) return ascii;
-  if (ascii.length >= 1) return `${ascii}-bar`.slice(0, 24);
-  return '';
+  const raw = String(title || '').trim();
+  if (!raw) return '';
+  let ascii = _normalizeSlugInput(raw);
+  if (!ascii) return _getClaimFallbackSlug();
+  if (_RESERVED_SLUGS.has(ascii) || ascii.length < 3) {
+    ascii = `${ascii.slice(0, 20)}-bar`.replace(/-{2,}/g, '-');
+  }
+  return ascii.slice(0, 24).replace(/-+$/, '');
 }
 
 function _updateSlugPreview() {
@@ -174,19 +191,24 @@ function _updateSlugPreview() {
   const shortBase = fullBase.replace(/^https?:\/\//, '');
   if (pref) pref.textContent = shortBase;
   if (!inp || !prev) return;
-  if (!_slugManualTouched && !inp.value.trim() && titleVal) {
-    const suggested = _suggestSlugFromTitle(titleVal);
-    if (suggested) inp.value = suggested;
+  if (!_slugManualTouched) {
+    inp.value = titleVal ? _suggestSlugFromTitle(titleVal) : '';
   }
   const clean = _normalizeSlugInput(inp.value);
   prev.textContent = shortBase + (clean || 'aming-bar');
-  if (errEl && inp.value.trim()) {
+  if (errEl) {
     const rawTrim = inp.value.trim().toLowerCase();
-    if (/[^a-z0-9-\s_]/.test(rawTrim)) {
+    if (!rawTrim) {
+      if (errEl.textContent.includes('网址') || errEl.textContent.includes('保留')) errEl.textContent = '';
+    } else if (/[^a-z0-9-\s_]/.test(rawTrim)) {
       errEl.textContent = '专属网址只支持小写字母、数字和连字符（例如 vivibar）';
+    } else if (rawTrim.includes('--')) {
+      errEl.textContent = '专属网址不能包含连续连字符 --';
+    } else if (_RESERVED_SLUGS.has(clean)) {
+      errEl.textContent = `「${clean}」是系统保留网址，请换一个（如 ${clean}-bar）`;
     } else if (clean && !_SLUG_VALID_RE.test(clean)) {
       errEl.textContent = '专属网址需 3–24 位小写字母或数字（首尾不能是 -）';
-    } else if (errEl.textContent.includes('网址')) {
+    } else if (errEl.textContent.includes('网址') || errEl.textContent.includes('保留')) {
       errEl.textContent = '';
     }
   }
@@ -196,7 +218,9 @@ function openSpaceClaimSheet() {
   const bd = $('space-claim-backdrop');
   if (!bd) return;
   if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_open', currentSpace?.slug || 'main');
-  _slugManualTouched = Boolean($('sp-slug')?.value.trim());
+  const hasSlug = Boolean($('sp-slug')?.value.trim());
+  _slugManualTouched = hasSlug;
+  if (!hasSlug) _claimFallbackSlug = '';
   if ($('sp-claim-error')) $('sp-claim-error').textContent = '';
   _updateSlugPreview();
   bd.hidden = false;
@@ -268,17 +292,35 @@ async function _submitClaimSpace(e) {
   const title = ($('sp-title')?.value || '').trim();
   const slugInp = $('sp-slug');
   const rawSlug = (slugInp?.value || '').trim();
-  const slug = _normalizeSlugInput(rawSlug);
+  const slug = _normalizeSlugInput(rawSlug || _suggestSlugFromTitle(title));
   const passcode = ($('sp-passcode')?.value || '').trim();
   const subtitle = ($('sp-subtitle')?.value || '').trim();
   const errEl = $('sp-claim-error');
   const btn = $('sp-claim-submit');
   if (errEl) errEl.textContent = '';
+  if (title.length < 2) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'short_title_client');
+    if (errEl) errEl.textContent = '吧台名称至少 2 个字';
+    $('sp-title')?.focus();
+    return;
+  }
   if (slugInp && slug && slug !== rawSlug) slugInp.value = slug;
-  if (!_SLUG_VALID_RE.test(slug)) {
+  if (!slug || rawSlug.includes('--') || !_SLUG_VALID_RE.test(slug)) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'invalid_slug_client');
     if (errEl) errEl.textContent = '专属网址需填 3–24 位小写字母、数字或连字符（例如 vivibar）';
     slugInp?.focus();
+    return;
+  }
+  if (_RESERVED_SLUGS.has(slug)) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'reserved_slug_client');
+    if (errEl) errEl.textContent = `「${slug}」是系统保留网址，请换一个（如 ${slug}-bar）`;
+    slugInp?.focus();
+    return;
+  }
+  if (passcode.length < 4 || passcode.length > 40) {
+    if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'invalid_passcode_client');
+    if (errEl) errEl.textContent = '管理口令需填 4–40 个字符（不能全为空格）';
+    $('sp-passcode')?.focus();
     return;
   }
   if (btn) btn.disabled = true;

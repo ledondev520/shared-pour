@@ -131,25 +131,26 @@ self.addEventListener('fetch', event => {
     if (relPath.startsWith('s/') || url.searchParams.has('shell') || url.searchParams.has('nocache')) return;
     event.respondWith((async () => {
       const shellCache = await caches.open(SHELL_CACHE);
-      const cached = await shellCache.match(SHELL_KEY);
-      if (cached) {
-        event.waitUntil(refreshShell());
-        return cached;
-      }
-      const net = await fetch(req);
-      if (net.status === 401 || net.status === 403) {
-        event.waitUntil(purgeAuthSwCaches());
+      try {
+        const net = await fetch(req);
+        if (net.status === 401 || net.status === 403) {
+          event.waitUntil(purgeAuthSwCaches());
+          return net;
+        }
+        if (net.ok && !cacheControlOf(net).includes('no-store')) {
+          event.waitUntil((async () => {
+            try {
+              const html = await net.clone().text();
+              if (html.includes('<div id="app">') && !html.includes('<div id="app" hidden>')) await refreshShell();
+            } catch {}
+          })());
+        }
         return net;
+      } catch (err) {
+        const cached = await shellCache.match(SHELL_KEY);
+        if (cached) return cached;
+        throw err;
       }
-      if (net.ok && !cacheControlOf(net).includes('no-store')) {
-        event.waitUntil((async () => {
-          try {
-            const html = await net.clone().text();
-            if (html.includes('<div id="app">') && !html.includes('<div id="app" hidden>')) await refreshShell();
-          } catch {}
-        })());
-      }
-      return net;
     })());
     return;
   }

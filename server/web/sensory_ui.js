@@ -1061,6 +1061,17 @@ function appendCommentSensory(box, s, commentObj = null) {
   box.append(wrap);
 }
 
+function _posterRoundRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
 function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
   if (!summary || !summary.radar) return;
   const leadKey = summary.colors && summary.colors[0] ? summary.colors[0].key : '';
@@ -1068,8 +1079,7 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
 
   // Soft card frame
   ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 14);
+  _posterRoundRectPath(ctx, x, y, w, h, 14);
   ctx.fillStyle = '#f8f6ef'; ctx.fill();
   ctx.strokeStyle = '#e2e0d4'; ctx.lineWidth = 1.5; ctx.stroke();
 
@@ -1178,7 +1188,7 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       const lbl = def.tag;
       const tw = ctx.measureText(lbl).width + 26;
       if (px + tw > rx + rw) break;
-      ctx.beginPath(); ctx.roundRect(px, ry, tw, 24, 12);
+      _posterRoundRectPath(ctx, px, ry, tw, 24, 12);
       ctx.fillStyle = '#ffffff'; ctx.fill();
       ctx.strokeStyle = def.hex + '88'; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.beginPath(); ctx.arc(px + 11, ry + 12, 4.5, 0, Math.PI * 2);
@@ -1196,7 +1206,7 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
     for (const n of summary.notes.slice(0, 5)) {
       const tw = ctx.measureText(n.name).width + 18;
       if (px + tw > rx + rw) break;
-      ctx.beginPath(); ctx.roundRect(px, ry, tw, 24, 12);
+      _posterRoundRectPath(ctx, px, ry, tw, 24, 12);
       ctx.fillStyle = '#edf2ec'; ctx.fill();
       ctx.fillStyle = '#2f523b'; ctx.textBaseline = 'middle';
       ctx.fillText(n.name, px + 9, ry + 12.5);
