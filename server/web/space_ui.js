@@ -122,21 +122,6 @@ function applySpaceStatus(status) {
       if ($('space-strip-title')) {
         $('space-strip-title').textContent = sp.subtitle || `${sp.title} · 专属手冲吧台`;
       }
-      const qEl = $('space-strip-quota');
-      if (qEl) {
-        const q = sp.ai_quota;
-        if (sp.is_owner && q && !q.unlimited) {
-          qEl.hidden = false;
-          qEl.textContent = `今日 AI ${q.remaining}/${q.limit}`;
-          qEl.classList.toggle('low', q.remaining <= 2);
-        } else if (!sp.is_owner) {
-          qEl.hidden = false;
-          qEl.textContent = '访客共饮模式';
-          qEl.classList.remove('low');
-        } else {
-          qEl.hidden = true;
-        }
-      }
       if ($('space-strip-home')) $('space-strip-home').href = _mainBarUrl();
     }
   }

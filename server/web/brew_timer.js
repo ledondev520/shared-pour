@@ -724,9 +724,9 @@ function _resetTimerState() {
 }
 
 function setTimerMode(nextMode) {
-  timerMode = ['quick', 'ble'].includes(nextMode) ? nextMode : 'live';
+  timerMode = nextMode === 'ble' ? 'ble' : 'live';
   selectedCurveIdx = -1;
-  for (const [id, key] of [['tm-tab-live', 'live'], ['tm-tab-quick', 'quick'], ['tm-tab-ble', 'ble']]) {
+  for (const [id, key] of [['tm-tab-live', 'live'], ['tm-tab-ble', 'ble']]) {
     const el = $(id);
     if (el) {
       el.classList.toggle('selected', timerMode === key);
@@ -734,7 +734,6 @@ function setTimerMode(nextMode) {
     }
   }
   if ($('tm-live-panel')) $('tm-live-panel').hidden = timerMode !== 'live';
-  if ($('tm-quick-panel')) $('tm-quick-panel').hidden = timerMode !== 'quick';
   if ($('tm-ble-panel')) $('tm-ble-panel').hidden = timerMode !== 'ble';
   if ($('tm-split-shell')) $('tm-split-shell').hidden = timerMode === 'ble';
   if ($('tm-sticky-footer')) $('tm-sticky-footer').hidden = timerMode !== 'live';
@@ -743,10 +742,7 @@ function setTimerMode(nextMode) {
     sheet.classList.add('has-curve');
     sheet.dataset.mode = timerMode;
   }
-  if (timerMode === 'quick') {
-    if (!quickStages.length) _reseedQuickStages();
-    else _renderTimerCurve();
-  } else if (timerMode === 'live') {
+  if (timerMode === 'live') {
     _renderTimerCurve();
   } else if (timerMode === 'ble' && typeof renderBleUI === 'function') {
     renderBleUI();
@@ -911,9 +907,9 @@ function _recordTimerStage() {
 
 async function _finishLiveTimer() {
   const elapsedMs = timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs;
-  const durS = Math.round(elapsedMs / 100) / 10;
-  if (durS < 15) {
-    toast('计时还不到 15 秒，请再冲一会儿或切到「补录」');
+  const rawDurS = Math.round(elapsedMs / 100) / 10;
+  if (rawDurS < 15) {
+    toast('计时需满 15 秒后再收杯');
     return;
   }
   timerRunning = false;
@@ -924,25 +920,15 @@ async function _finishLiveTimer() {
   const inputG = Number($('tm-stage-g')?.value || 0);
   const finalG = lastStageG >= 30 ? lastStageG : (inputG >= 30 ? inputG : _targetTotalWater());
   const notes = ($('tm-notes')?.value || '').trim();
-  if (durS > 900) {
-    if ($('qk-water')) $('qk-water').value = String(Math.min(2000, Math.max(30, Math.round(finalG))));
-    if ($('qk-min')) $('qk-min').value = '15';
-    if ($('qk-sec')) $('qk-sec').value = '0';
-    if (notes && $('qk-notes') && !$('qk-notes').value.trim()) $('qk-notes').value = notes;
-    if (timerStages.length) {
-      const scale = 900 / durS;
-      quickStages = timerStages.map(s => ({
-        start_s: Math.round(s.start_s * scale * 10) / 10,
-        end_s: Math.min(900, Math.round(s.end_s * scale * 10) / 10),
+  const durS = Math.min(900, rawDurS);
+  const stagesToSend = rawDurS > 900 && timerStages.length
+    ? timerStages.map(s => ({
+        start_s: Math.round(s.start_s * (900 / rawDurS) * 10) / 10,
+        end_s: Math.min(900, Math.round(s.end_s * (900 / rawDurS) * 10) / 10),
         target_g: s.target_g,
-      }));
-    } else {
-      _reseedQuickStages();
-    }
-    setTimerMode('quick');
-    toast('计时超过 15 分钟，已保留分段并切到补录，请调好时长后保存');
-    return;
-  }
+      }))
+    : timerStages;
+  if (rawDurS > 900) toast('已超过 15 分钟上限，按 15:00 保存');
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
@@ -954,7 +940,7 @@ async function _finishLiveTimer() {
     dose_g: doseG,
     temp_c: tempC,
     bean_id: beanId,
-    stages: timerStages,
+    stages: stagesToSend,
     notes,
   }, $('tm-finish-btn'));
 }
@@ -998,10 +984,9 @@ async function _submitQuickForm(e) {
 }
 
 function initBrewTimerUI() {
-  for (const id of ['desk-record-btn', 'mobile-record-btn']) {
+  for (const id of ['desk-record-btn', 'mobile-record-btn', 'empty-record-btn']) {
     $(id)?.addEventListener('click', () => openBrewTimerSheet('live'));
   }
-  $('empty-record-btn')?.addEventListener('click', () => openBrewTimerSheet('quick'));
   $('timer-sheet-close')?.addEventListener('click', () => closeBrewTimerSheet(false));
   $('timer-sheet-backdrop')?.addEventListener('click', e => {
     if (e.target === $('timer-sheet-backdrop')) closeBrewTimerSheet(false);

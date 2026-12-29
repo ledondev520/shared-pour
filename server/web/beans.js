@@ -491,7 +491,6 @@ function renderBeans(force = false) {
   const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
   if ($('bean-scan-btn')) $('bean-scan-btn').hidden = beanList.length === 0;
-  if ($('bean-manual-btn')) $('bean-manual-btn').hidden = beanList.length === 0;
   if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
   if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
   if ($('bean-filter-empty')) $('bean-filter-empty').hidden = beanList.length === 0 || filtered.length > 0;
@@ -1376,23 +1375,6 @@ if ($('guest-btn')) {
   });
 }
 
-function openManualBeanSheet() {
-  const bd = $('bean-manual-backdrop');
-  if (!bd) return;
-  if ($('bm-name')) $('bm-name').value = '';
-  if ($('bm-weight')) $('bm-weight').value = '';
-  bd.hidden = false;
-  bd.setAttribute('aria-hidden', 'false');
-  setTimeout(() => $('bm-name')?.focus(), 40);
-}
-
-function closeManualBeanSheet() {
-  const bd = $('bean-manual-backdrop');
-  if (!bd) return;
-  bd.hidden = true;
-  bd.setAttribute('aria-hidden', 'true');
-}
-
 let _featuredBeansCache = null;
 let _featuredBeansLoading = false;
 
@@ -1455,51 +1437,9 @@ async function refreshEmptyFeaturedBeans() {
   host.hidden = false;
 }
 
-function initManualBeanUI() {
-  for (const id of ['bean-manual-btn', 'bean-empty-manual-btn', 'empty-manual-bean-btn']) {
-    $(id)?.addEventListener('click', openManualBeanSheet);
-  }
+function initEmptyBeanScanUI() {
   $('bean-empty-scan-btn')?.addEventListener('click', () => $('bean-scan-btn')?.click());
-  $('bean-manual-close')?.addEventListener('click', closeManualBeanSheet);
-  $('bean-manual-backdrop')?.addEventListener('click', ev => {
-    if (ev.target === $('bean-manual-backdrop')) closeManualBeanSheet();
-  });
-  $('bean-manual-form')?.addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const name = ($('bm-name')?.value || '').trim();
-    const wtRaw = ($('bm-weight')?.value || '').trim();
-    const weightG = wtRaw ? Number(wtRaw) : null;
-    if (!name) { toast('请填写豆名'); $('bm-name')?.focus(); return; }
-    if (weightG !== null && (!Number.isFinite(weightG) || weightG < 1 || weightG > 5000)) {
-      toast('克重需在 1–5000g 之间');
-      $('bm-weight')?.focus();
-      return;
-    }
-    const btn = $('bm-submit-btn');
-    if (btn) btn.disabled = true;
-    beginMutation();
-    try {
-      const saved = await api('/api/beans', {name, weight_g: weightG, analyze: false});
-      if (saved?._versions) applyReturnedVersions(saved._versions);
-      if (saved?.id) {
-        upsertBeanLocal(saved);
-        if (lastStatus && saved.active) {
-          lastStatus.active_bean = saved;
-          if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(saved);
-        }
-      }
-      closeManualBeanSheet();
-      renderBeans(true);
-      persistCurrentSnapshot();
-      toast(`已加入「${name}」`);
-    } catch (err) {
-      toast(err?.message || '保存失败，请重试');
-    } finally {
-      if (btn) btn.disabled = false;
-      endMutation();
-    }
-  });
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initManualBeanUI, {once: true});
-else queueMicrotask(initManualBeanUI);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initEmptyBeanScanUI, {once: true});
+else queueMicrotask(initEmptyBeanScanUI);
