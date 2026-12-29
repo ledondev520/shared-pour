@@ -169,6 +169,91 @@ class ManualBrewTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_manual_brew_grind_eval_validation_persistence_and_ai_payload(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "readings.sqlite3"
+            srv, port, _ = self._start(db_path)
+            try:
+                st, bean = self._req(port, "POST", "/api/beans", {"name": "日晒瑰夏", "weight_g": 200, "active": True, "analyze": False})
+                self.assertEqual(st, 200)
+                bean_id = bean["id"]
+
+                # 1. Valid grind_eval across web_timer, manual, and web_ble modes (trimmed)
+                cases = [
+                    ("web_timer", "  C40 22格  ", "C40 22格", {
+                        "stages": [{"start_s": 0, "end_s": 15, "target_g": 45}, {"start_s": 40, "end_s": 90, "target_g": 240}],
+                    }),
+                    ("manual", "中细", "中细", {"pour_count": 3}),
+                    ("web_ble", "  EK43 6.5  ", "EK43 6.5", {
+                        "points": [[0, 0, 0], [30000, 12000, 400], [120000, 24000, 0]],
+                    }),
+                ]
+                created_ids = []
+                for source, raw_grind, expected, extra in cases:
+                    payload = {
+                        "source": source,
+                        "duration_s": 120,
+                        "final_g": 240,
+                        "dose_g": 15,
+                        "temp_c": 92,
+                        "bean_id": bean_id,
+                        "grind_eval": raw_grind,
+                        **extra,
+                    }
+                    st, brew = self._req(port, "POST", "/api/brews/manual", payload)
+                    self.assertEqual(st, 200, f"Expected 200 for {source}")
+                    self.assertEqual(brew["grind_eval"], expected)
+                    self.assertEqual(brew["grind_source"], "manual")
+                    created_ids.append((brew["id"], expected))
+
+                # 2. Omitted, None, empty, and whitespace-only grind_eval persist as empty strings
+                for empty_case in (None, "", "   \t  ", "OMIT"):
+                    payload = {
+                        "source": "manual",
+                        "duration_s": 120,
+                        "final_g": 240,
+                        "dose_g": 15,
+                        "temp_c": 92,
+                    }
+                    if empty_case != "OMIT":
+                        payload["grind_eval"] = empty_case
+                    st, brew = self._req(port, "POST", "/api/brews/manual", payload)
+                    self.assertEqual(st, 200)
+                    self.assertEqual(brew["grind_eval"], "")
+                    self.assertEqual(brew["grind_source"], "")
+
+                # 3. Verify DB columns and ai_review.build_prompt_payload include grind_eval
+                with closing(collector.Store(db_path).connect()) as db:
+                    for bid, expected in created_ids:
+                        row = db.execute("SELECT grind_eval, grind_source FROM brews WHERE id=?", (bid,)).fetchone()
+                        self.assertEqual(row["grind_eval"], expected)
+                        self.assertEqual(row["grind_source"], "manual")
+                        ai_ctx = ai_review.build_prompt_payload(db, bid)
+                        self.assertEqual(ai_ctx["current_brew"]["grind_eval"], expected)
+
+                # 4. Exact 40-char trimmed grind_eval succeeds; 41-char and non-string fail with 400
+                exact_40 = "a" * 40
+                st, brew_40 = self._req(port, "POST", "/api/brews/manual", {
+                    "source": "web_timer",
+                    "duration_s": 120,
+                    "final_g": 240,
+                    "grind_eval": f"  {exact_40}  ",
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(brew_40["grind_eval"], exact_40)
+
+                for bad_grind in ("x" * 41, 22, ["C40"], True, {"clicks": 22}):
+                    st, _ = self._req(port, "POST", "/api/brews/manual", {
+                        "source": "manual",
+                        "duration_s": 120,
+                        "final_g": 240,
+                        "grind_eval": bad_grind,
+                    })
+                    self.assertEqual(st, 400, f"Expected 400 for bad grind_eval={bad_grind!r}")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
