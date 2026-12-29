@@ -329,6 +329,9 @@ async function _submitClaimSpace(e) {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/spaces', {title, slug, passcode, subtitle});
+    if (res.space && res.owner_token && typeof saveSpaceOwnerToken === 'function') {
+      saveSpaceOwnerToken(res.space.id, res.owner_token);
+    }
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_ok', `len:${slug.length}`);
     toast('专属吧台已建好，正在进入...');
     closeSpaceClaimSheet();
@@ -353,12 +356,15 @@ async function _submitUnlockSpace(e) {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/space/unlock', {passcode});
+    if (res.space && res.owner_token && typeof saveSpaceOwnerToken === 'function') {
+      saveSpaceOwnerToken(res.space.id, res.owner_token);
+    }
     if (res.space && lastStatus) {
       lastStatus.space = res.space;
       applySpaceStatus(lastStatus);
     }
     closeSpaceManageSheet();
-    toast('已解锁吧主权限');
+    toast('已解锁吧主权限，本机已自动记住');
     await forceRefresh();
   } catch (err) {
     if (errEl) errEl.textContent = err.message || '口令验证失败';
@@ -427,12 +433,15 @@ async function _submitMainLock(e) {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/space/unlock', {passcode});
+    if (res.space && res.owner_token && typeof saveSpaceOwnerToken === 'function') {
+      saveSpaceOwnerToken(res.space.id, res.owner_token);
+    }
     if (res.space && lastStatus) {
       lastStatus.space = res.space;
       applySpaceStatus(lastStatus);
     }
     closeMainLockSheet();
-    toast('已开启管理');
+    toast('已开启管理，本机已自动记住');
     if (typeof drawChart === 'function') drawChart(false);
     if (typeof renderComments === 'function' && typeof current !== 'undefined' && current) renderComments(current.comments, true);
     if (typeof renderBeans === 'function') renderBeans(true);
@@ -451,6 +460,9 @@ async function _exitMainLock() {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/space/lock', {});
+    if (res.space && typeof clearSpaceOwnerToken === 'function') {
+      clearSpaceOwnerToken(res.space.id);
+    }
     if (res.space && lastStatus) {
       lastStatus.space = res.space;
       applySpaceStatus(lastStatus);

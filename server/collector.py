@@ -496,9 +496,10 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
             cid, g_cookie = self.resolve_guest_id()
             cookie_hdr = self.headers.get('Cookie', '')
+            owner_hdr = (self.headers.get('X-Space-Owner') or '').strip()
             try:
                 space, route, is_owner, redir_slug = spaces.resolve_request_space(
-                    store, raw_route, cid, cookie_hdr, space_secret
+                    store, raw_route, cid, cookie_hdr, space_secret, owner_header=owner_hdr
                 )
             except LookupError:
                 self.reply(404, {'error': '吧台不存在'})
@@ -604,26 +605,31 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
 
             with closing(store.connect()) as db:
                 uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
+                owner_hdr = (self.headers.get('X-Space-Owner') or '').strip()
+                heal_cookie = spaces.heal_owner_cookie(
+                    space, is_owner, cookie_hdr, space_secret, client_id=cid, owner_header=owner_hdr
+                )
+                resp_cookies = [c for c in (g_cookie, heal_cookie) if c] or None
                 if route == '/api/auth/me':
                     if not email_auth_enabled:
                         raise LookupError()
                     u = email_auth.get_user(db, uid)
-                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
-                    self.reply(200, {'enabled': True, 'user': u, 'my_space': my_sp}, cookie=g_cookie)
+                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
+                    self.reply(200, {'enabled': True, 'user': u, 'my_space': my_sp}, cookie=resp_cookies)
                     return
 
                 if route == '/api/status':
                     g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
-                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
+                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
                     result = _attach_status_ctx(db, store.cached_overview(db, space_id=sid), ai_on, g_prof, space, is_owner, my_sp)
-                    self._reply_json_etag(result, _status_etag(result), cookie=g_cookie)
+                    self._reply_json_etag(result, _status_etag(result), cookie=resp_cookies)
                     return
 
                 if route == '/api/bootstrap':
                     g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
-                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
+                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
                     result, etag = _build_bootstrap(db, query, ai_on, g_prof, space, is_owner, my_sp)
-                    self._reply_json_etag(result, etag, cookie=g_cookie)
+                    self._reply_json_etag(result, etag, cookie=resp_cookies)
                     return
 
                 if route == '/api/brews':
@@ -732,6 +738,10 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         def _handle_sync(self, query: str, qs: dict, cid: str, g_cookie, cookie_hdr: str,
                          ip_name: str, ai_on: bool, space: dict, is_owner: bool):
             sid = int(space['id'])
+            owner_hdr = (self.headers.get('X-Space-Owner') or '').strip()
+            heal_cookie = spaces.heal_owner_cookie(
+                space, is_owner, cookie_hdr, space_secret, client_id=cid, owner_header=owner_hdr
+            )
             brews_v = (qs.get('brews_v') or [''])[0]
             beans_v = (qs.get('beans_v') or [''])[0]
             latte_v = (qs.get('latte_v') or [''])[0]
@@ -747,7 +757,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 gen = store.stamp()[0]
                 with closing(store.connect()) as db:
                     g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
-                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
+                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret, owner_header=owner_hdr)
                     b_list = store.cached_list_brews(db, space_id=sid)
                     ov = store.cached_overview(db, space_id=sid)
                     st = _attach_status_ctx(db, ov, ai_on, g_prof, space, is_owner, my_sp)
@@ -799,10 +809,11 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 payload['detail'] = detail
 
             etag = _status_etag(st, extra=f"sync:{sid}:{int(unchanged)}:{req_bid}:{cur_dv}:{int(b_chg)}:{int(bn_chg)}:{int(l_chg)}")
-            if wait_s == 0 and g_cookie is None and _etag_matches(self.headers.get('If-None-Match'), etag):
+            sync_cookies = [c for c in (g_cookie, heal_cookie) if c] or None
+            if wait_s == 0 and sync_cookies is None and _etag_matches(self.headers.get('If-None-Match'), etag):
                 self.reply(304, b'', mime='application/json', cache='private, no-cache', etag=etag)
                 return
-            self.reply(200, payload, cookie=g_cookie, mime='application/json', cache='private, no-cache', etag=etag)
+            self.reply(200, payload, cookie=sync_cookies, mime='application/json', cache='private, no-cache', etag=etag)
 
         def _reply_media(self, path: Path, ext: str, query: str, qs: dict):
             w = _parse_thumb_width(qs)
@@ -836,9 +847,10 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             parts = urlsplit(self.path)
             cid, g_cookie = self.resolve_guest_id()
             cookie_hdr = self.headers.get('Cookie', '')
+            owner_hdr = (self.headers.get('X-Space-Owner') or '').strip()
             try:
                 space, route, is_owner, redir_slug = spaces.resolve_request_space(
-                    store, parts.path, cid, cookie_hdr, space_secret
+                    store, parts.path, cid, cookie_hdr, space_secret, owner_header=owner_hdr
                 )
             except LookupError:
                 self.reply(404, {'error': '吧台不存在'})

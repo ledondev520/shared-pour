@@ -842,22 +842,20 @@
         </div>
       </div>
 
-      <div class="sp-field">
-        <label class="sp-lbl" for="sp-title"><span>吧台名称</span></label>
-        <input id="sp-title" type="text" minlength="2" maxlength="30" required placeholder="例如：阿明的手冲角">
-      </div>
-
-      <div class="sp-field">
-        <label class="sp-lbl" for="sp-slug"><span>专属网址</span></label>
-        <div class="sp-slug-wrap">
-          <span id="sp-slug-prefix" class="sp-slug-prefix">/s/</span>
-          <input id="sp-slug" type="text" maxlength="24" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="amingbatai">
+      <div class="sp-name-slug-row">
+        <div class="sp-field">
+          <label class="sp-lbl" for="sp-title"><span>吧台名称</span></label>
+          <input id="sp-title" type="text" minlength="2" maxlength="30" required placeholder="阿明吧台">
+        </div>
+        <div class="sp-field">
+          <label class="sp-lbl" for="sp-slug"><span>专属网址</span></label>
+          <input id="sp-slug" class="sp-slug-inp" type="text" maxlength="24" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="amingbatai">
         </div>
       </div>
 
       <div class="sp-field">
         <label class="sp-lbl" for="sp-passcode"><span>管理口令</span></label>
-        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="4 位以上口令，换设备找回">
+        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="4 位以上，本机自动记住">
       </div>
 
       <details id="sp-more-fields" class="sp-more-fields">

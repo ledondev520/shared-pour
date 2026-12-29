@@ -997,7 +997,9 @@ body:has(.sheet-backdrop:not([hidden])) .toast{bottom:auto;top:16px}
 .sp-preview-url{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--green);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp-perks{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid #e3e6db}
 .sp-perks span{font-size:11px;color:#4e5848;background:var(--surface);border:1px solid #dfe2d7;padding:2px 8px;border-radius:999px}
-.sp-field{display:grid;gap:5px}
+.sp-field{display:grid;gap:5px;min-width:0}
+.sp-name-slug-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end}
+.sp-slug-inp{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--green)}
 .sp-more-fields{border:1px solid var(--line);border-radius:10px;background:#faf8f2;padding:0 11px}
 .sp-more-fields summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:38px;font-size:12px;font-weight:600;color:var(--muted);user-select:none}
 .sp-more-fields summary::-webkit-details-marker{display:none}

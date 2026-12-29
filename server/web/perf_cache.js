@@ -468,10 +468,49 @@ function endMutation(delayOverride) {
   if (inflightMutations === 0) schedulePoll(delayOverride);
 }
 
+const SPACE_OWNER_TOKENS_KEY = 'coffee_space_owner_tokens_v1';
+
+function _readSpaceOwnerTokens() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(SPACE_OWNER_TOKENS_KEY) || '{}');
+    return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : {};
+  } catch { return {}; }
+}
+
+function saveSpaceOwnerToken(spaceId, token) {
+  if (spaceId == null || !token) return;
+  try {
+    const map = _readSpaceOwnerTokens();
+    map[String(spaceId)] = String(token);
+    localStorage.setItem(SPACE_OWNER_TOKENS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function clearSpaceOwnerToken(spaceId) {
+  if (spaceId == null) return;
+  try {
+    const map = _readSpaceOwnerTokens();
+    delete map[String(spaceId)];
+    localStorage.setItem(SPACE_OWNER_TOKENS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function hasSpaceOwnerToken(spaceId) {
+  if (spaceId == null) return false;
+  return Boolean(_readSpaceOwnerTokens()[String(spaceId)]);
+}
+
+function getSpaceOwnerHeader() {
+  const vals = Object.values(_readSpaceOwnerTokens()).filter(v => typeof v === 'string' && v.includes(':'));
+  return vals.slice(-6).join(',');
+}
+
 async function api(path, body, opts = {}) {
   const isGet = body === undefined;
   const headers = {};
   if (guestInfo.client_id) headers['X-Guest-Id'] = guestInfo.client_id;
+  const ownerHdr = getSpaceOwnerHeader();
+  if (ownerHdr) headers['X-Space-Owner'] = ownerHdr;
   const options = isGet ? {headers} : {
     method: 'POST',
     headers: {...headers, 'Content-Type': 'application/json', 'X-Notebook': '1'},
@@ -641,8 +680,23 @@ async function bootstrapLoad() {
   try {
     const inline = readInlineBootData();
     if (inline && (!initialBrewId || inline.detail?.id === initialBrewId)) {
+      const savedCid = (() => { try { return (localStorage.getItem(GUEST_ID_KEY) || '').trim(); } catch { return ''; } })();
+      const inlineCid = inline.status?.guest?.client_id || '';
+      const spId = inline.status?.space?.id;
+      const cookieDropped = Boolean(
+        (savedCid && inlineCid && savedCid !== inlineCid)
+        || (spId != null && !inline.status?.space?.is_owner && hasSpaceOwnerToken(spId))
+      );
+      if (cookieDropped && savedCid && inline.status?.guest) {
+        // Keep persisted localStorage client_id so SSR cookie drop cannot wipe owner identity
+        inline.status.guest = {...inline.status.guest, client_id: savedCid};
+      }
       applyBootstrapData(inline, true);
       registerAppServiceWorker();
+      if (cookieDropped) {
+        busy = false;
+        await syncState({wait: 0, initial: true});
+      }
       return;
     }
     const snap = readBootSnapshot(initialBrewId);

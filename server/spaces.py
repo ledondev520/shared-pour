@@ -53,7 +53,7 @@ def require_operator(space_id: int, is_owner: bool, msg: str = "仅吧主可以�
         raise SpaceForbiddenError(msg)
 
 
-def resolve_request_space(store, raw_route: str, client_id: str, cookie_header: str, secret: str):
+def resolve_request_space(store, raw_route: str, client_id: str, cookie_header: str, secret: str, owner_header: str = ""):
     """Resolve URL prefix to (space_dict, inner_route, is_owner, redirect_slug). Raises LookupError if unknown slug."""
     slug, inner, needs_redir = parse_space_prefix(raw_route)
     if slug == "__invalid__":
@@ -64,7 +64,7 @@ def resolve_request_space(store, raw_route: str, client_id: str, cookie_header: 
         raise LookupError("space not found")
     if needs_redir:
         return sp, inner, False, slug
-    owner = is_space_owner(sp, client_id, cookie_header, secret)
+    owner = is_space_owner(sp, client_id, cookie_header, secret, owner_header=owner_header)
     return sp, inner, owner, None
 
 
@@ -184,22 +184,57 @@ def _sign_owner_token(space_id: int, owner_hash: str, secret: str) -> str:
     return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
 
 
-def _parse_owner_cookie(cookie_header: str) -> dict[int, str]:
+def _parse_owner_token_str(raw: str) -> dict[int, str]:
     out: dict[int, str] = {}
+    for part in str(raw or "").split(","):
+        if ":" in part:
+            sid_s, tok = part.strip().split(":", 1)
+            tok = tok.strip()
+            if sid_s.isdigit() and tok and len(tok) <= 64:
+                out[int(sid_s)] = tok
+    return out
+
+
+def _parse_owner_cookie(cookie_header: str) -> dict[int, str]:
     if not cookie_header:
-        return out
+        return {}
     try:
         c = SimpleCookie()
         c.load(cookie_header)
         raw = c[OWNER_COOKIE_NAME].value if OWNER_COOKIE_NAME in c else ""
-        for part in raw.split(","):
-            if ":" in part:
-                sid_s, tok = part.split(":", 1)
-                if sid_s.isdigit() and tok:
-                    out[int(sid_s)] = tok
+        return _parse_owner_token_str(raw)
     except CookieError:
-        pass
-    return out
+        return {}
+
+
+def owner_token_for(space: dict, secret: str) -> str:
+    owner_hash = (space or {}).get("owner_hash") or ""
+    if not owner_hash or not secret:
+        return ""
+    sid = int(space["id"])
+    return f"{sid}:{_sign_owner_token(sid, owner_hash, secret)}"
+
+
+def heal_owner_cookie(space: dict, is_owner: bool, cookie_header: str, secret: str,
+                      *, client_id: str = "", owner_header: str = "") -> str | None:
+    """Re-issue the 1-year owner cookie only when ownership was recovered via X-Guest-Id or X-Space-Owner."""
+    if not is_owner or not space or not secret:
+        return None
+    owner_hash = space.get("owner_hash") or ""
+    if not owner_hash:
+        return None
+    sid = int(space["id"])
+    expected = _sign_owner_token(sid, owner_hash, secret)
+    existing = _parse_owner_cookie(cookie_header).get(sid)
+    if existing and hmac.compare_digest(existing, expected):
+        return None
+    via_client = bool(sid > 0 and client_id and space.get("owner_client_id")
+                      and hmac.compare_digest(client_id, space["owner_client_id"]))
+    hdr_tok = _parse_owner_token_str(owner_header).get(sid) if owner_header else None
+    via_hdr = bool(hdr_tok and hmac.compare_digest(hdr_tok, expected))
+    if not (via_client or via_hdr):
+        return None
+    return make_owner_cookie(sid, owner_hash, secret, cookie_header)
 
 
 def make_owner_cookie(space_id: int, owner_hash: str, secret: str, existing_cookie_header: str = "") -> str:
@@ -229,7 +264,7 @@ def set_main_passcode(db, passcode: str) -> None:
         db.execute("UPDATE spaces SET owner_hash=?, updated_ms=? WHERE id=0", (pw_hash, now))
 
 
-def is_space_owner(space: dict, client_id: str, cookie_header: str, secret: str) -> bool:
+def is_space_owner(space: dict, client_id: str, cookie_header: str, secret: str, owner_header: str = "") -> bool:
     sid = int(space["id"])
     owner_hash = space.get("owner_hash") or ""
     if sid == 0 and not owner_hash:
@@ -240,10 +275,15 @@ def is_space_owner(space: dict, client_id: str, cookie_header: str, secret: str)
             return True
     if sid > 0 and client_id and space.get("owner_client_id") and hmac.compare_digest(client_id, space["owner_client_id"]):
         return True
-    if cookie_header and owner_hash:
-        tok = _parse_owner_cookie(cookie_header).get(sid)
-        if tok and hmac.compare_digest(tok, _sign_owner_token(sid, owner_hash, secret)):
-            return True
+    if owner_hash:
+        expected = _sign_owner_token(sid, owner_hash, secret)
+        for src in (cookie_header, owner_header):
+            if not src:
+                continue
+            tokens = _parse_owner_cookie(src) if src is cookie_header else _parse_owner_token_str(src)
+            tok = tokens.get(sid)
+            if tok and hmac.compare_digest(tok, expected):
+                return True
     return False
 
 
@@ -266,7 +306,7 @@ def get_space_by_owner(db, client_id: str) -> dict | None:
     return dict(row) if row else None
 
 
-def get_my_space(db, client_id: str, cookie_header: str, secret: str) -> dict | None:
+def get_my_space(db, client_id: str, cookie_header: str, secret: str, owner_header: str = "") -> dict | None:
     if cookie_header and secret:
         uid = email_auth.parse_user_id(cookie_header, secret)
         if uid > 0:
@@ -276,7 +316,8 @@ def get_my_space(db, client_id: str, cookie_header: str, secret: str) -> dict | 
     sp = get_space_by_owner(db, client_id)
     if sp:
         return {"id": int(sp["id"]), "slug": sp["slug"], "title": sp["title"]}
-    for sid, tok in reversed(list(_parse_owner_cookie(cookie_header).items())):
+    merged = {**_parse_owner_token_str(owner_header), **_parse_owner_cookie(cookie_header)}
+    for sid, tok in reversed(list(merged.items())):
         if int(sid) == 0:
             continue
         row = get_space_by_id(db, sid)
@@ -543,9 +584,10 @@ def handle_space_post(
         with closing(store.connect()) as db:
             created, cookie = create_space(db, body, client_id=client_id, ip_raw=ip_raw,
                                            secret=secret, cookie_header=cookie_header)
+            sp_row = get_space_by_id(db, int(created["id"]))
         store.bump()
         rel_url = f"../{created['slug']}/" if int(space["id"]) > 0 else f"./s/{created['slug']}/"
-        return {"space": created, "url": rel_url}, cookie
+        return {"space": created, "url": rel_url, "owner_token": owner_token_for(sp_row, secret)}, cookie
 
     if route == "/api/space/unlock":
         if not isinstance(body, dict):
@@ -555,7 +597,7 @@ def handle_space_post(
             if not sp:
                 raise LookupError("吧台不存在")
             pub, cookie = unlock_space(db, sp, body.get("passcode", ""), secret=secret, cookie_header=cookie_header)
-        return {"ok": True, "space": pub}, cookie or None
+        return {"ok": True, "space": pub, "owner_token": owner_token_for(sp, secret)}, cookie or None
 
     if route == "/api/space/lock":
         with closing(store.connect()) as db:

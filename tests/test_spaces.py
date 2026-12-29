@@ -380,13 +380,34 @@ class MultiSpaceTests(unittest.TestCase):
 
                 # Simulate WeChat/Safari cookie eviction: HTML visit issued a brand-new cookie,
                 # while JS still sends the saved owner X-Guest-Id from localStorage.
+                self.assertTrue(created.get("owner_token"))
                 st, status_data, hdrs = self._req(
                     port, "GET", "/s/ming-bar/api/status",
                     headers={"Cookie": f"bookoo_guest_id={fresh_cookie_cid}", "X-Guest-Id": owner_cid},
                 )
                 self.assertEqual(st, 200)
                 self.assertTrue(status_data["space"]["is_owner"])
-                self.assertTrue(any(f"bookoo_guest_id={owner_cid}" in v for v in hdrs.get_all("Set-Cookie", [])))
+                set_cookies = hdrs.get_all("Set-Cookie", [])
+                self.assertTrue(any(f"bookoo_guest_id={owner_cid}" in v for v in set_cookies))
+                self.assertTrue(any("bookoo_space_owner=" in v and "Max-Age=31536000" in v for v in set_cookies))
+
+                # Second device unlocked once -> cookie dropped -> X-Space-Owner auto-recovers and heals cookie
+                second_cid = "00112233445566778899aabbccddeeff"
+                st, unl, _ = self._req(
+                    port, "POST", "/s/ming-bar/api/space/unlock", {"passcode": "pass1234"},
+                    headers={"X-Guest-Id": second_cid},
+                )
+                self.assertEqual(st, 200)
+                owner_tok = unl.get("owner_token")
+                self.assertTrue(owner_tok and ":" in owner_tok)
+                st, sync_res, sync_hdrs = self._req(
+                    port, "GET", "/s/ming-bar/api/sync?wait=0",
+                    headers={"X-Guest-Id": second_cid, "X-Space-Owner": owner_tok},
+                )
+                self.assertEqual(st, 200)
+                self.assertTrue(sync_res["status"]["space"]["is_owner"])
+                self.assertEqual(sync_res["status"]["my_space"]["slug"], "ming-bar")
+                self.assertTrue(any("bookoo_space_owner=" in v for v in sync_hdrs.get_all("Set-Cookie", [])))
 
                 # Client error telemetry redacts personal bar slugs on the server side
                 st, _, _ = self._req(port, "POST", "/s/ming-bar/api/client-error", {
