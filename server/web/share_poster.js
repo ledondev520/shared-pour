@@ -392,7 +392,7 @@ function _computeCurveFacts(brew, bInfo, tlLen) {
   if (bInfo?.origin) facts.push(`产地 ${bInfo.origin}${bInfo.variety ? ` · ${bInfo.variety}` : ''}`);
   else if (bInfo?.roaster) facts.push(`烘焙 ${bInfo.roaster}`);
   if (bInfo?.roast_date) {
-    const shortD = String(bInfo.roast_date).replace(/^20(\d\d)[-/]/, '$1/');
+    const shortD = String(bInfo.roast_date).replace(/^20(\d\d)[-/]/, '$1/').replace(/-/g, '/');
     facts.push(`烘 ${shortD}${bInfo.freshness_label ? `（${bInfo.freshness_label}）` : ''}`);
   }
   const pts = (brew.points || []).filter(p => p.w != null);

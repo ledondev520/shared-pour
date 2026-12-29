@@ -16,7 +16,7 @@ def collect_db_audit(db_path: str, days: int = 7) -> dict:
     cutoff_ms = int((time.time() - days * 86400) * 1000)
 
     spaces = []
-    for s in cur.execute("SELECT id, slug, title, created_ms, daily_ai_limit FROM spaces ORDER BY id"):
+    for s in cur.execute("SELECT id, slug, title, created_ms, daily_ai_limit FROM spaces ORDER BY id").fetchall():
         sid = int(s["id"])
         brews = cur.execute("SELECT count(*) FROM brews WHERE space_id=?", (sid,)).fetchone()[0]
         beans = cur.execute("SELECT count(*) FROM beans WHERE space_id=?", (sid,)).fetchone()[0]
