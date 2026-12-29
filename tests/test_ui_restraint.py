@@ -44,10 +44,13 @@ class UIRestraintTests(unittest.TestCase):
 
     def test_single_focus_layout_and_primary_button_restraint(self):
         html = (WEB_DIR / "index.html").read_text("utf-8")
-        # Hero card must appear BEFORE brew-params-card in DOM order
+        # Brew params card must appear FIRST (before hero-card) in barista mode so users tune bean/dose/temp/grind first;
+        # taster mode hides #brew-params-card via CSS so tasters still see hero-card first.
         hero_pos = html.index('class="stage-card hero-card"')
         params_pos = html.index('id="brew-params-card"')
-        self.assertLess(hero_pos, params_pos, "Hero card must render before brew-params-card")
+        self.assertLess(params_pos, hero_pos, "brew-params-card must render before hero-card in DOM order")
+        barista_js = (WEB_DIR / "barista_ux.js").read_text("utf-8")
+        self.assertIn("const needsTuning = !data.practice && data.status !== 'running' && (!hasTemp || !hasGrind);", barista_js)
         # Space owner panel must have only one solid primary button (save, not copy)
         self.assertIn('id="sp-share-copy-btn" class="quiet-btn copy-btn"', html)
         self.assertNotIn('class="sp-muted-note"', html)

@@ -155,7 +155,14 @@ function syncMobileParamsAutoOpen(data) {
   if (!data || !data.id) return;
   const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
   if (readOnly) return;
-  setMobileParamsOpen(Boolean(_paramsManualFold.get(data.id)));
+  if (_paramsManualFold.has(data.id)) {
+    setMobileParamsOpen(_paramsManualFold.get(data.id));
+    return;
+  }
+  const hasTemp = data.temp_c != null && Number.isFinite(Number(data.temp_c));
+  const hasGrind = Boolean(String(data.grind_eval || '').trim());
+  const needsTuning = !data.practice && data.status !== 'running' && (!hasTemp || !hasGrind);
+  setMobileParamsOpen(needsTuning);
 }
 
 function syncGrindBedState(data) {

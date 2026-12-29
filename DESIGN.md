@@ -60,7 +60,7 @@ Warm paper-and-ceramic coffee craft notebook fused with calm, precision pour-ove
 ## 5. Layout Principles
 
 - **Desktop Grid (`1280px` standard, `1320px` max-width)**: `56px` sticky/top header bar + 2-column workspace (`252px` sticky left rail + `minmax(0, 1fr)` fluid main stage, `22px` column gap, `18px 24px 40px` padding).
-- **Hero & Below-Hero Architecture**: Two-column `.hero-grid` (`1fr : 1.08fr`, `20px` gap) pairing concise brew identity & single CTA on the left with the interactive SVG curve on the right; collapses cleanly to single column at `<=1100px`. Below-hero splits Leon coaching and friend tasting (`1.08fr : 1fr`, `14px` gap).
+- **Hero & Below-Hero Architecture**: In `调参复盘` (`role-barista`), `#brew-params-card` MUST stay **first** above `.hero-card` so baristas confirm bean / dose / water temperature / grind immediately after a pour (auto-expanding when `temp_c` or `grind_eval` is missing, and collapsing to a 40px summary bar once filled); `口味品鉴` (`role-taster`) hides `#brew-params-card` via CSS so tasters see `.hero-card` first. Two-column `.hero-grid` (`1fr : 1.08fr`, `20px` gap) pairs concise brew identity & single CTA on the left with the interactive SVG curve on the right; collapses cleanly to single column at `<=1100px`. Below-hero splits Leon coaching and friend tasting (`1.08fr : 1fr`, `14px` gap).
 - **Responsive Breakpoints**:
   - `<=1100px`: Hero grid, below-hero grid, bean cards, and featured latte card stack to 1 column.
   - `<=920px`: Sidebar narrows to `218px`, outer padding tightens to `16px`.
