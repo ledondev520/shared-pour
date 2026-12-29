@@ -491,6 +491,7 @@ function renderBeans(force = false) {
   const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
   if ($('bean-scan-btn')) $('bean-scan-btn').hidden = beanList.length === 0;
+  if ($('bean-manual-btn')) $('bean-manual-btn').hidden = beanList.length === 0;
   if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
   if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
   if ($('bean-filter-empty')) $('bean-filter-empty').hidden = beanList.length === 0 || filtered.length > 0;
