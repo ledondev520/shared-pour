@@ -64,6 +64,14 @@ class UIRestraintTests(unittest.TestCase):
         # Empty bar scan button triggers camera/file picker directly instead of focus-only
         app_js = (WEB_DIR / "app.js").read_text("utf-8")
         self.assertIn("openBeanCardScanner('home_empty')", app_js)
+        # Grind rail renders 5 particle SVGs + white sugar benchmark, no inline +-15g nudge buttons
+        self.assertEqual(html.count('class="grind-swatch"'), 5)
+        self.assertIn('▲ 白砂糖', html)
+        self.assertIn('id="weight-used-input"', html)
+        self.assertIn('center-modal-backdrop', html)
+        self.assertNotIn('+15g', beans_js)
+        self.assertNotIn('−15g', beans_js)
+        self.assertTrue((WEB_DIR / "pinyin_slug.js").is_file())
 
 
 if __name__ == "__main__":

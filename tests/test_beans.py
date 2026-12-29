@@ -408,6 +408,23 @@ class BeanLibraryTests(unittest.TestCase):
             # Shared media endpoint also works publicly
             mcode, mbytes, _ = req(f"/api/shared-bean/{shared_code}/image", raw_resp=True)
             self.assertEqual((mcode, mbytes), (200, TINY_PNG))
+
+            # 6) Direct used_g + weight_g calibration persists offset & continues tracking future brews
+            code, upd, _ = req(f"/s/bar607/api/beans/{b2['id']}", {"weight_g": 150, "used_g": 45.5}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            self.assertEqual(upd["weight_g"], 150.0)
+            self.assertEqual(upd["used_g"], 45.5)
+            self.assertEqual(upd["remaining_g"], 104.5)
+            code, _, _ = req("/s/bar607/api/brews/manual", {
+                "source": "manual", "duration_s": 135, "final_g": 240,
+                "dose_g": 15, "temp_c": 91, "bean_id": b2["id"],
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            code, b2_after, _ = req(f"/s/bar607/api/beans", cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            got = next(x for x in b2_after if x["id"] == b2["id"])
+            self.assertEqual(got["used_g"], 60.5)
+            self.assertEqual(got["remaining_g"], 89.5)
         finally:
             server.shutdown()
             server.server_close()

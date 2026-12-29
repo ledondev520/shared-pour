@@ -218,7 +218,8 @@ def public_bean(row, brew_count: int = 0, used_g: float = 0.0, db_path: str | No
     except ValueError:
         recipe = {}
     weight_g = d.get("weight_g")
-    used = round(float(used_g or 0.0), 1)
+    used_offset = float(d.get("used_offset_g") or 0.0)
+    used = round(max(0.0, float(used_g or 0.0) + used_offset), 1)
     remaining_g = round(max(0.0, float(weight_g) - used), 1) if weight_g is not None and weight_g > 0 else None
     ref_dose = (recipe.get("dose_g") if isinstance(recipe, dict) else None) or 15
     remaining_cups = int(remaining_g // ref_dose) if (remaining_g is not None and ref_dose > 0) else None
@@ -345,6 +346,14 @@ def _clean_weight(val):
     return round(float(val), 1)
 
 
+def _clean_used_g(val):
+    if val is None or val == "":
+        return None
+    if type(val) not in (int, float) or val < 0 or val > 5000:
+        raise ValueError("已用克重需在 0..5000g 之间")
+    return round(float(val), 1)
+
+
 def _clean_flavors(val: str) -> str:
     s = re.sub(r"^(?:风味预期|风味参考|参考风味|风味)[：:]\s*", "", str(val or "").strip())
     s = re.sub(r"[（(][^）)]*(?:推定|推断|未标注|豆卡|产区|预期|参考)[^）)]*[）)]", "", s)
@@ -411,7 +420,7 @@ def update_bean(db, db_path: str, bean_id: int, payload: dict, *, space_id: int 
     existing = db.execute("SELECT * FROM beans WHERE id=? AND space_id=?", (bean_id, sid)).fetchone()
     if not existing:
         raise LookupError("bean not found")
-    allowed = {"name", "roaster", "origin", "variety", "process", "roast_level", "roast_date", "notes", "weight_g", "active", "image_data", "show_art"}
+    allowed = {"name", "roaster", "origin", "variety", "process", "roast_level", "roast_date", "notes", "weight_g", "used_g", "active", "image_data", "show_art"}
     if set(payload) - allowed:
         raise ValueError("包含不支持的字段")
     updates = {}
@@ -426,6 +435,11 @@ def update_bean(db, db_path: str, bean_id: int, payload: dict, *, space_id: int 
             updates["freshness_stage"] = ""
     if "weight_g" in payload:
         updates["weight_g"] = _clean_weight(payload["weight_g"])
+    if "used_g" in payload:
+        desired_used = _clean_used_g(payload["used_g"])
+        if desired_used is not None:
+            _, brew_used = _bean_usage_map(db, bean_id).get(bean_id, (0, 0.0))
+            updates["used_offset_g"] = round(desired_used - float(brew_used or 0.0), 1)
     if "show_art" in payload:
         if type(payload["show_art"]) is not bool:
             raise ValueError("show_art 格式不正确")
@@ -756,8 +770,8 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
     m = RE_BEAN_ID.fullmatch(route)
     if m:
         spaces.require_operator(sid, is_owner, "仅吧主可以编辑豆子")
-        if isinstance(body, dict) and "weight_g" in body:
-            spaces.require_owner(sid, is_owner, "仅吧主可以调整豆库库存上限")
+        if isinstance(body, dict) and (set(body) & {"weight_g", "used_g"}):
+            spaces.require_owner(sid, is_owner, "仅吧主可以调整豆库库存")
         bean_id = int(m.group(1))
         with closing(store.connect()) as db:
             _, new_img = update_bean(db, store.path, bean_id, body, space_id=sid)
@@ -769,7 +783,7 @@ def handle_post(store, route: str, body, *, space_id: int, is_owner: bool,
                 scheduled_ocr = True
             except PermissionError:
                 pass
-        if not scheduled_ocr and isinstance(body, dict) and (set(body) & {"weight_g", "roast_date", "name", "roast_level", "notes", "active"}):
+        if not scheduled_ocr and isinstance(body, dict) and (set(body) & {"weight_g", "used_g", "roast_date", "name", "roast_level", "notes", "active"}):
             schedule_advisor(space_id=sid)
         with closing(store.connect()) as db:
             res = get_bean(db, bean_id, db_path=store.path, space_id=sid)

@@ -374,29 +374,56 @@ function closeBeanSheet() {
   $('weight-sheet-backdrop').setAttribute('aria-hidden', 'true');
   editingBean = null;
 }
+function _updateWeightDialogPreview() {
+  const prev = $('weight-rem-preview');
+  if (!prev || !editingBean || editingBean.field !== 'weight_g') return;
+  const total = Number($('weight-input')?.value);
+  const used = Number($('weight-used-input')?.value || 0);
+  if (!Number.isFinite(total) || total <= 0) {
+    prev.textContent = '填写整袋总量后自动计算剩余';
+    prev.hidden = false;
+    return;
+  }
+  const rem = Math.max(0, Math.round((total - (Number.isFinite(used) && used > 0 ? used : 0)) * 10) / 10);
+  const dose = Number(editingBean.refDose) > 0 ? Number(editingBean.refDose) : 15;
+  const cups = Math.floor(rem / dose);
+  const cupStr = rem <= 0 ? '已喝完' : (cups > 0 ? `约 ${cups} 杯` : '零头豆');
+  prev.textContent = `当前剩余 ${rem}g · ${cupStr}`;
+  prev.hidden = false;
+}
 function openBeanSheet(bean, field) {
   if (typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly()) return;
   if (field === 'weight_g' && typeof isOwnerLocked === 'function' && isOwnerLocked()) return;
   const isDate = field === 'roast_date';
-  const input = $(isDate ? 'roast-date-input' : 'weight-input');
-  const other = $(isDate ? 'weight-input' : 'roast-date-input');
-  input.disabled = input.hidden = false;
-  other.disabled = other.hidden = true;
-  if ($('weight-hint')) $('weight-hint').hidden = isDate;
-  $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isDate ? '烘焙日期' : '整袋净重'}`;
-  $('weight-save-btn').textContent = isDate ? '保存日期' : '保存克重';
-  const raw = bean[field] ?? '';
+  const grid = $('weight-fields-grid');
+  const wtInp = $('weight-input');
+  const usedInp = $('weight-used-input');
+  const dateInp = $('roast-date-input');
+  const prev = $('weight-rem-preview');
+  if (grid) grid.hidden = isDate;
+  if (wtInp) { wtInp.disabled = isDate; wtInp.hidden = isDate; }
+  if (usedInp) { usedInp.disabled = isDate; usedInp.hidden = isDate; }
+  if (dateInp) { dateInp.disabled = !isDate; dateInp.hidden = !isDate; }
+  if (prev) prev.hidden = isDate;
+  $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${isDate ? '烘焙日期' : '库存调整'}`;
+  $('weight-save-btn').textContent = '保存';
   if (isDate) {
+    const raw = bean.roast_date ?? '';
     const m = String(raw).match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
-    input.value = m ? [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('-') : '';
+    dateInp.value = m ? [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('-') : '';
   } else {
-    input.value = raw;
+    wtInp.value = bean.weight_g != null ? String(bean.weight_g) : '';
+    usedInp.value = bean.used_g != null ? String(bean.used_g) : '0';
   }
-  editingBean = {id: bean.id, field};
+  editingBean = {id: bean.id, field, refDose: bean.recipe?.dose_g || 15};
+  if (!isDate) _updateWeightDialogPreview();
   $('weight-sheet-backdrop').hidden = false;
   $('weight-sheet-backdrop').setAttribute('aria-hidden', 'false');
-  input.focus({preventScroll: true});
+  const targetInp = isDate ? dateInp : (bean.weight_g ? usedInp : wtInp);
+  setTimeout(() => targetInp?.focus({preventScroll: true}), 30);
 }
+$('weight-input')?.addEventListener('input', _updateWeightDialogPreview);
+$('weight-used-input')?.addEventListener('input', _updateWeightDialogPreview);
 $('weight-sheet-close').addEventListener('click', closeBeanSheet);
 $('weight-sheet-backdrop').addEventListener('click', ev => {
   if (ev.target === $('weight-sheet-backdrop')) closeBeanSheet();
@@ -409,17 +436,33 @@ $('weight-form').addEventListener('submit', async ev => {
   if (!editingBean || $('weight-save-btn').disabled) return;
   const edit = editingBean;
   const isDate = edit.field === 'roast_date';
-  const grams = $('weight-input').value;
-  const value = isDate ? $('roast-date-input').value : (grams ? Number(grams) : null);
+  let payload;
+  if (isDate) {
+    payload = {roast_date: $('roast-date-input').value};
+  } else {
+    const wtRaw = ($('weight-input').value || '').trim();
+    const usedRaw = ($('weight-used-input').value || '').trim();
+    const weightG = wtRaw ? Number(wtRaw) : null;
+    const usedG = usedRaw === '' ? 0 : Number(usedRaw);
+    if (weightG !== null && (!Number.isFinite(weightG) || weightG < 1 || weightG > 5000)) {
+      toast('整袋总量需在 1–5000g 之间');
+      return;
+    }
+    if (!Number.isFinite(usedG) || usedG < 0 || usedG > 5000) {
+      toast('已用克重需在 0–5000g 之间');
+      return;
+    }
+    payload = {weight_g: weightG, used_g: Math.round(usedG * 10) / 10};
+  }
   $('weight-save-btn').disabled = true;
   beginMutation();
   try {
-    const saved = await api(`/api/beans/${edit.id}`, {[edit.field]: value});
+    const saved = await api(`/api/beans/${edit.id}`, payload);
     upsertBeanLocal(saved);
     renderBeans(true);
     persistCurrentSnapshot();
     if (editingBean === edit) closeBeanSheet();
-    toast(isDate ? '烘焙日期已保存' : '库存克重已更新');
+    toast(isDate ? '烘焙日期已保存' : '库存已更新');
   } catch (err) {
     toast(err.message);
   } finally {
@@ -679,20 +722,7 @@ function renderBeans(force = false) {
       stockText.textContent = `剩 ${b.remaining_g}g / ${b.weight_g}g` + cupTag;
       leftStock.append(stockText, editBtn);
       const stockRight = element('span', 'bean-stock-right');
-      const usedLbl = element('span', '', `已用 ${b.used_g}g`);
-      stockRight.append(usedLbl);
-      if (!finished) {
-        for (const [delta, lbl] of [[-15, '−15g'], [15, '+15g']]) {
-          const nb = element('button', 'bean-wt-nudge owner-only', lbl);
-          nb.type = 'button';
-          nb.setAttribute('aria-label', `快捷调整余量 ${lbl}`);
-          nb.addEventListener('click', () => {
-            const nextRem = Math.max(0, Math.round((Number(b.remaining_g || 0) + delta) * 10) / 10);
-            quickSaveBeanWeight(b, Math.max(1, Number(b.used_g || 0) + nextRem));
-          });
-          stockRight.append(nb);
-        }
-      }
+      stockRight.append(element('span', '', `已用 ${b.used_g}g`));
       row.append(leftStock, stockRight);
       const bar = element('div', 'stock-bar');
       const fill = element('div', 'stock-fill' + (low ? ' low' : ''));

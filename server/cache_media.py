@@ -527,6 +527,7 @@ def load_static_bundle(web_dir: Path) -> dict:
     space_js = _read("space_ui.js")
     app_js = _read("app.js")
     poster_js = _read("share_poster.js")
+    pinyin_js = _read("pinyin_slug.js")
     raw_css = _read("style.css")
     raw_html = _read("index.html")
     raw_sw = _read("sw.js")
@@ -534,7 +535,7 @@ def load_static_bundle(web_dir: Path) -> dict:
 
     bundle_js = b"\n;\n".join(part for part in (perf_js, viz_js, barista_js, sensory_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js) if part)
     h = hashlib.sha256()
-    for blob in (perf_js, viz_js, barista_js, sensory_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js, poster_js, raw_css, raw_html, raw_sw, fav):
+    for blob in (perf_js, viz_js, barista_js, sensory_js, beans_js, latte_guide_js, latte_js, ble_js, timer_js, space_js, app_js, poster_js, pinyin_js, raw_css, raw_html, raw_sw, fav):
         h.update(blob)
     ver = h.hexdigest()[:10]
 
@@ -543,9 +544,10 @@ def load_static_bundle(web_dir: Path) -> dict:
     style_csp = csp_sha256(min_css_text)
 
     html = raw_html.decode("utf-8").replace("__ASSET_VER__", ver)
-    for attr_name in ("bundle.js", "app.js", "barista_ux.js", "sensory_ui.js", "beans.js", "latte_guide.js", "latte.js", "ble_scale.js", "brew_timer.js", "space_ui.js", "coach_viz.js", "perf_cache.js", "share_poster.js"):
+    for attr_name in ("bundle.js", "app.js", "barista_ux.js", "sensory_ui.js", "beans.js", "latte_guide.js", "latte.js", "ble_scale.js", "brew_timer.js", "space_ui.js", "coach_viz.js", "perf_cache.js", "share_poster.js", "pinyin_slug.js"):
         html = html.replace(f'src="{attr_name}"', f'src="{attr_name}?v={ver}"')
         html = html.replace(f'data-poster-src="{attr_name}"', f'data-poster-src="{attr_name}?v={ver}"')
+        html = html.replace(f'data-pinyin-src="{attr_name}"', f'data-pinyin-src="{attr_name}?v={ver}"')
     html = _LINK_CSS_RE.sub(lambda _: f"<style>{min_css_text}</style>", html, count=1)
     if fav:
         fav_uri = "data:image/svg+xml," + urllib.parse.quote(fav.decode("utf-8").strip(), safe="")
@@ -593,6 +595,8 @@ def load_static_bundle(web_dir: Path) -> dict:
         assets["/coach_viz.js"] = _entry(viz_js, "application/javascript; charset=utf-8", True)
     if poster_js:
         assets["/share_poster.js"] = _entry(poster_js, "application/javascript; charset=utf-8", True)
+    if pinyin_js:
+        assets["/pinyin_slug.js"] = _entry(pinyin_js, "application/javascript; charset=utf-8", True)
     if fav:
         assets["/favicon.svg"] = _entry(fav, "image/svg+xml", True)
     if raw_sw:

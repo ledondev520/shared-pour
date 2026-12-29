@@ -30,6 +30,7 @@ def derive_secret(token: str) -> str:
 def rewrite_space_html(prefix: str, suffix: str) -> tuple[str, str]:
     """Point space-scoped HTML shell to root static bundles so Edge caches only one copy."""
     p = prefix.replace('data-poster-src="share_poster.js', 'data-poster-src="../../share_poster.js')
+    p = p.replace('data-pinyin-src="pinyin_slug.js', 'data-pinyin-src="../../pinyin_slug.js')
     p = p.replace('src="bundle.js', 'src="../../bundle.js')
     s = suffix.replace('src="bundle.js', 'src="../../bundle.js')
     return p, s

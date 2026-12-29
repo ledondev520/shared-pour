@@ -414,6 +414,13 @@ function initBeanSearchUI() {
 }
 
 const GRIND_STEPS = ['极细', '偏细', '中细', '偏粗', '粗'];
+const GRIND_REF_NOTES = {
+  '极细': '细盐质感 · 约 0.3mm（偏细慢流）',
+  '偏细': '细砂糖感 · 约 0.45mm（略细于白砂糖）',
+  '中细': '标准白砂糖颗粒 · 约 0.65mm（手冲基准）',
+  '偏粗': '粗砂糖感 · 约 0.85mm（略粗于白砂糖）',
+  '粗': '粗海盐颗粒 · 约 1.1mm（快流清爽）',
+};
 
 function _matchGrindStep(text) {
   const s = String(text || '').trim();
@@ -435,6 +442,12 @@ function syncGrindRailUI(val) {
     btn.classList.toggle('selected', on);
     btn.setAttribute('aria-pressed', String(on));
   });
+  const note = $('grind-ref-note');
+  if (note) {
+    const txt = GRIND_REF_NOTES[matched] || '';
+    note.textContent = txt;
+    note.hidden = !txt;
+  }
 }
 
 function initGrindRailUI() {

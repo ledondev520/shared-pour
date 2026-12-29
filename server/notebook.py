@@ -235,6 +235,7 @@ def initialize(db):
     _ensure_column(db, 'brews', 'source', "TEXT NOT NULL DEFAULT 'scale'")
     _ensure_column(db, 'brews', 'manual_points_json', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'beans', 'weight_g', 'REAL')
+    _ensure_column(db, 'beans', 'used_offset_g', 'REAL NOT NULL DEFAULT 0')
     _ensure_column(db, 'beans', 'recipe_note', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'beans', 'art_ext', "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, 'beans', 'art_status', "TEXT NOT NULL DEFAULT 'idle'")
