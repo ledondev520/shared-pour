@@ -7,7 +7,7 @@ import time
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 
-from server import usage_ledger
+from server import email_auth, usage_ledger
 
 DEFAULT_DAILY_AI_LIMIT = 16
 MAX_SPACES_PER_IP_HOUR = 2
@@ -138,6 +138,7 @@ def initialize(db) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS idx_beans_space_created ON beans(space_id, created_ms DESC, id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_beans_shared_code ON beans(shared_code) WHERE shared_code != ''")
     db.execute("CREATE INDEX IF NOT EXISTS idx_latte_space_order ON latte_arts(space_id, created_ms DESC, id DESC)")
+    email_auth.initialize(db)
 
 
 def parse_space_prefix(route: str) -> tuple[str | None, str, bool]:
@@ -232,6 +233,10 @@ def is_space_owner(space: dict, client_id: str, cookie_header: str, secret: str)
     owner_hash = space.get("owner_hash") or ""
     if sid == 0 and not owner_hash:
         return True
+    if sid > 0 and cookie_header and secret:
+        uid = email_auth.parse_user_id(cookie_header, secret)
+        if uid > 0 and int(space.get("owner_user_id") or 0) == uid:
+            return True
     if sid > 0 and client_id and space.get("owner_client_id") and hmac.compare_digest(client_id, space["owner_client_id"]):
         return True
     if cookie_header and owner_hash:
@@ -261,6 +266,12 @@ def get_space_by_owner(db, client_id: str) -> dict | None:
 
 
 def get_my_space(db, client_id: str, cookie_header: str, secret: str) -> dict | None:
+    if cookie_header and secret:
+        uid = email_auth.parse_user_id(cookie_header, secret)
+        if uid > 0:
+            row = db.execute("SELECT id, slug, title FROM spaces WHERE id > 0 AND owner_user_id=? ORDER BY id ASC LIMIT 1", (uid,)).fetchone()
+            if row:
+                return {"id": int(row["id"]), "slug": row["slug"], "title": row["title"]}
     sp = get_space_by_owner(db, client_id)
     if sp:
         return {"id": int(sp["id"]), "slug": sp["slug"], "title": sp["title"]}
@@ -365,11 +376,12 @@ def create_space(db, body: dict, *, client_id: str, ip_raw: str, secret: str,
         raise PermissionError("当前网络创建吧台过于频繁，请 1 小时后再试")
 
     pw_hash = hash_passcode(passcode)
+    owner_uid = email_auth.parse_user_id(cookie_header, secret) if (cookie_header and secret) else 0
     with db:
         cur = db.execute(
-            """INSERT INTO spaces(slug, title, subtitle, owner_name, owner_hash, owner_client_id, daily_ai_limit, created_ms, updated_ms)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (slug, title, subtitle, owner_name, pw_hash, client_id[:64], DEFAULT_DAILY_AI_LIMIT, now, now),
+            """INSERT INTO spaces(slug, title, subtitle, owner_name, owner_hash, owner_client_id, owner_user_id, daily_ai_limit, created_ms, updated_ms)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (slug, title, subtitle, owner_name, pw_hash, client_id[:64], int(owner_uid), DEFAULT_DAILY_AI_LIMIT, now, now),
         )
         sid = int(cur.lastrowid)
         db.execute("INSERT INTO space_create_rate(ip_hash, created_ms) VALUES (?, ?)", (ip_hash, now))

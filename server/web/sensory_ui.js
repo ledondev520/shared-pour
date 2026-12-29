@@ -602,14 +602,14 @@ function _renderSensoryComposer() {
 
   const head = element('div', 'sc-head');
   const titleWrap = element('div', 'sc-head-left');
-  titleWrap.append(element('span', 'sc-title', '你喝到什么颜色？'));
+  titleWrap.append(element('span', 'sc-title', '风味色'));
   const headActs = element('div', 'sc-head-actions');
   const clr = element('button', 'sc-clear-btn', '清空');
   clr.type = 'button';
   clr.hidden = !getDraftSensory();
   clr.addEventListener('click', resetSensoryComposer);
 
-  const saveBtn = element('button', 'sc-save-btn', '保存评分');
+  const saveBtn = element('button', 'sc-save-btn', '保存');
   saveBtn.type = 'button';
   saveBtn.hidden = !getDraftSensory();
   saveBtn.addEventListener('click', () => {
@@ -999,8 +999,8 @@ function renderBrewSensorySummary(summary) {
   const hasComposer = Boolean($('sensory-composer'));
   if (summary && summary.count && isCurrentBrewBlind()) {
     const bar = element('div', 'sensory-blind-bar');
-    const txt = element('span', 'sensory-blind-text', `已有 ${summary.count} 人完成独立品鉴 · 提交你的评分后揭晓对比`);
-    const peek = element('button', 'sensory-blind-peek', '先看大家');
+    const txt = element('span', 'sensory-blind-text', `已有 ${summary.count} 人评分 · 提交后揭晓`);
+    const peek = element('button', 'sensory-blind-peek', '看大家');
     peek.type = 'button';
     peek.addEventListener('click', revealCurrentBrewBlind);
     bar.append(txt, peek);
@@ -1035,7 +1035,7 @@ function appendCommentSensory(box, s, commentObj = null) {
   const isMine = Boolean(commentObj && (commentObj.is_mine || (typeof myCommentIds !== 'undefined' && myCommentIds.has(commentObj.id))));
   if (!isMine && isCurrentBrewBlind()) {
     const wrap = element('div', 'comment-sensory');
-    wrap.append(element('span', 'comment-blind-pill', '盲测隐藏评分 · 提交后揭晓'));
+    wrap.append(element('span', 'comment-blind-pill', '提交后揭晓'));
     box.append(wrap);
     return;
   }

@@ -21,6 +21,7 @@ from server import (
     beans,
     cache_media,
     comment_coach as comment_coach_mod,
+    email_auth,
     latte_art,
     manual_brew,
     notebook,
@@ -96,7 +97,7 @@ def _parse_thumb_width(qs: dict) -> int | None:
 
 def make_server(address, path, token, device_id, notebook_token=None, public_notebook=False,
                 reviewer=None, bean_analyzer=None, bean_illustrator=None, comment_coach=None,
-                latte_coach=None, ota_dir=None):
+                latte_coach=None, ota_dir=None, email_auth_enabled: bool = False, email_sender=None):
     if len(token) < 32 or not ID.fullmatch(device_id):
         raise ValueError("strong token and valid device ID required")
     store = Store(path)
@@ -263,12 +264,12 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
         return cache_media.make_etag(json.dumps(key_obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
 
     def _load_detail(db, bid: int, *, compact: bool, cid: str, ai_on: bool,
-                     no_bean_card: bool = False, bean_map: dict | None = None, space_id: int = 0) -> dict:
+                     no_bean_card: bool = False, bean_map: dict | None = None, space_id: int = 0, user_id: int = 0) -> dict:
         sc = ai_review.read_kv(db, f'share_card:{bid}')
         res = notebook.brew_detail(
             db, bid, compact=compact, client_id=cid,
             no_bean_card=no_bean_card, db_path=store.path,
-            bean_map=bean_map, points_cache=store.points_cache, share_card=sc, space_id=space_id,
+            bean_map=bean_map, points_cache=store.points_cache, share_card=sc, space_id=space_id, user_id=user_id,
         )
         res['ai_enabled'] = ai_on
         res['share_card'] = sc
@@ -601,15 +602,24 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 return
 
             with closing(store.connect()) as db:
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
+                if route == '/api/auth/me':
+                    if not email_auth_enabled:
+                        raise LookupError()
+                    u = email_auth.get_user(db, uid)
+                    my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
+                    self.reply(200, {'enabled': True, 'user': u, 'my_space': my_sp}, cookie=g_cookie)
+                    return
+
                 if route == '/api/status':
-                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                     my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
                     result = _attach_status_ctx(db, store.cached_overview(db, space_id=sid), ai_on, g_prof, space, is_owner, my_sp)
                     self._reply_json_etag(result, _status_etag(result), cookie=g_cookie)
                     return
 
                 if route == '/api/bootstrap':
-                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
+                    g_prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                     my_sp = spaces.get_my_space(db, cid, cookie_hdr, space_secret)
                     result, etag = _build_bootstrap(db, query, ai_on, g_prof, space, is_owner, my_sp)
                     self._reply_json_etag(result, etag, cookie=g_cookie)
@@ -649,7 +659,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     compact = 'compact=1' in query
                     no_bc = ('no_bean_card=1' in query) or ('lean=1' in query)
                     bid = int(m_bid.group(1))
-                    result = _load_detail(db, bid, compact=compact, cid=cid, ai_on=ai_on, no_bean_card=no_bc, space_id=sid)
+                    result = _load_detail(db, bid, compact=compact, cid=cid, ai_on=ai_on, no_bean_card=no_bc, space_id=sid, user_id=uid)
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
                     return
@@ -877,6 +887,39 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self.reply(200, {'ok': True}, cookie=f'bookoo_notebook={notebook_token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000')
                 return
 
+            if route.startswith('/api/auth/'):
+                if not email_auth_enabled:
+                    self.reply(404, {'error': 'not found'})
+                    return
+                ip_raw = (self.headers.get('X-Forwarded-For', '').split(',')[0].strip()
+                          or self.headers.get('X-Real-IP', '').strip() or self.client_address[0])
+                if route == '/api/auth/email/request':
+                    if not isinstance(body, dict):
+                        raise ValueError('参数格式不正确')
+                    with closing(store.connect()) as db:
+                        res = email_auth.request_email_code(
+                            db, body.get('email', ''), client_id=cid, ip_raw=ip_raw,
+                            secret=space_secret, sender=email_sender,
+                        )
+                    self.reply(200, res, cookie=g_cookie)
+                    return
+                if route == '/api/auth/email/verify':
+                    if not isinstance(body, dict):
+                        raise ValueError('参数格式不正确')
+                    with closing(store.connect()) as db:
+                        res, u_cookie = email_auth.verify_email_code(
+                            db, body.get('email', ''), body.get('code', ''),
+                            client_id=cid, secret=space_secret,
+                        )
+                        store.bump()
+                    self.reply(200, res, cookie=[g_cookie, u_cookie])
+                    return
+                if route == '/api/auth/logout':
+                    self.reply(200, {'ok': True}, cookie=[g_cookie, email_auth.make_clear_user_cookie()])
+                    return
+                self.reply(404, {'error': 'not found'})
+                return
+
             if route == '/api/client-error':
                 ip_raw = (self.headers.get('X-Forwarded-For', '').split(',')[0].strip()
                           or self.headers.get('X-Real-IP', '').strip() or self.client_address[0])
@@ -953,15 +996,16 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
             if m:
                 brew_id = int(m.group(1))
                 ip_name = self.ip_guest_name()
+                uid = email_auth.parse_user_id(cookie_hdr, space_secret) if email_auth_enabled else 0
                 with closing(store.connect()) as db:
-                    prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid)
+                    prof = notebook.get_guest_profile(db, cid, ip_name, space_id=sid, user_id=uid)
                     if isinstance(body, dict):
                         body = dict(body)
                         if prof['custom']:
                             body['author'] = prof['name']
                         elif not str(body.get('author') or '').strip():
                             body['author'] = prof['name']
-                    created = notebook.add_comment(db, brew_id, body, db_path=store.path, client_id=cid, space_id=sid)
+                    created = notebook.add_comment(db, brew_id, body, db_path=store.path, client_id=cid, space_id=sid, user_id=uid)
                 store.bump()
                 if comment_coach and comment_coach.enabled:
                     try:
@@ -1208,4 +1252,5 @@ if __name__ == "__main__":
                 os.environ.get('BOOKOO_NOTEBOOK_TOKEN'), public_notebook=True,
                 reviewer=reviewer, bean_analyzer=bean_analyzer,
                 bean_illustrator=bean_illustrator, comment_coach=comment_coach,
-                latte_coach=latte_coach).serve_forever()
+                latte_coach=latte_coach,
+                email_auth_enabled=(os.environ.get("BOOKOO_EMAIL_AUTH") == "1")).serve_forever()

@@ -586,9 +586,9 @@ function renderBeans(force = false) {
     if (b.roaster) titleWrap.append(element('p', 'bean-roaster', b.roaster));
     topRow.append(titleWrap);
     if (b.active) {
-      topRow.append(element('span', 'bean-active-tag', '正在喝'));
+      topRow.append(element('span', 'bean-active-tag', '在喝'));
     } else {
-      const actBtn = element('button', 'bean-set-active-btn', '设为正在喝');
+      const actBtn = element('button', 'bean-set-active-btn', '设为在喝');
       actBtn.type = 'button';
       actBtn.addEventListener('click', async () => {
         const prevActiveId = beanList.find(x => x.active)?.id || null;
@@ -643,12 +643,12 @@ function renderBeans(force = false) {
     const st = b.shared_stats;
     const isMultiBar = Boolean(st && st.bar_count >= 2);
     const hubLbl = isMultiBar
-      ? `同豆共饮 · ${st.bar_count}吧台 ${st.brew_count}杯`
-      : (st && st.brew_count >= 1 ? `同豆共饮 · ${st.brew_count}杯` : '同豆共饮');
+      ? `共饮 · ${st.bar_count}吧台 ${st.brew_count}杯`
+      : (st && st.brew_count >= 1 ? `共饮 · ${st.brew_count}杯` : '共饮');
     const hubBtn = element('button', 'bean-shared-btn' + (isMultiBar ? ' multi' : ''), hubLbl);
     hubBtn.type = 'button';
     hubBtn.addEventListener('click', () => openSharedBeanSheet({beanId: b.id, title: b.name}));
-    const shareBeanBtn = element('button', 'bean-share-code-btn', '分享同款豆');
+    const shareBeanBtn = element('button', 'bean-share-code-btn', '分享');
     shareBeanBtn.type = 'button';
     shareBeanBtn.addEventListener('click', () => shareSameBeanLink(b, shareBeanBtn));
     sbRow.append(hubBtn, shareBeanBtn);
@@ -741,7 +741,7 @@ function renderBeans(force = false) {
       rHead.append(element('span', 'ai-next-label', b.recipe_note ? '当前推荐配方' : '起始冲煮配方'));
       const rActs = element('div', 'bean-recipe-acts');
       if (!finished && typeof openBrewTimerSheet === 'function') {
-        const brewBtn = element('button', 'bean-brew-btn owner-only', isScaled ? `按 ${activeDose}g 计时` : '按此配方计时');
+        const brewBtn = element('button', 'bean-brew-btn owner-only', isScaled ? `${activeDose}g 计时` : '去计时');
         brewBtn.type = 'button';
         brewBtn.addEventListener('click', () => {
           openBrewTimerSheet('live', {
@@ -974,16 +974,16 @@ function _renderSharedBeanBody(hub) {
     const impBtn = element('button', 'primary sb-import-btn');
     impBtn.type = 'button';
     if (inPersonalOwned) {
-      impBtn.textContent = '一键收进我的吧台';
+      impBtn.textContent = '收进豆库';
       impBtn.addEventListener('click', () => { impBtn.disabled = true; importSharedBeanToCurrentSpace(_sbCurrentCode).finally(() => { impBtn.disabled = false; }); });
     } else if (mySp && mySp.slug) {
-      impBtn.textContent = `收进「${mySp.title}」`;
+      impBtn.textContent = '收进吧台';
       impBtn.addEventListener('click', () => {
         const base = location.pathname.includes('/s/') ? '../' : './s/';
         location.href = `${base}${encodeURIComponent(mySp.slug)}/?import_bean=${encodeURIComponent(_sbCurrentCode)}`;
       });
     } else {
-      impBtn.textContent = '开我的吧台并收进这支豆';
+      impBtn.textContent = '开吧台收豆';
       impBtn.addEventListener('click', () => {
         window.__pendingImportBeanCode = _sbCurrentCode;
         closeSharedBeanSheet();
@@ -992,12 +992,12 @@ function _renderSharedBeanBody(hub) {
     }
     actRow.append(impBtn);
   } else {
-    actRow.append(element('span', 'sb-owned-pill', '已在当前吧台豆库'));
+    actRow.append(element('span', 'sb-owned-pill', '已收豆库'));
   }
 
   if (b.recipe && typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
     const base = _parseRecipeMetrics(b.recipe);
-    const goTimer = element('button', 'quiet-btn copy-btn', '按推荐配方计时');
+    const goTimer = element('button', 'quiet-btn copy-btn', '去计时');
     goTimer.type = 'button';
     goTimer.addEventListener('click', () => {
       closeSharedBeanSheet();
@@ -1016,17 +1016,17 @@ function _renderSharedBeanBody(hub) {
   if (hub.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
     const sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
       compact: true,
-      title: `全群同豆五维雷达（${hub.sensory_summary.count} 次品鉴）`,
+      title: '同豆五维',
     });
     if (sBlock) frag.append(sBlock);
   }
 
   // Multi-bar brew parameter comparison list
   const recSec = element('div', 'sb-recipes-sec');
-  recSec.append(element('h4', 'sb-sec-title', `跨吧台实测配方对照（${(hub.recipes || []).length} 杯）`));
+  recSec.append(element('h4', 'sb-sec-title', `实测配方（${(hub.recipes || []).length}）`));
   const recs = Array.isArray(hub.recipes) ? hub.recipes : [];
   if (!recs.length) {
-    recSec.append(element('p', 'muted-sm', '还没有实测冲煮记录，收进你的吧台冲出第一杯即可参与对比。'));
+    recSec.append(element('p', 'muted-sm', '暂无实测记录，收进豆库开冲第一杯。'));
   } else {
     const list = element('div', 'sb-recipe-list');
     for (const r of recs) {
@@ -1061,7 +1061,7 @@ function _renderSharedBeanBody(hub) {
 
       const foot = element('div', 'sb-rec-foot');
       if (typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
-        const useBtn = element('button', 'quiet-btn copy-btn', '带入参数计时');
+        const useBtn = element('button', 'quiet-btn copy-btn', '用这组冲');
         useBtn.type = 'button';
         useBtn.addEventListener('click', () => {
           closeSharedBeanSheet();
@@ -1098,7 +1098,7 @@ async function openSharedBeanSheet({sharedCode = '', beanId = null, title = ''} 
   _sbCurrentTitle = title || '';
   if ($('sb-sheet-title')) $('sb-sheet-title').textContent = title ? `同豆共饮 · ${title}` : '同豆共饮';
   if ($('sb-copy-link-btn')) $('sb-copy-link-btn').hidden = true;
-  body.replaceChildren(element('div', 'ai-pending', '正在汇总跨吧台同豆记录...'));
+  body.replaceChildren(element('div', 'ai-pending', '加载中...'));
   bd.hidden = false;
   bd.setAttribute('aria-hidden', 'false');
   if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_open', sharedCode || `bean:${beanId || 0}`);
@@ -1263,10 +1263,10 @@ function applyGuestProfile(prof) {
     try { localStorage.setItem(AUTHOR_KEY, guestInfo.name); } catch {}
   }
   const lbl = $('guest-label'), btn = $('guest-btn');
-  if (lbl) lbl.textContent = guestName;
+  if (lbl) lbl.textContent = guestInfo.custom ? guestName : '起昵称';
   if (btn) {
     btn.classList.toggle('named', Boolean(guestInfo.custom));
-    btn.title = guestInfo.custom ? `当前昵称：${guestName}（点此修改）` : '点此设置我的昵称';
+    btn.title = guestInfo.custom ? `当前昵称：${guestName}` : '填昵称认领自己的记录';
   }
 }
 

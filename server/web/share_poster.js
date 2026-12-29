@@ -1172,7 +1172,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
     imgEl.hidden = false;
     if (loadingEl) loadingEl.hidden = true;
     sendBtn.disabled = false;
-    sendBtn.textContent = '分享图卡';
+    sendBtn.textContent = '分享';
     if (saveBtn) saveBtn.disabled = false;
   };
 

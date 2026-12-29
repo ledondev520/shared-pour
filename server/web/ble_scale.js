@@ -668,7 +668,7 @@ function renderBleUI() {
   if ($('ble-connect-btn')) {
     $('ble-connect-btn').hidden = bleState.connected;
     $('ble-connect-btn').disabled = bleState.connecting;
-    $('ble-connect-btn').textContent = bleState.connecting ? '扫描中...' : '配对蓝牙秤（BOOKOO / 泰摩）';
+    $('ble-connect-btn').textContent = bleState.connecting ? '扫描中...' : '连蓝牙秤';
   }
   if ($('ble-disconnect-btn')) $('ble-disconnect-btn').hidden = !bleState.connected;
   if ($('ble-tare-btn')) $('ble-tare-btn').hidden = !bleState.connected;
@@ -687,14 +687,14 @@ function renderBleUI() {
   const hasSaveable = pts.length >= 2 && pts[pts.length - 1][0] >= 15000 && pts[pts.length - 1][1] >= 3000;
   if ($('ble-rec-btn')) {
     $('ble-rec-btn').hidden = !bleState.connected || bleState.recording;
-    $('ble-rec-btn').textContent = bleState.rawPoints.length > 1 ? '重新录制' : '手动开始录制';
+    $('ble-rec-btn').textContent = bleState.rawPoints.length > 1 ? '重录' : '开始录制';
   }
   if ($('ble-stop-btn')) $('ble-stop-btn').hidden = !bleState.recording;
   if ($('ble-save-btn')) {
     $('ble-save-btn').hidden = !hasSaveable || bleState.recording;
     $('ble-save-btn').disabled = bleState.saving;
     const last = pts[pts.length - 1];
-    if (last) $('ble-save-btn').textContent = bleState.saving ? '正在保存...' : `保存这杯 (${(last[1] / 100).toFixed(1)}g · ${duration(last[0])})`;
+    if (last) $('ble-save-btn').textContent = bleState.saving ? '保存中...' : `保存 · ${(last[1] / 100).toFixed(0)}g`;
   }
 
   const conn = $('connection');

@@ -663,12 +663,16 @@ def list_brews(db, space_id: int = 0):
     return out
 
 
-def get_guest_profile(db, client_id: str, ip_name: str, space_id: int = 0) -> dict:
+def get_guest_profile(db, client_id: str, ip_name: str, space_id: int = 0, user_id: int = 0) -> dict:
     nick = ''
     if client_id:
         row = db.execute('SELECT nickname FROM guests WHERE client_id=?', (client_id,)).fetchone()
         if row:
             nick = (row['nickname'] or '').strip()
+    if not nick and user_id and int(user_id) > 0:
+        urow = db.execute('SELECT nickname FROM users WHERE id=?', (int(user_id),)).fetchone()
+        if urow:
+            nick = (urow['nickname'] or '').strip()
     legacy_rows = db.execute(
         """SELECT c.author, count(*) AS c FROM brew_comments c JOIN brews b ON b.id=c.brew_id
            WHERE b.space_id=? AND c.client_id='' AND c.author != ''
@@ -753,7 +757,7 @@ def save_guest_profile(db, client_id: str, nickname: str, ip_name: str,
     return prof
 
 
-def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> dict:
+def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None, user_id: int = 0) -> dict:
     st = r['ai_reply_status'] or 'idle'
     if st == 'pending' and now - int(r['ai_reply_ms'] or r['created_ms'] or 0) > 120_000:
         st = 'error'
@@ -767,6 +771,7 @@ def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> 
     reply_ms = int(r['ai_reply_ms'] or 0)
     ttag = r['taste_tag'] or ''
     rcid = r['client_id'] or ''
+    ruid = int(r['user_id'] or 0) if 'user_id' in r.keys() else 0
     cid_int = int(r['id'])
     img_v = cache_media.DEFAULT_MEDIA_CACHE.file_version(media_dir / f"comment-{cid_int}.{img_ext}") if (media_dir and img_ext) else ''
     guide_v = cache_media.DEFAULT_MEDIA_CACHE.file_version(media_dir / f"comment-{cid_int}-guide.{guide_ext}") if (media_dir and guide_ext) else ''
@@ -776,7 +781,7 @@ def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> 
         'id': r['id'], 'parent_id': r['parent_id'], 'author': r['author'], 'content': r['content'],
         'created_ms': r['created_ms'], 'ai_reply': r['ai_reply'] or '',
         'ai_reply_status': st, 'ai_reply_ms': reply_ms,
-        'is_mine': bool(client_id and rcid and rcid == client_id),
+        'is_mine': bool((client_id and rcid and rcid == client_id) or (user_id and ruid and ruid == int(user_id))),
         'taste_tag': ttag, 'taste_label': decisions.TASTE_LABELS.get(ttag, ''),
         'grind_eval': (r['grind_eval'] or '') if 'grind_eval' in r.keys() else '',
         'sensory': sensory.parse_sensory(r['sensory_json']) if 'sensory_json' in r.keys() else None,
@@ -790,19 +795,19 @@ def _format_comment_row(r, now: int, client_id: str, media_dir: Path | None) -> 
     }
 
 
-def list_comments(db, brew_id, client_id: str = '', db_path: str | None = None):
+def list_comments(db, brew_id, client_id: str = '', db_path: str | None = None, user_id: int = 0):
     now = time.time_ns() // 1_000_000
     media_dir = (Path(db_path).parent / 'comments') if db_path else None
     rows = db.execute(
-        'SELECT id, parent_id, author, client_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
+        'SELECT id, parent_id, author, client_id, user_id, content, created_ms, ai_reply, ai_reply_status, ai_reply_ms, '
         'image_ext, guide_ext, guide_status, guide_caption, guide_error, taste_tag, grind_eval, sensory_json '
         'FROM brew_comments WHERE brew_id=? ORDER BY id ASC',
         (brew_id,),
     )
-    return [_format_comment_row(r, now, client_id, media_dir) for r in rows]
+    return [_format_comment_row(r, now, client_id, media_dir, user_id=user_id) for r in rows]
 
 
-def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_id: int = 0):
+def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_id: int = 0, user_id: int = 0):
     if not isinstance(payload, dict):
         raise ValueError('invalid comment')
     if not db.execute('SELECT 1 FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone():
@@ -835,8 +840,8 @@ def add_comment(db, brew_id, payload, db_path=None, client_id: str = '', space_i
     cid = (client_id or '').strip()
     with db:
         cur = db.execute(
-            'INSERT INTO brew_comments(brew_id, parent_id, author, client_id, content, created_ms, image_ext, sensory_json) VALUES (?,?,?,?,?,?,?,?)',
-            (brew_id, parent_id, author, cid, content, now, ext, sens_json),
+            'INSERT INTO brew_comments(brew_id, parent_id, author, client_id, user_id, content, created_ms, image_ext, sensory_json) VALUES (?,?,?,?,?,?,?,?,?)',
+            (brew_id, parent_id, author, cid, int(user_id or 0), content, now, ext, sens_json),
         )
         comment_id = cur.lastrowid
     if raw_img and db_path:
@@ -928,11 +933,11 @@ def _load_brew_points(db, brew_id: int, b: dict, compact: bool, points_cache=Non
 def brew_detail(db, brew_id, compact=False, client_id: str = '', *,
                 no_bean_card: bool = False, db_path: str | None = None,
                 bean_map: dict | None = None, brew_row=None, points_cache=None,
-                share_card=_UNSET, space_id: int = 0):
+                share_card=_UNSET, space_id: int = 0, user_id: int = 0):
     row = brew_row if brew_row is not None else db.execute('SELECT * FROM brews WHERE id=? AND space_id=?', (brew_id, int(space_id))).fetchone()
     if not row or int(row['space_id'] if 'space_id' in row.keys() else 0) != int(space_id):
         raise LookupError('brew not found')
-    comments = list_comments(db, brew_id, client_id=client_id, db_path=db_path)
+    comments = list_comments(db, brew_id, client_id=client_id, db_path=db_path, user_id=user_id)
     review = ai_review.read_review(db, brew_id)
     sc = ai_review.read_kv(db, f'share_card:{brew_id}') if share_card is _UNSET else share_card
     mjson = row['manual_points_json'] if 'manual_points_json' in row.keys() else ''
