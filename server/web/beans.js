@@ -433,6 +433,10 @@ function openBeanSheet(bean, field) {
   const modeLabel = isMeta ? '编辑信息' : (isDate ? '烘焙日期' : '库存调整');
   $('weight-sheet-title').textContent = `${bean.name || '豆子'} · ${modeLabel}`;
   $('weight-save-btn').textContent = '保存';
+  const delBtn = $('bean-delete-btn');
+  const canDelete = !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())
+    && !(typeof isOwnerLocked === 'function' && isOwnerLocked());
+  if (delBtn) delBtn.hidden = !canDelete;
   if (isMeta) {
     for (const [key, inpId] of BEAN_META_INPUTS) {
       const el = $(inpId);
@@ -511,6 +515,74 @@ $('weight-form').addEventListener('submit', async ev => {
     toast(err.message);
   } finally {
     $('weight-save-btn').disabled = false;
+    endMutation();
+  }
+});
+$('bean-delete-btn')?.addEventListener('click', async () => {
+  if (!editingBean || $('bean-delete-btn').disabled) return;
+  if ((typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())
+      || (typeof isOwnerLocked === 'function' && isOwnerLocked())) return;
+  const edit = editingBean;
+  const target = beanList.find(x => x.id === edit.id);
+  const beanName = target?.name || `豆子 #${edit.id}`;
+  if (!confirm(`确定删除「${beanName}」吗？历史冲煮记录会保留豆名，但豆卡与图片无法恢复。`)) return;
+  const delBtn = $('bean-delete-btn');
+  const saveBtn = $('weight-save-btn');
+  delBtn.disabled = true;
+  if (saveBtn) saveBtn.disabled = true;
+  beginMutation();
+  try {
+    const res = await api(`/api/beans/${edit.id}/delete`, {});
+    if (res && res._versions) applyReturnedVersions(res._versions);
+    beanRecipeDoseMap.delete(edit.id);
+    beanList = beanList.filter(x => x.id !== edit.id);
+    const nextActive = res?.active_bean || null;
+    for (const x of beanList) x.active = Boolean(nextActive && x.id === nextActive.id);
+    if (nextActive) {
+      const idx = beanList.findIndex(x => x.id === nextActive.id);
+      if (idx >= 0) beanList[idx] = {...beanList[idx], ...nextActive};
+    }
+    if (lastStatus) {
+      lastStatus.active_bean = nextActive;
+      if (lastStatus.stats) lastStatus.stats.beans = beanList.length;
+    }
+    if ($('bean-count')) $('bean-count').textContent = String(beanList.length);
+    if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(nextActive);
+    if (typeof brews !== 'undefined' && Array.isArray(brews)) {
+      for (const br of brews) {
+        if (br.bean_id === edit.id) {
+          if (!br.bean) br.bean = beanName;
+          br.bean_id = null;
+        }
+      }
+    }
+    if (typeof current !== 'undefined' && current && current.bean_id === edit.id) {
+      if (!current.bean) current.bean = beanName;
+      current.bean_id = null;
+      current.bean_card = null;
+    }
+    if (typeof detailCache !== 'undefined' && detailCache) {
+      for (const [bid, det] of detailCache.entries()) {
+        if (det && det.bean_id === edit.id) {
+          if (!det.bean) det.bean = beanName;
+          det.bean_id = null;
+          det.bean_card = null;
+          detailCache.set(bid, det);
+        }
+      }
+    }
+    markBeansDirty();
+    renderBeans(true);
+    if (!dirty && current) renderBeanSelect(current.bean_id, current.bean);
+    else if (!dirty) renderBeanSelect(null, '');
+    persistCurrentSnapshot();
+    if (editingBean === edit) closeBeanSheet();
+    toast(`已删除「${beanName}」`);
+  } catch (err) {
+    toast(err.message || '删除失败');
+  } finally {
+    delBtn.disabled = false;
+    if (saveBtn) saveBtn.disabled = false;
     endMutation();
   }
 });
