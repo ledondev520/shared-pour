@@ -338,8 +338,12 @@ $('bean-select').addEventListener('change', () => onQuickParamChanged('bean'));
 
 function renderActiveBeanPills(ab) {
   const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
-  const mobileLabel = ab ? `在喝 · ${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡';
-  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩 ${ab.remaining_g}g` : ''}` : '拍豆卡';
+  const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
+  const emptyText = readOnly ? '暂无豆子' : '拍豆卡';
+  const mobileLabel = ab ? `在喝 · ${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : emptyText;
+  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩 ${ab.remaining_g}g` : ''}` : emptyText;
+  const mobBar = $('active-bean-bar');
+  if (mobBar) mobBar.classList.toggle('empty-bean', !ab);
   $('active-bean-label').textContent = mobileLabel;
   const deskBar = $('desk-bean-bar');
   deskBar.hidden = false;

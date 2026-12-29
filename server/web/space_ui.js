@@ -99,8 +99,8 @@ function applySpaceStatus(status) {
       spaceLbl.textContent = '吧台管理';
       spaceBtn.title = '吧台管理';
     } else {
-      spaceLbl.textContent = '解锁吧主';
-      spaceBtn.title = '解锁吧主';
+      spaceLbl.textContent = mine ? '我的吧台' : '开吧台';
+      spaceBtn.title = mine ? '我的吧台' : '开吧台';
     }
   }
 
@@ -279,9 +279,9 @@ function closeSpaceManageSheet() {
 
 function _handleSpaceButtonClick() {
   const isPersonal = Boolean(currentSpace && !currentSpace.is_main);
-  if (!isPersonal) {
+  if (!isPersonal || !currentSpace.is_owner) {
     if (myOwnedSpace && myOwnedSpace.slug) {
-      location.href = `./s/${myOwnedSpace.slug}/`;
+      location.href = isPersonal ? `../${myOwnedSpace.slug}/` : `./s/${myOwnedSpace.slug}/`;
     } else {
       openSpaceClaimSheet();
     }

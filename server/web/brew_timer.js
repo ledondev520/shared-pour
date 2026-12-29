@@ -11,6 +11,7 @@ const POUR_PRESETS = [
 
 let timerMode = 'live';
 let timerRunning = false;
+let timerFinishing = false;
 let timerStartAt = 0;
 let timerElapsedMs = 0;
 let timerRaf = 0;
@@ -23,6 +24,61 @@ let tmCurveDrag = null;
 let mobileLiveCurveOpen = false;
 let lastCurvePaintMs = 0;
 let timerCustomTimeline = null;
+let timerWakeLock = null;
+const TIMER_SESSION_KEY = 'coffee_live_timer_v1:' + (typeof _SPACE_SCOPE !== 'undefined' ? _SPACE_SCOPE : '/');
+
+async function _acquireTimerWakeLock() {
+  if (timerWakeLock || !navigator.wakeLock?.request) return;
+  try {
+    timerWakeLock = await navigator.wakeLock.request('screen');
+    timerWakeLock.addEventListener?.('release', () => { timerWakeLock = null; });
+  } catch {}
+}
+
+function _releaseTimerWakeLock() {
+  if (!timerWakeLock) return;
+  try { timerWakeLock.release?.(); } catch {}
+  timerWakeLock = null;
+}
+
+function _saveTimerSession() {
+  try {
+    const active = timerRunning || timerElapsedMs > 0 || timerStages.length > 0 || timerFinishing;
+    if (!active) { sessionStorage.removeItem(TIMER_SESSION_KEY); return; }
+    sessionStorage.setItem(TIMER_SESSION_KEY, JSON.stringify({
+      running: timerRunning,
+      finishing: timerFinishing,
+      startAt: timerStartAt,
+      elapsedMs: timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs,
+      stages: timerStages,
+      savedAt: Date.now(),
+    }));
+  } catch {}
+}
+
+function _restoreTimerSession() {
+  try {
+    const raw = sessionStorage.getItem(TIMER_SESSION_KEY);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    if (!s || Date.now() - Number(s.savedAt || 0) > 20 * 60 * 1000) {
+      sessionStorage.removeItem(TIMER_SESSION_KEY);
+      return false;
+    }
+    timerStages = Array.isArray(s.stages) ? s.stages : [];
+    timerFinishing = Boolean(s.finishing);
+    if (s.running && s.startAt > 0) {
+      timerStartAt = Number(s.startAt);
+      timerElapsedMs = Math.max(0, Date.now() - timerStartAt);
+      timerRunning = !timerFinishing;
+      if (timerRunning) _acquireTimerWakeLock();
+    } else {
+      timerRunning = false;
+      timerElapsedMs = Math.max(0, Number(s.elapsedMs) || 0);
+    }
+    return timerRunning || timerElapsedMs > 0 || timerFinishing;
+  } catch { return false; }
+}
 
 function _fmtClock(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -35,6 +91,10 @@ function _selectedTimerBean() {
 }
 
 function _targetTotalWater() {
+  const customW = Number($('tm-target-water')?.value || 0);
+  if (Number.isFinite(customW) && customW >= 30 && customW <= 2000) {
+    return Math.round(customW);
+  }
   if (Array.isArray(timerCustomTimeline) && timerCustomTimeline.length) {
     const lastG = Math.round(Number(timerCustomTimeline[timerCustomTimeline.length - 1].target_g) || 0);
     if (lastG >= 50) return lastG;
@@ -240,6 +300,10 @@ function _syncBeanDefaultsToTimer(forceOverride) {
   if ($('tm-temp') && (forceOverride || !$('tm-temp').value)) {
     const tm = String(rec?.temp_c || '').match(/(\d+(?:\.\d+)?)/);
     $('tm-temp').value = tm ? tm[1] : '92';
+  }
+  if ($('tm-target-water') && forceOverride) {
+    $('tm-target-water').value = '';
+    $('tm-target-water').placeholder = String(_targetTotalWater());
   }
   if ($('qk-water') && (forceOverride || !$('qk-water').value)) {
     $('qk-water').value = String(_targetTotalWater());
@@ -605,10 +669,10 @@ function _renderStageChips() {
   const nextSuggest = _suggestNextStageWater();
   if ($('tm-stage-suggest')) $('tm-stage-suggest').textContent = `建议 ${nextSuggest}g`;
   if (!timerStages.length) {
-    const firstLbl = marks.length >= 2 ? `1段闷蒸 · 建议 ${nextSuggest}g` : `第1段 · 建议 ${nextSuggest}g`;
-    list.append(element('span', 'tm-stage-hint-pill', firstLbl), element('span', 'tm-stage-hint-pill', `目标总水 ${total}g`));
+    list.hidden = true;
     return;
   }
+  list.hidden = false;
   const frag = document.createDocumentFragment();
   timerStages.forEach((st, idx) => {
     const chip = element('div', 'tm-stage-chip' + (timerMode === 'live' && selectedCurveIdx === idx ? ' selected' : ''));
@@ -633,6 +697,7 @@ function _renderStageChips() {
       timerStages.splice(idx, 1);
       if (selectedCurveIdx === idx) selectedCurveIdx = -1;
       if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
+      _saveTimerSession();
       _renderStageChips();
       _renderTimerGuide();
       _paintTimerRing();
@@ -642,7 +707,7 @@ function _renderStageChips() {
     frag.append(chip);
   });
   if (timerStages[timerStages.length - 1].target_g < total) {
-    frag.append(element('span', 'tm-stage-hint-pill', `${timerStages.length + 1}段目标 ${nextSuggest}g`));
+    frag.append(element('span', 'tm-stage-hint-pill', `下段参考 ${nextSuggest}g`));
   }
   list.append(frag);
 }
@@ -659,16 +724,19 @@ function _paintTimerRing() {
   }
   if ($('tm-clock')) $('tm-clock').textContent = _fmtClock(nowMs);
   const lastG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
-  if ($('tm-water-now')) $('tm-water-now').textContent = `${lastG} g`;
+  const displayG = timerFinishing ? Number($('tm-fin-water')?.value || _targetTotalWater()) : (lastG > 0 ? lastG : _targetTotalWater());
+  if ($('tm-water-now')) {
+    $('tm-water-now').textContent = lastG > 0 || timerFinishing ? `${displayG} g` : `目标 ${displayG} g`;
+  }
   if ($('tm-phase-label')) {
-    if (!timerRunning && nowMs === 0) $('tm-phase-label').textContent = `目标 ${_fmtClock(targetS * 1000)} · ${_targetTotalWater()}g`;
-    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '闷蒸 / 第 1 段' : `已记 ${timerStages.length} 段 · 继续注水`;
-    else $('tm-phase-label').textContent = '已暂停';
+    if (timerFinishing) $('tm-phase-label').textContent = '核对后保存';
+    else if (!timerRunning && nowMs === 0) $('tm-phase-label').textContent = `参考 ${_fmtClock(targetS * 1000)} · 冲完直接收杯`;
+    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '计时中 · 冲完点收杯' : `已记 ${timerStages.length} 段 · 点圆环可暂停`;
+    else $('tm-phase-label').textContent = '已暂停 · 点圆环继续';
   }
   const addBtn = $('tm-stage-btn');
   if (addBtn) {
-    const val = Number($('tm-stage-g')?.value || 0);
-    addBtn.textContent = val > 0 ? `记这一段 (${val}g)` : '记这一段';
+    addBtn.textContent = timerStages.length ? `记分段(${timerStages.length})` : '记分段';
   }
 }
 
@@ -685,14 +753,18 @@ function _tickTimer() {
 
 function _syncTimerControls() {
   const started = timerRunning || timerElapsedMs > 0;
+  if ($('tm-finish-card')) $('tm-finish-card').hidden = !timerFinishing;
+  if ($('tm-stage-ctrl')) $('tm-stage-ctrl').hidden = true;
   if ($('tm-start-btn')) {
-    $('tm-start-btn').hidden = timerRunning;
+    $('tm-start-btn').hidden = timerRunning || timerFinishing;
     $('tm-start-btn').textContent = timerElapsedMs > 0 ? '继续计时' : '开始计时';
   }
-  if ($('tm-stage-btn')) $('tm-stage-btn').hidden = !timerRunning;
-  if ($('tm-finish-btn')) $('tm-finish-btn').hidden = !started;
-  if ($('tm-reset-btn')) $('tm-reset-btn').hidden = !started;
-  if ($('tm-stage-ctrl')) $('tm-stage-ctrl').classList.toggle('active', started);
+  if ($('tm-pause-btn')) $('tm-pause-btn').hidden = !timerRunning || timerFinishing;
+  if ($('tm-stage-btn')) $('tm-stage-btn').hidden = !timerRunning || timerFinishing;
+  if ($('tm-finish-btn')) $('tm-finish-btn').hidden = !started || timerFinishing;
+  if ($('tm-save-btn')) $('tm-save-btn').hidden = !timerFinishing;
+  if ($('tm-resume-btn')) $('tm-resume-btn').hidden = !timerFinishing;
+  if ($('tm-reset-btn')) $('tm-reset-btn').hidden = !started && !timerFinishing;
 }
 
 function _setMobileLiveCurve(open) {
@@ -708,11 +780,14 @@ function _setMobileLiveCurve(open) {
 
 function _resetTimerState() {
   timerRunning = false;
+  timerFinishing = false;
   timerStartAt = 0;
   timerElapsedMs = 0;
   timerStages = [];
   selectedCurveIdx = -1;
   cancelAnimationFrame(timerRaf);
+  _releaseTimerWakeLock();
+  _saveTimerSession();
   if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
   if ($('tm-notes')) $('tm-notes').value = '';
   _updateTimerParamSummary();
@@ -779,8 +854,17 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   _reseedQuickStages();
   _syncQuickBeanInputVisibility();
   setTimerMode(initialMode);
-  if (!timerRunning && timerElapsedMs === 0) _resetTimerState();
-  else {
+  if (!timerRunning && timerElapsedMs === 0 && !timerFinishing) {
+    const restored = _restoreTimerSession();
+    if (!restored) _resetTimerState();
+    else {
+      _syncTimerControls();
+      _renderStageChips();
+      _paintTimerRing();
+      _renderTimerCurve();
+      if (timerRunning) _tickTimer();
+    }
+  } else {
     _syncTimerControls();
     _renderStageChips();
     _paintTimerRing();
@@ -796,7 +880,8 @@ function closeBrewTimerSheet(force = false) {
   const bd = $('timer-sheet-backdrop');
   if (!bd || bd.hidden) return;
   if (timerRunning && !force && !confirm('正在计时中，确定先关闭并重置本次计时？')) return;
-  if (timerRunning) _resetTimerState();
+  if (timerRunning || force) _resetTimerState();
+  else _releaseTimerWakeLock();
   bd.querySelector('.sheet')?.classList.remove('sheet-expanded');
   bd.hidden = true;
   bd.setAttribute('aria-hidden', 'true');
@@ -880,60 +965,94 @@ async function _submitManualBrew(payload, btn) {
   }
 }
 
+function _startOrResumeTimer() {
+  timerFinishing = false;
+  timerStartAt = Date.now() - timerElapsedMs;
+  timerRunning = true;
+  _acquireTimerWakeLock();
+  _saveTimerSession();
+  _syncTimerControls();
+  _paintTimerRing();
+  _tickTimer();
+}
+
+function _pauseTimer() {
+  if (!timerRunning) return;
+  timerElapsedMs = Math.max(0, Date.now() - timerStartAt);
+  timerRunning = false;
+  cancelAnimationFrame(timerRaf);
+  _releaseTimerWakeLock();
+  _saveTimerSession();
+  _syncTimerControls();
+  _paintTimerRing();
+}
+
 function _recordTimerStage() {
   const nowS = Math.max(3, Math.round((timerRunning ? (Date.now() - timerStartAt) : timerElapsedMs) / 100) / 10);
-  const gVal = Number($('tm-stage-g')?.value || 0);
-  if (!Number.isFinite(gVal) || gVal < 5 || gVal > 2000) {
-    toast('请填写合理的累计水量（克）');
-    return;
-  }
+  const gVal = _suggestNextStageWater();
   const prev = timerStages[timerStages.length - 1];
-  if (prev && gVal <= prev.target_g) {
-    toast(`累计水量需大于上一段（${prev.target_g}g）`);
-    return;
-  }
+  const nextG = prev && gVal <= prev.target_g ? prev.target_g + 20 : gVal;
   const startS = prev ? Math.min(nowS - 2, Math.max(prev.end_s + 2, prev.end_s + (nowS - prev.end_s) * 0.35)) : 0;
   timerStages.push({
     start_s: Math.max(0, Math.round(startS * 10) / 10),
     end_s: Math.max(startS + 2, nowS),
-    target_g: Math.round(gVal * 10) / 10,
+    target_g: Math.round(nextG * 10) / 10,
   });
   if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
+  _saveTimerSession();
   _renderStageChips();
   _renderTimerGuide();
   _paintTimerRing();
   _renderTimerCurve();
-  toast(`已记第 ${timerStages.length} 段 · ${gVal}g`);
+  toast(`已记第 ${timerStages.length} 段 · ${nextG}g`);
+}
+
+function _enterFinishConfirm() {
+  const elapsedMs = timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs;
+  timerRunning = false;
+  timerElapsedMs = elapsedMs;
+  timerFinishing = true;
+  cancelAnimationFrame(timerRaf);
+  _releaseTimerWakeLock();
+
+  const rawDurS = Math.round(elapsedMs / 1000);
+  const targetW = _targetTotalWater();
+  const lastStageG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
+  const defaultW = (lastStageG >= Math.round(targetW * 0.55) && lastStageG >= 30) ? Math.round(lastStageG) : targetW;
+  const useDurS = rawDurS >= 15 ? Math.min(900, rawDurS) : _targetDurationSec();
+  if ($('tm-fin-water')) $('tm-fin-water').value = String(defaultW);
+  if ($('tm-fin-min')) $('tm-fin-min').value = String(Math.floor(useDurS / 60));
+  if ($('tm-fin-sec')) $('tm-fin-sec').value = String(useDurS % 60);
+  if ($('tm-fin-hint')) {
+    $('tm-fin-hint').textContent = rawDurS < 15
+      ? '不足 15 秒，已按参考时长预填可改'
+      : (timerStages.length ? `已含 ${timerStages.length} 段节点` : '自动生成平滑曲线');
+  }
+  _saveTimerSession();
+  _syncTimerControls();
+  _paintTimerRing();
+  _renderTimerCurve();
 }
 
 async function _finishLiveTimer() {
-  const elapsedMs = timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs;
-  const rawDurS = Math.round(elapsedMs / 100) / 10;
-  if (rawDurS < 15) {
-    toast('计时需满 15 秒后再收杯');
-    return;
-  }
-  timerRunning = false;
-  timerElapsedMs = elapsedMs;
-  cancelAnimationFrame(timerRaf);
-  _syncTimerControls();
-  const lastStageG = timerStages.length ? timerStages[timerStages.length - 1].target_g : 0;
-  const inputG = Number($('tm-stage-g')?.value || 0);
-  const finalG = lastStageG >= 30 ? lastStageG : (inputG >= 30 ? inputG : _targetTotalWater());
+  const mins = Number($('tm-fin-min')?.value || 0);
+  const secs = Number($('tm-fin-sec')?.value || 0);
+  const durS = Math.round((mins * 60 + secs) * 10) / 10;
+  const finalG = Number($('tm-fin-water')?.value || 0);
   const notes = ($('tm-notes')?.value || '').trim();
-  const durS = Math.min(900, rawDurS);
-  const stagesToSend = rawDurS > 900 && timerStages.length
-    ? timerStages.map(s => ({
-        start_s: Math.round(s.start_s * (900 / rawDurS) * 10) / 10,
-        end_s: Math.min(900, Math.round(s.end_s * (900 / rawDurS) * 10) / 10),
-        target_g: s.target_g,
-      }))
-    : timerStages;
-  if (rawDurS > 900) toast('已超过 15 分钟上限，按 15:00 保存');
+  const stagesToSend = timerStages.length
+    ? timerStages.filter(s => s.end_s < durS && s.target_g <= finalG + 5)
+    : [];
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
-  if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
+  const check = _validateBrewParams({durationS: durS, finalG, doseG, tempC});
+  if (!check.ok) {
+    if (check.field === 'qk-min') check.field = 'tm-fin-min';
+    if (check.field === 'qk-water') check.field = 'tm-fin-water';
+    _handleBrewParamInvalid(check);
+    return;
+  }
   await _submitManualBrew({
     source: 'web_timer',
     duration_s: durS,
@@ -943,7 +1062,7 @@ async function _finishLiveTimer() {
     bean_id: beanId,
     stages: stagesToSend,
     notes,
-  }, $('tm-finish-btn'));
+  }, $('tm-save-btn'));
 }
 
 function _syncQuickBeanInputVisibility() {
@@ -1017,8 +1136,23 @@ function initBrewTimerUI() {
     _reseedQuickStages();
   });
   $('tm-temp')?.addEventListener('input', _updateTimerParamSummary);
+  $('tm-target-water')?.addEventListener('input', () => {
+    _paintTimerRing();
+    _renderTimerCurve();
+  });
   $('tm-notes')?.addEventListener('input', _updateTimerParamSummary);
   $('tm-stage-g')?.addEventListener('input', () => _paintTimerRing());
+  $('tm-fin-water')?.addEventListener('input', () => _paintTimerRing());
+  document.querySelectorAll('.tm-fin-step').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const inp = $('tm-fin-water');
+      if (!inp) return;
+      const delta = Number(btn.dataset.delta || 0);
+      const next = Math.max(30, Math.min(2000, Math.round(Number(inp.value || _targetTotalWater()) + delta)));
+      inp.value = String(next);
+      _paintTimerRing();
+    });
+  });
   for (const qid of ['qk-water', 'qk-min', 'qk-sec']) {
     $(qid)?.addEventListener('input', _reseedQuickStages);
   }
@@ -1032,29 +1166,46 @@ function initBrewTimerUI() {
       _paintTimerRing();
     });
   });
-  $('tm-start-btn')?.addEventListener('click', () => {
-    timerStartAt = Date.now() - timerElapsedMs;
-    timerRunning = true;
-    _syncTimerControls();
-    _tickTimer();
+  $('tm-start-btn')?.addEventListener('click', _startOrResumeTimer);
+  $('tm-pause-btn')?.addEventListener('click', _pauseTimer);
+  $('tm-ring-hit')?.addEventListener('click', () => {
+    if (timerFinishing) return;
+    if (timerRunning) _pauseTimer();
+    else if (timerElapsedMs > 0) _startOrResumeTimer();
   });
   $('tm-stage-btn')?.addEventListener('click', _recordTimerStage);
-  $('tm-finish-btn')?.addEventListener('click', _finishLiveTimer);
+  $('tm-finish-btn')?.addEventListener('click', _enterFinishConfirm);
+  $('tm-save-btn')?.addEventListener('click', _finishLiveTimer);
+  $('tm-resume-btn')?.addEventListener('click', _startOrResumeTimer);
   $('tm-reset-btn')?.addEventListener('click', _resetTimerState);
+  $('ble-fallback-timer-btn')?.addEventListener('click', () => setTimerMode('live'));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && timerRunning) _acquireTimerWakeLock();
+  });
   _initCurvePointerEvents();
   _initSheetDragExpand();
 }
 
 function _initSheetDragExpand() {
   document.querySelectorAll('.sheet-backdrop .sheet').forEach(sheet => {
+    const backdrop = sheet.closest('.sheet-backdrop');
+    if (backdrop && backdrop.dataset.resetObs !== '1') {
+      backdrop.dataset.resetObs = '1';
+      const obs = new MutationObserver(() => {
+        if (backdrop.hidden) {
+          sheet.classList.remove('sheet-expanded', 'sheet-dragging');
+          sheet.style.transform = '';
+        }
+      });
+      obs.observe(backdrop, {attributes: true, attributeFilter: ['hidden']});
+    }
     const handle = sheet.querySelector('.sheet-handle');
     const head = sheet.querySelector('.sheet-head');
     const targets = [handle, head].filter(Boolean);
     if (!targets.length || sheet.dataset.dragWired === '1') return;
     sheet.dataset.dragWired = '1';
 
-    const backdrop = sheet.closest('.sheet-backdrop');
-    const closeBtn = sheet.querySelector('.sheet-close');
+    const closeBtn = sheet.querySelector('[aria-label="关闭"]') || sheet.querySelector('.sheet-close');
     let startY = 0, lastDy = 0, dragging = false, pointerId = null;
 
     const onDown = ev => {

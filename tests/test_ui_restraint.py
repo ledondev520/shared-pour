@@ -72,6 +72,14 @@ class UIRestraintTests(unittest.TestCase):
         self.assertNotIn('+15g', beans_js)
         self.assertNotIn('−15g', beans_js)
         self.assertTrue((WEB_DIR / "pinyin_slug.js").is_file())
+        # Share refresh button must not steal .sheet-close; BLE unavailable has timer fallback
+        self.assertIn('id="share-sheet-refresh" class="icon-btn sheet-act-btn"', html)
+        self.assertIn('id="ble-fallback-timer-btn"', html)
+        self.assertIn('id="tm-finish-card"', html)
+        css = (WEB_DIR / "style.css").read_text("utf-8")
+        self.assertIn("body.space-readonly #active-bean-bar.empty-bean", css)
+        timer_js = (WEB_DIR / "brew_timer.js").read_text("utf-8")
+        self.assertIn("MutationObserver", timer_js)
 
 
 if __name__ == "__main__":
