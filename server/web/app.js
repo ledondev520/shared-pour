@@ -35,27 +35,6 @@ const mobileMq = window.matchMedia('(max-width: 760px)');
 let lastDeskListSig = '', lastSheetListSig = '', lastCommentsSig = '';
 let lastDeskSelectedId = null, lastSheetSelectedId = null;
 let _resizeRaf = 0;
-const ONBOARD_DISMISSED_KEY = 'coffee_notebook_onboard_dismissed_v1';
-let onboardDismissed = (() => { try { return localStorage.getItem(ONBOARD_DISMISSED_KEY) === '1'; } catch { return false; } })();
-
-function dismissOnboardStrip() {
-  onboardDismissed = true;
-  try { localStorage.setItem(ONBOARD_DISMISSED_KEY, '1'); } catch {}
-  updateOnboardStrip();
-}
-
-function updateOnboardStrip() {
-  const wrap = $('onboard-strip-wrap');
-  if (!wrap) return;
-  const isEmpty = visibleBrews().length === 0;
-  const isReadOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
-  const isPersonal = Boolean(typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main);
-  const isHw = document.body.classList.contains('station-hardware');
-  wrap.hidden = onboardDismissed || view !== 'all' || isEmpty || isReadOnly || isPersonal || isHw;
-  const spBtn = $('onboard-space-btn'), spLbl = $('onboard-space-label');
-  if (spBtn) spBtn.hidden = isPersonal;
-  if (spLbl && typeof myOwnedSpace !== 'undefined') spLbl.textContent = myOwnedSpace ? '我的吧台' : '开吧台';
-}
 
 function showLogin() { abortActivePoll(); pause(); $('login').hidden = false; $('app').hidden = true; }
 
@@ -118,7 +97,7 @@ function buildRecordButton(b, isSheet) {
     right.append(nums);
     row.append(left, right);
     row.addEventListener('pointerdown', () => prefetchBrew(b.id), {passive: true});
-    row.addEventListener('click', () => { $('brew-sheet').hidden = true; selectBrew(b.id); });
+    row.addEventListener('click', () => { closeBrewSheet(); selectBrew(b.id); });
     return row;
   }
 
@@ -187,7 +166,7 @@ function renderList(forceSheet = false) {
   document.body.classList.toggle('is-empty-brews', isEmpty);
   if ($('record-column')) $('record-column').hidden = view !== 'all' || isEmpty;
   if (isEmpty) $('detail').hidden = true;
-  updateOnboardStrip();
+  if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
 
   const sig = computeListSig(filtered);
   const nextId = current?.id ?? null;
@@ -235,6 +214,13 @@ for (const id of ['toggle-practice', 'sheet-practice-toggle']) {
   $(id).addEventListener('click', () => { showPractice = !showPractice; renderList(!$('brew-sheet').hidden); });
 }
 
+function closeBrewSheet() {
+  const bd = $('brew-sheet');
+  if (!bd) return;
+  bd.querySelector('.sheet')?.classList.remove('sheet-expanded');
+  bd.hidden = true;
+}
+
 $('brew-picker-btn').addEventListener('click', () => {
   renderList(true);
   $('brew-sheet').hidden = false;
@@ -242,8 +228,8 @@ $('brew-picker-btn').addEventListener('click', () => {
   const uncached = visibleBrews().map(b => b.id).filter(id => id !== current?.id && !detailCache.has(id)).slice(0, 6);
   if (uncached.length) prefetchBrewsBatch(uncached, api, normalizeDetail, detailIsPending);
 });
-$('sheet-close').addEventListener('click', () => { $('brew-sheet').hidden = true; });
-$('brew-sheet').addEventListener('click', e => { if (e.target === $('brew-sheet')) $('brew-sheet').hidden = true; });
+$('sheet-close').addEventListener('click', closeBrewSheet);
+$('brew-sheet').addEventListener('click', e => { if (e.target === $('brew-sheet')) closeBrewSheet(); });
 
 function setView(next) {
   const changed = view !== next;
@@ -260,7 +246,6 @@ function setView(next) {
   if ($('latte-view')) $('latte-view').hidden = next !== 'latte';
   $('beans-view').hidden = next !== 'beans';
   if ($('record-column')) $('record-column').hidden = next !== 'all' || visibleBrews().length === 0;
-  updateOnboardStrip();
   if (changed) window.scrollTo(0, 0);
   if (next === 'beans') { pause(); renderBeans(); }
   else if (next === 'latte') { pause(); if (typeof renderLatteWall === 'function') renderLatteWall(); }
@@ -284,15 +269,11 @@ $('active-bean-bar').addEventListener('click', () => setView('beans'));
 $('desk-bean-bar').addEventListener('click', () => setView('beans'));
 if ($('empty-scan-btn')) {
   $('empty-scan-btn').addEventListener('click', () => {
-    setView('beans');
-    setTimeout(() => $('bean-scan-btn')?.focus(), 50);
+    if (typeof openBeanCardScanner === 'function') openBeanCardScanner('home_empty');
+    else $('bean-scan-btn')?.click();
   });
 }
 if ($('empty-latte-btn')) $('empty-latte-btn').addEventListener('click', () => setView('latte'));
-$('onboard-timer-btn')?.addEventListener('click', () => { if (typeof openBrewTimerSheet === 'function') openBrewTimerSheet('live'); });
-$('onboard-bean-btn')?.addEventListener('click', () => { setView('beans'); setTimeout(() => $('bean-scan-btn')?.focus(), 50); });
-$('onboard-space-btn')?.addEventListener('click', () => { if (typeof _handleSpaceButtonClick === 'function') _handleSpaceButtonClick(); });
-$('onboard-close-btn')?.addEventListener('click', dismissOnboardStrip);
 if ($('hero-tasting-btn')) {
   $('hero-tasting-btn').addEventListener('click', () => {
     if (typeof applyBrewRole === 'function') applyBrewRole('taster', true);
@@ -405,7 +386,6 @@ function renderStatus(data, staleOffsetMs = 0) {
   renderActiveBeanPills(data.active_bean);
   if (typeof applySpaceStatus === 'function') applySpaceStatus(data);
   if (typeof applyStationMode === 'function') applyStationMode(data);
-  updateOnboardStrip();
   pollDelayMs = (online || data.running_brew_id || data.pending_ai || detailIsPending(current)) ? 1200 : 25000;
 }
 

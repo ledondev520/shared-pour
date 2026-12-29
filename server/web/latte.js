@@ -633,6 +633,7 @@ function renderLatteWall(force = false) {
   if (!grid || !empty) return;
   if ($('latte-count')) $('latte-count').textContent = String(latteList.length);
   empty.hidden = latteList.length > 0;
+  if ($('latte-toolbar')) $('latte-toolbar').hidden = latteList.length === 0;
   if ($('latte-upload-btn')) $('latte-upload-btn').hidden = latteList.length === 0;
   renderLatteStats();
   const sig = computeLatteSig();

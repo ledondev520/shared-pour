@@ -151,12 +151,16 @@ function upsertBeanLocal(bean) {
   if (!dirty && current) renderBeanSelect(current.bean_id, current.bean);
 }
 
-$('bean-scan-btn').addEventListener('click', () => {
-  if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_open', 'toolbar');
+function openBeanCardScanner(source = 'toolbar') {
+  if (typeof trackUxEvent === 'function') trackUxEvent('bean_scan_open', source);
   uploadTargetBeanId = null;
-  $('bean-file').value = '';
-  $('bean-file').click();
-});
+  const inp = $('bean-file');
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+}
+
+$('bean-scan-btn').addEventListener('click', () => openBeanCardScanner('toolbar'));
 
 $('bean-file').addEventListener('change', async () => {
   const file = $('bean-file').files[0];
@@ -490,6 +494,7 @@ function renderBeans(force = false) {
   const container = $('bean-list');
   const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
+  if ($('beans-toolbar')) $('beans-toolbar').hidden = beanList.length === 0;
   if ($('bean-scan-btn')) $('bean-scan-btn').hidden = beanList.length === 0;
   if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
   if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
@@ -1380,11 +1385,39 @@ let _featuredBeansLoading = false;
 
 async function refreshEmptyFeaturedBeans() {
   const host = $('empty-featured-beans');
-  if (!host) return;
+  const activeHost = $('empty-active-bean');
   const isPersonalOwner = Boolean(typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main && currentSpace.is_owner);
   const noBrews = typeof visibleBrews === 'function' ? visibleBrews().length === 0 : true;
-  const noBeans = !Array.isArray(beanList) || beanList.length === 0;
-  if (!isPersonalOwner || !noBrews || !noBeans) {
+  const hasBeans = Array.isArray(beanList) && beanList.length > 0;
+
+  if (activeHost) {
+    if (noBrews && hasBeans) {
+      const b = beanList.find(x => x.active) || beanList[0];
+      activeHost.replaceChildren();
+      const thumb = typeof beanDisplayThumb === 'function' ? beanDisplayThumb(b, Boolean(b.has_art && (b.show_art || !b.has_image))) : null;
+      const chip = element('button', 'empty-bean-chip');
+      chip.type = 'button';
+      if (thumb) {
+        const img = element('img', 'empty-bean-chip-img');
+        img.src = thumb + (thumb.includes('?') ? '&w=120' : '?w=120');
+        img.alt = b.name;
+        chip.append(img);
+      } else {
+        chip.append(element('span', 'active-dot'));
+      }
+      const txt = element('span', 'empty-bean-chip-txt');
+      txt.append(element('small', '', '在喝'), element('strong', '', b.name || '豆子已入库'));
+      chip.append(txt);
+      chip.addEventListener('click', () => setView('beans'));
+      activeHost.append(chip);
+      activeHost.hidden = false;
+    } else {
+      activeHost.hidden = true;
+    }
+  }
+
+  if (!host) return;
+  if (!isPersonalOwner || !noBrews || hasBeans) {
     host.hidden = true;
     return;
   }
@@ -1441,7 +1474,7 @@ async function refreshEmptyFeaturedBeans() {
 }
 
 function initEmptyBeanScanUI() {
-  $('bean-empty-scan-btn')?.addEventListener('click', () => $('bean-scan-btn')?.click());
+  $('bean-empty-scan-btn')?.addEventListener('click', () => openBeanCardScanner('beans_empty'));
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initEmptyBeanScanUI, {once: true});

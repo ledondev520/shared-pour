@@ -199,6 +199,7 @@ function openSpaceClaimSheet() {
   const hasSlug = Boolean($('sp-slug')?.value.trim());
   _slugManualTouched = hasSlug;
   if (!hasSlug) _claimFallbackSlug = '';
+  if ($('sp-more-fields')) $('sp-more-fields').open = false;
   if ($('sp-claim-error')) $('sp-claim-error').textContent = '';
   _updateSlugPreview();
   bd.hidden = false;
@@ -286,12 +287,14 @@ async function _submitClaimSpace(e) {
   if (!slug || rawSlug.includes('--') || !_SLUG_VALID_RE.test(slug)) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'invalid_slug_client');
     if (errEl) errEl.textContent = '专属网址需填 3–24 位小写字母、数字或连字符（例如 vivibar）';
+    if ($('sp-more-fields')) $('sp-more-fields').open = true;
     slugInp?.focus();
     return;
   }
   if (_RESERVED_SLUGS.has(slug)) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', 'reserved_slug_client');
     if (errEl) errEl.textContent = `「${slug}」是系统保留网址，请换一个（如 ${slug}-bar）`;
+    if ($('sp-more-fields')) $('sp-more-fields').open = true;
     slugInp?.focus();
     return;
   }
@@ -313,7 +316,11 @@ async function _submitClaimSpace(e) {
     location.href = pendImp ? `${baseUrl}?import_bean=${encodeURIComponent(pendImp)}` : baseUrl;
   } catch (err) {
     if (typeof trackUxEvent === 'function') trackUxEvent('bar_claim_err', String(err?.message || 'server_err').slice(0, 60));
-    if (errEl) errEl.textContent = err.message || '认领失败，请检查填写信息';
+    const msg = err.message || '认领失败，请检查填写信息';
+    if (msg.includes('网址') || msg.includes('保留') || msg.includes('代号')) {
+      if ($('sp-more-fields')) $('sp-more-fields').open = true;
+    }
+    if (errEl) errEl.textContent = msg;
   } finally {
     if (btn) btn.disabled = false;
   }

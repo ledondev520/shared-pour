@@ -51,9 +51,19 @@ class UIRestraintTests(unittest.TestCase):
         # Space owner panel must have only one solid primary button (save, not copy)
         self.assertIn('id="sp-share-copy-btn" class="quiet-btn copy-btn"', html)
         self.assertNotIn('class="sp-muted-note"', html)
-        # Empty latte wall hides duplicate top primary button
+        # Empty latte wall & empty beans hide duplicate top primary buttons and redundant chrome
         latte_js = (WEB_DIR / "latte.js").read_text("utf-8")
         self.assertIn("$('latte-upload-btn').hidden = latteList.length === 0", latte_js)
+        self.assertIn("$('latte-toolbar').hidden = latteList.length === 0", latte_js)
+        beans_js = (WEB_DIR / "beans.js").read_text("utf-8")
+        self.assertIn("$('beans-toolbar').hidden = beanList.length === 0", beans_js)
+        # Main bar removes duplicate quick-start banner; brew picker sheet has drag handle
+        self.assertNotIn('id="onboard-strip"', html)
+        brew_sheet_chunk = html[html.index('id="brew-sheet"'):html.index('id="latte-sheet-backdrop"')]
+        self.assertIn('class="sheet-handle"', brew_sheet_chunk)
+        # Empty bar scan button triggers camera/file picker directly instead of focus-only
+        app_js = (WEB_DIR / "app.js").read_text("utf-8")
+        self.assertIn("openBeanCardScanner('home_empty')", app_js)
 
 
 if __name__ == "__main__":

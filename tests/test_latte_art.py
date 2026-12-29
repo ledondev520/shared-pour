@@ -174,7 +174,7 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 'id="latte-view"', 'id="latte-compare"', 'id="latte-detail-backdrop"',
                 'id="brew-params-card"', 'id="brew-role-bar"', 'id="temp-wheel-track"',
                 'id="bean-search-input"', 'id="grind-eval"', 'id="tm-ble-panel"',
-                'id="ble-connect-btn"', 'id="onboard-strip"', 'id="tm-param-summary-btn"',
+                'id="ble-connect-btn"', 'id="sp-more-fields"', 'id="empty-active-bean"', 'id="tm-param-summary-btn"',
                 'id="tm-sticky-footer"', 'id="params-fold-btn"',
                 'id="tm-curve-svg"', 'id="tm-curve-pane"',
                 'id="grind-rail"', 'id="ble-dock-bar"', 'id="lightbox-wipe"',
@@ -182,6 +182,7 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
             ):
                 self.assertIn(needle, html)
             self.assertNotIn('id="guide-strip"', html)
+            self.assertNotIn('id="onboard-strip"', html)
             st_js, _, bjs = self._req(srv, "GET", "/bundle.js")
             self.assertEqual(st_js, 200)
             for sym in (
@@ -189,7 +190,7 @@ class LatteArtAndHierarchyTests(unittest.TestCase):
                 b"connectBleScale", b"initTempWheel", b"sortBeansPinyin",
                 b"applyStationMode", b"applyBrewRole", b"buildLatteComparePanel",
                 b"buildLatteTile", b"interpolateGhostAt", b"renderHeroSvgViz",
-                b"renderHeroCoaching", b"updateOnboardStrip", b"_updateTimerParamSummary",
+                b"renderHeroCoaching", b"_updateTimerParamSummary",
                 b"updateParamsFoldSummary", b"_getTimerRecipeMarks", b"focusBrewPhase",
                 b"scrubChartByClientX", b"_renderTimerCurve", b"quickSaveBeanWeight",
                 b"openLatteCompareWith", b"buildBedWipeComparator", b"syncGrindRailUI",
