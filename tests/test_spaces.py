@@ -411,6 +411,18 @@ class MultiSpaceTests(unittest.TestCase):
                 index_html = (Path(__file__).resolve().parents[1] / "server" / "web" / "index.html").read_text("utf-8")
                 self.assertIn('id="sp-title" type="text" minlength="2"', index_html)
                 self.assertIn('autocapitalize="none" autocorrect="off" spellcheck="false"', index_html)
+
+                # Featured main-bar beans can be listed & imported straight from an empty personal bar
+                st, main_b, _ = self._req(port, "POST", "/api/beans", {"name": "埃塞 耶加雪菲", "weight_g": 200, "analyze": False})
+                self.assertEqual(st, 200)
+                st, feat, _ = self._req(port, "GET", "/s/ming-bar/api/shared-beans/featured", headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                self.assertEqual(len(feat["items"]), 1)
+                self.assertEqual(feat["items"][0]["name"], "埃塞 耶加雪菲")
+                code = feat["items"][0]["shared_code"]
+                st, imp, _ = self._req(port, "POST", "/s/ming-bar/api/beans/import", {"shared_code": code}, headers={"X-Guest-Id": owner_cid})
+                self.assertEqual(st, 200)
+                self.assertEqual(imp["bean"]["name"], "埃塞 耶加雪菲")
             finally:
                 srv.shutdown()
                 srv.server_close()

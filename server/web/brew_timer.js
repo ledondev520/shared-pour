@@ -781,6 +781,7 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   _setTimerParamDrawer(false);
   _setMobileLiveCurve(false);
   _reseedQuickStages();
+  _syncQuickBeanInputVisibility();
   setTimerMode(initialMode);
   if (!timerRunning && timerElapsedMs === 0) _resetTimerState();
   else {
@@ -958,6 +959,12 @@ async function _finishLiveTimer() {
   }, $('tm-finish-btn'));
 }
 
+function _syncQuickBeanInputVisibility() {
+  const wrap = $('qk-bean-wrap');
+  if (!wrap) return;
+  wrap.hidden = Boolean($('tm-bean-select')?.value);
+}
+
 async function _submitQuickForm(e) {
   e.preventDefault();
   const mins = Number($('qk-min')?.value || 0);
@@ -965,6 +972,7 @@ async function _submitQuickForm(e) {
   const durS = Math.round((mins * 60 + secs) * 10) / 10;
   const finalG = Number($('qk-water')?.value || 0);
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
+  const customBean = !beanId ? ($('qk-bean-name')?.value || '').trim() : '';
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
   if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
@@ -974,17 +982,19 @@ async function _submitQuickForm(e) {
     end_s: s.end_s,
     target_g: s.target_g,
   })) : undefined;
-  await _submitManualBrew({
+  const ok = await _submitManualBrew({
     source: 'manual',
     duration_s: durS,
     final_g: finalG,
     dose_g: doseG,
     temp_c: tempC,
     bean_id: beanId,
+    bean: customBean || undefined,
     pour_count: quickPourCount,
     stages: stagesPayload,
     notes,
   }, $('qk-submit-btn'));
+  if (ok && $('qk-bean-name')) $('qk-bean-name').value = '';
 }
 
 function initBrewTimerUI() {
@@ -1004,7 +1014,11 @@ function initBrewTimerUI() {
     if (dr) _setTimerParamDrawer(dr.hidden);
   });
   $('tm-curve-toggle')?.addEventListener('click', () => _setMobileLiveCurve(!mobileLiveCurveOpen));
-  $('tm-bean-select')?.addEventListener('change', () => { timerCustomTimeline = null; _syncBeanDefaultsToTimer(true); });
+  $('tm-bean-select')?.addEventListener('change', () => {
+    timerCustomTimeline = null;
+    _syncBeanDefaultsToTimer(true);
+    _syncQuickBeanInputVisibility();
+  });
   $('tm-dose')?.addEventListener('input', () => {
     if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
     if (!timerRunning && !timerStages.length && $('tm-stage-g')) {

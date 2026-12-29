@@ -690,6 +690,12 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
                     return
 
+                if route == '/api/shared-beans/featured':
+                    items = shared_beans.list_featured_beans(db, limit=4)
+                    raw = json.dumps({'items': items}, separators=(',', ':')).encode('utf-8')
+                    self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
+                    return
+
                 m_sb = RE_SHARED_BEAN.fullmatch(route)
                 if m_sb:
                     result = shared_beans.get_shared_bean_hub(

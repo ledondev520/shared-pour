@@ -435,3 +435,35 @@ def import_shared_bean(db, db_path: str, shared_code: str, *, target_space_id: i
 
     bean_obj = beans.get_bean(db, int(new_id), db_path=db_path, space_id=sid)
     return {"bean": bean_obj, "already_existed": False, "shared_code": code}
+
+
+def list_featured_beans(db, *, limit: int = 4) -> list[dict]:
+    """Return active/recent public main-bar beans with stable shared_codes for empty personal bars."""
+    lim = max(1, min(8, int(limit or 4)))
+    rows = db.execute(
+        """SELECT id, name, origin, process, notes, image_ext, art_ext, updated_ms, shared_code
+           FROM beans
+           WHERE space_id=0 AND TRIM(name) != '' AND name != '正在识别豆卡'
+           ORDER BY active DESC, created_ms DESC, id DESC
+           LIMIT ?""",
+        (lim,),
+    ).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        code = ensure_shared_code(db, int(r["id"]), space_id=0)
+        v = int(r["updated_ms"] or 0)
+        qs = f"?v={v}" if v else ""
+        has_art = bool(r["art_ext"])
+        has_img = bool(r["image_ext"])
+        out.append({
+            "shared_code": code,
+            "name": r["name"],
+            "origin": r["origin"] or "",
+            "process": r["process"] or "",
+            "notes": r["notes"] or "",
+            "has_art": has_art,
+            "has_image": has_img,
+            "art_url": f"./api/shared-bean/{code}/art{qs}" if has_art else None,
+            "image_url": f"./api/shared-bean/{code}/image{qs}" if has_img else None,
+        })
+    return out

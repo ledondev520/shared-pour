@@ -113,6 +113,9 @@ function applySpaceStatus(status) {
   if (typeof checkSharedBeanQueryParams === 'function') {
     queueMicrotask(() => checkSharedBeanQueryParams());
   }
+  if (typeof refreshEmptyFeaturedBeans === 'function') {
+    queueMicrotask(() => refreshEmptyFeaturedBeans());
+  }
   if (strip) {
     strip.hidden = !isPersonal;
     if (isPersonal) {

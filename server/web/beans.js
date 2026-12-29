@@ -490,7 +490,9 @@ function renderBeans(force = false) {
   const container = $('bean-list');
   const filtered = typeof getFilteredBeans === 'function' ? getFilteredBeans(beanList) : beanList;
   $('bean-empty').hidden = beanList.length > 0;
+  if ($('bean-scan-btn')) $('bean-scan-btn').hidden = beanList.length === 0;
   if ($('bean-search-bar')) $('bean-search-bar').hidden = beanList.length === 0;
+  if (typeof refreshEmptyFeaturedBeans === 'function') refreshEmptyFeaturedBeans();
   if ($('bean-filter-empty')) $('bean-filter-empty').hidden = beanList.length === 0 || filtered.length > 0;
   if ($('bean-match-count')) {
     $('bean-match-count').textContent = beanList.length ? `显示 ${filtered.length} / ${beanList.length} 支` : '';
@@ -924,11 +926,17 @@ async function importSharedBeanToCurrentSpace(code, opts = {}) {
     if (res?.bean) upsertBeanLocal(res.bean);
     if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_import', code);
     closeSharedBeanSheet();
-    if (typeof setView === 'function') setView('beans');
+    if (!opts.stayOnView && typeof setView === 'function') setView('beans');
     renderBeans(true);
+    if (lastStatus && res?.bean?.active) {
+      lastStatus.active_bean = res.bean;
+      if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(res.bean);
+    }
     persistCurrentSnapshot();
     const nm = res?.bean?.name || '同款豆';
-    toast(res?.already_existed ? `「${nm}」已在你的豆库，已设为正在喝` : `已将「${nm}」收进你的吧台，直接就能开冲`);
+    toast(opts.stayOnView
+      ? `已收「${nm}」，点「记第一杯」开冲`
+      : (res?.already_existed ? `「${nm}」已在你的豆库，已设为正在喝` : `已将「${nm}」收进你的吧台`));
   } catch (err) {
     if (!opts.silent) toast(err?.message || '收豆入库失败，请重试');
   } finally {
@@ -1366,3 +1374,131 @@ if ($('guest-btn')) {
     }
   });
 }
+
+function openManualBeanSheet() {
+  const bd = $('bean-manual-backdrop');
+  if (!bd) return;
+  if ($('bm-name')) $('bm-name').value = '';
+  if ($('bm-weight')) $('bm-weight').value = '';
+  bd.hidden = false;
+  bd.setAttribute('aria-hidden', 'false');
+  setTimeout(() => $('bm-name')?.focus(), 40);
+}
+
+function closeManualBeanSheet() {
+  const bd = $('bean-manual-backdrop');
+  if (!bd) return;
+  bd.hidden = true;
+  bd.setAttribute('aria-hidden', 'true');
+}
+
+let _featuredBeansCache = null;
+let _featuredBeansLoading = false;
+
+async function refreshEmptyFeaturedBeans() {
+  const host = $('empty-featured-beans');
+  if (!host) return;
+  const isPersonalOwner = Boolean(typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main && currentSpace.is_owner);
+  const noBrews = typeof visibleBrews === 'function' ? visibleBrews().length === 0 : true;
+  const noBeans = !Array.isArray(beanList) || beanList.length === 0;
+  if (!isPersonalOwner || !noBrews || !noBeans) {
+    host.hidden = true;
+    return;
+  }
+  if (_featuredBeansCache === null) {
+    if (_featuredBeansLoading) return;
+    _featuredBeansLoading = true;
+    try {
+      const res = await api('/api/shared-beans/featured');
+      _featuredBeansCache = Array.isArray(res?.items) ? res.items.slice(0, 3) : [];
+    } catch {
+      _featuredBeansCache = [];
+    } finally {
+      _featuredBeansLoading = false;
+    }
+  }
+  if (!_featuredBeansCache.length) {
+    host.hidden = true;
+    return;
+  }
+  host.replaceChildren();
+  host.append(element('span', 'empty-featured-lbl', '同款豆'));
+  const list = element('div', 'empty-featured-list');
+  for (const item of _featuredBeansCache) {
+    const row = element('div', 'empty-featured-row');
+    const thumb = item.art_url || item.image_url;
+    if (thumb) {
+      const img = element('img', 'empty-featured-img');
+      img.src = thumb + (thumb.includes('?') ? '&w=120' : '?w=120');
+      img.alt = item.name;
+      img.loading = 'lazy';
+      row.append(img);
+    }
+    const info = element('div', 'empty-featured-info');
+    info.append(element('strong', '', item.name));
+    const sub = [item.origin, item.process].filter(Boolean).join(' · ') || item.notes;
+    if (sub) info.append(element('span', '', sub));
+    const btn = element('button', 'quiet-btn copy-btn', '收进豆库');
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      btn.textContent = '收豆中...';
+      importSharedBeanToCurrentSpace(item.shared_code, {stayOnView: true})
+        .catch(() => {})
+        .finally(() => { btn.disabled = false; btn.textContent = '收进豆库'; });
+    });
+    row.append(info, btn);
+    list.append(row);
+  }
+  host.append(list);
+  host.hidden = false;
+}
+
+function initManualBeanUI() {
+  for (const id of ['bean-manual-btn', 'bean-empty-manual-btn', 'empty-manual-bean-btn']) {
+    $(id)?.addEventListener('click', openManualBeanSheet);
+  }
+  $('bean-empty-scan-btn')?.addEventListener('click', () => $('bean-scan-btn')?.click());
+  $('bean-manual-close')?.addEventListener('click', closeManualBeanSheet);
+  $('bean-manual-backdrop')?.addEventListener('click', ev => {
+    if (ev.target === $('bean-manual-backdrop')) closeManualBeanSheet();
+  });
+  $('bean-manual-form')?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const name = ($('bm-name')?.value || '').trim();
+    const wtRaw = ($('bm-weight')?.value || '').trim();
+    const weightG = wtRaw ? Number(wtRaw) : null;
+    if (!name) { toast('请填写豆名'); $('bm-name')?.focus(); return; }
+    if (weightG !== null && (!Number.isFinite(weightG) || weightG < 1 || weightG > 5000)) {
+      toast('克重需在 1–5000g 之间');
+      $('bm-weight')?.focus();
+      return;
+    }
+    const btn = $('bm-submit-btn');
+    if (btn) btn.disabled = true;
+    beginMutation();
+    try {
+      const saved = await api('/api/beans', {name, weight_g: weightG, analyze: false});
+      if (saved?._versions) applyReturnedVersions(saved._versions);
+      if (saved?.id) {
+        upsertBeanLocal(saved);
+        if (lastStatus && saved.active) {
+          lastStatus.active_bean = saved;
+          if (typeof renderActiveBeanPills === 'function') renderActiveBeanPills(saved);
+        }
+      }
+      closeManualBeanSheet();
+      renderBeans(true);
+      persistCurrentSnapshot();
+      toast(`已加入「${name}」`);
+    } catch (err) {
+      toast(err?.message || '保存失败，请重试');
+    } finally {
+      if (btn) btn.disabled = false;
+      endMutation();
+    }
+  });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initManualBeanUI, {once: true});
+else queueMicrotask(initManualBeanUI);
