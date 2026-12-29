@@ -34,7 +34,7 @@ let stationModePref = (() => {
 
 let beanSearchQuery = '';
 let beanFilterMode = 'available';
-let beanSortMode = 'pinyin';
+let beanSortMode = 'created';
 let _tempWheelVal = TEMP_WHEEL_DEFAULT;
 
 function pinyinInitial(str) {
@@ -53,6 +53,15 @@ function pinyinInitial(str) {
 
 function isBeanDepleted(b) {
   return Boolean(b && b.weight_g != null && b.weight_g > 0 && b.remaining_g != null && Number(b.remaining_g) <= 0);
+}
+
+function sortBeansCreated(list) {
+  return [...(list || [])].sort((a, b) => {
+    const ca = Number(a?.created_ms) || 0;
+    const cb = Number(b?.created_ms) || 0;
+    if (cb !== ca) return cb - ca;
+    return (Number(b?.id) || 0) - (Number(a?.id) || 0);
+  });
 }
 
 function sortBeansPinyin(list) {
@@ -87,7 +96,7 @@ function populateBeanSelectEl(sel, selectedId, fallbackName, emptyHint) {
     : (emptyHint || (beanList.length ? '不关联豆库' : '先去「豆子」拍卡'));
   sel.append(none);
 
-  const sorted = sortBeansPinyin(beanList);
+  const sorted = sortBeansCreated(beanList);
   for (const b of sorted) {
     const depleted = isBeanDepleted(b);
     if (depleted && Number(selectedId) !== Number(b.id)) continue;
@@ -351,6 +360,8 @@ function getFilteredBeans(list) {
   });
   if (beanSortMode === 'pinyin') {
     out = sortBeansPinyin(out);
+  } else {
+    out = sortBeansCreated(out);
   }
   return out;
 }
@@ -397,9 +408,11 @@ function initBeanSearchUI() {
   }
   const sortBtn = $('bean-sort-btn');
   if (sortBtn) {
+    sortBtn.textContent = beanSortMode === 'pinyin' ? '按名称' : '按添加';
+    sortBtn.classList.toggle('selected', beanSortMode === 'pinyin');
     sortBtn.addEventListener('click', () => {
-      beanSortMode = beanSortMode === 'pinyin' ? 'default' : 'pinyin';
-      sortBtn.textContent = beanSortMode === 'pinyin' ? '按名称' : '按入库';
+      beanSortMode = beanSortMode === 'pinyin' ? 'created' : 'pinyin';
+      sortBtn.textContent = beanSortMode === 'pinyin' ? '按名称' : '按添加';
       sortBtn.classList.toggle('selected', beanSortMode === 'pinyin');
       if (typeof markBeansDirty === 'function') markBeansDirty();
       if (typeof renderBeans === 'function') renderBeans(true);

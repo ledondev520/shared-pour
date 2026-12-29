@@ -295,7 +295,7 @@ def list_beans(db, db_path: str | None = None, *, space_id: int = 0) -> list[dic
     smap = sensory.bean_sensory_map(db, space_id=sid)
     return [
         public_bean(r, *usage.get(r["id"], (0, 0.0)), db_path=db_path, sensory_summary=smap.get(r["id"]))
-        for r in db.execute("SELECT * FROM beans WHERE space_id=? ORDER BY active DESC, updated_ms DESC, id DESC LIMIT 100", (sid,))
+        for r in db.execute("SELECT * FROM beans WHERE space_id=? ORDER BY created_ms DESC, id DESC LIMIT 100", (sid,))
     ]
 
 

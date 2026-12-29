@@ -825,6 +825,8 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 self.reply(503, {'error': str(e)})
             except (ValueError, UnicodeError, RecursionError) as e:
                 msg = str(e) if (isinstance(e, ValueError) and str(e) and any('\u4e00' <= ch <= '\u9fff' for ch in str(e))) else '内容格式不正确或超出长度限制'
+                if route == '/api/spaces':
+                    logging.info('SPACE_CREATE_400 space=%s msg=%s', space.get('slug', 'main'), msg)
                 self.reply(400, {'error': msg})
             except LookupError:
                 self.reply(404, {'error': '记录不存在'})
@@ -843,6 +845,18 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                     self.reply(401, {'error': '访问码不正确'})
                     return
                 self.reply(200, {'ok': True}, cookie=f'bookoo_notebook={notebook_token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000')
+                return
+
+            if route == '/api/client-error':
+                ip_raw = (self.headers.get('X-Forwarded-For', '').split(',')[0].strip()
+                          or self.headers.get('X-Real-IP', '').strip() or self.client_address[0])
+                ua = self.headers.get('User-Agent', '')
+                with closing(store.connect()) as db:
+                    rec = spaces.record_client_error(db, sid, body, ua=ua, ip_raw=ip_raw)
+                if rec:
+                    logging.warning('CLIENT_ERR space=%s kind=%s ua=%s path=%s msg=%s src=%s',
+                                    space.get('slug', 'main'), rec['kind'], rec['ua'], rec['path'], rec['message'], rec['source'])
+                self.reply(200, {'ok': True})
                 return
 
             if route.startswith('/api/space'):

@@ -259,6 +259,55 @@ class BeanLibraryTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_list_beans_ordered_by_created_date_desc(self):
+        from contextlib import closing
+        from server import beans
+        from server.store import Store
+
+        store = Store(self.path)
+        self.addCleanup(store.close)
+        with closing(store.connect()) as db:
+            b1, _ = beans.create_bean(db, self.path, {"name": "A 早期豆", "active": True})
+            time.sleep(0.005)
+            b2, _ = beans.create_bean(db, self.path, {"name": "M 中期豆", "active": False})
+            time.sleep(0.005)
+            b3, _ = beans.create_bean(db, self.path, {"name": "Z 最新豆", "active": False})
+            # Updating the oldest active bean must NOT push it above newly added beans.
+            beans.update_bean(db, self.path, b1["id"], {"weight_g": 200})
+            ordered = beans.list_beans(db, db_path=self.path)
+            self.assertEqual([b["id"] for b in ordered], [b3["id"], b2["id"], b1["id"]])
+
+    def test_client_error_endpoint_records_sanitized_events(self):
+        from contextlib import closing
+        from server.store import Store
+
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            c.request(
+                "POST",
+                "/api/client-error",
+                json.dumps({"kind": "share_fail", "message": "NotAllowedError: share failed", "source": "shared-pour-36.jpg", "path": "/coffee/"}),
+                {"Content-Type": "application/json", "X-Notebook": "1", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1"},
+            )
+            r = c.getresponse()
+            body = json.loads(r.read())
+            c.close()
+            self.assertEqual((r.status, body.get("ok")), (200, True))
+            store = Store(self.path)
+            self.addCleanup(store.close)
+            with closing(store.connect()) as db:
+                rows = [dict(x) for x in db.execute("SELECT kind, message, source, ua_short FROM client_errors")]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["kind"], "share_fail")
+            self.assertEqual(rows[0]["ua_short"], "iOS-Safari")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == "__main__":
     unittest.main()

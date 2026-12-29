@@ -131,25 +131,63 @@ function applySpaceStatus(status) {
   }
 }
 
+const _SLUG_VALID_RE = /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/;
+let _slugManualTouched = false;
+
+function _normalizeSlugInput(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+}
+
+function _suggestSlugFromTitle(title) {
+  const ascii = _normalizeSlugInput(title);
+  if (ascii.length >= 3) return ascii;
+  if (ascii.length >= 1) return `${ascii}-bar`.slice(0, 24);
+  return '';
+}
+
 function _updateSlugPreview() {
   const titleInp = $('sp-title');
   const titlePrev = $('sp-title-preview');
-  if (titlePrev) titlePrev.textContent = (titleInp?.value || '').trim() || '我的手冲角';
+  const titleVal = (titleInp?.value || '').trim();
+  if (titlePrev) titlePrev.textContent = titleVal || '我的手冲角';
 
   const inp = $('sp-slug');
   const prev = $('sp-slug-preview');
   const pref = $('sp-slug-prefix');
+  const errEl = $('sp-claim-error');
   const fullBase = _spaceAbsoluteUrl('__S__').replace('__S__/', '');
   const shortBase = fullBase.replace(/^https?:\/\//, '');
   if (pref) pref.textContent = shortBase;
   if (!inp || !prev) return;
-  const clean = inp.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!_slugManualTouched && !inp.value.trim() && titleVal) {
+    const suggested = _suggestSlugFromTitle(titleVal);
+    if (suggested) inp.value = suggested;
+  }
+  const clean = _normalizeSlugInput(inp.value);
   prev.textContent = shortBase + (clean || 'aming-bar');
+  if (errEl && inp.value.trim()) {
+    const rawTrim = inp.value.trim().toLowerCase();
+    if (/[^a-z0-9-\s_]/.test(rawTrim)) {
+      errEl.textContent = '专属网址只支持小写字母、数字和连字符（例如 vivibar）';
+    } else if (clean && !_SLUG_VALID_RE.test(clean)) {
+      errEl.textContent = '专属网址需 3–24 位小写字母或数字（首尾不能是 -）';
+    } else if (errEl.textContent.includes('网址')) {
+      errEl.textContent = '';
+    }
+  }
 }
 
 function openSpaceClaimSheet() {
   const bd = $('space-claim-backdrop');
   if (!bd) return;
+  _slugManualTouched = Boolean($('sp-slug')?.value.trim());
   if ($('sp-claim-error')) $('sp-claim-error').textContent = '';
   _updateSlugPreview();
   bd.hidden = false;
@@ -219,12 +257,20 @@ function _handleSpaceButtonClick() {
 async function _submitClaimSpace(e) {
   e.preventDefault();
   const title = ($('sp-title')?.value || '').trim();
-  const slug = ($('sp-slug')?.value || '').trim().toLowerCase();
+  const slugInp = $('sp-slug');
+  const rawSlug = (slugInp?.value || '').trim();
+  const slug = _normalizeSlugInput(rawSlug);
   const passcode = ($('sp-passcode')?.value || '').trim();
   const subtitle = ($('sp-subtitle')?.value || '').trim();
   const errEl = $('sp-claim-error');
   const btn = $('sp-claim-submit');
   if (errEl) errEl.textContent = '';
+  if (slugInp && slug && slug !== rawSlug) slugInp.value = slug;
+  if (!_SLUG_VALID_RE.test(slug)) {
+    if (errEl) errEl.textContent = '专属网址需填 3–24 位小写字母、数字或连字符（例如 vivibar）';
+    slugInp?.focus();
+    return;
+  }
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/spaces', {title, slug, passcode, subtitle});
@@ -410,7 +456,17 @@ function initSpaceUI() {
     _copyTextToClipboard(_spaceAbsoluteUrl(currentSpace.slug), '已复制专属吧台链接');
   });
   $('sp-title')?.addEventListener('input', _updateSlugPreview);
-  $('sp-slug')?.addEventListener('input', _updateSlugPreview);
+  $('sp-slug')?.addEventListener('input', () => {
+    _slugManualTouched = Boolean($('sp-slug')?.value.trim());
+    _updateSlugPreview();
+  });
+  $('sp-slug')?.addEventListener('blur', () => {
+    const inp = $('sp-slug');
+    if (!inp || !inp.value.trim()) return;
+    const norm = _normalizeSlugInput(inp.value);
+    if (norm) inp.value = norm;
+    _updateSlugPreview();
+  });
   $('space-claim-close')?.addEventListener('click', closeSpaceClaimSheet);
   $('space-claim-backdrop')?.addEventListener('click', e => {
     if (e.target === $('space-claim-backdrop')) closeSpaceClaimSheet();

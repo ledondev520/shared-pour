@@ -317,27 +317,52 @@ function _drawMiniCurve(ctx, x, y, w, h, brew, ghost) {
   ctx.strokeStyle = '#e4e2d8'; ctx.lineWidth = 1.5; ctx.stroke();
 
   const pts = (brew.points || []).filter(p => p.w != null);
-  const padL = 14, padR = 14, padT = 18, padB = 22, cw = w - padL - padR, ch = h - padT - padB;
+  const padL = 42, padR = 14, padT = 20, padB = 24, cw = w - padL - padR, ch = h - padT - padB;
   const gVals = (ghost || []).map(g => g.v);
-  const vmax = Math.max(10, ...pts.map(p => p.w / 100), ...gVals) * 1.1;
+  const rawMax = Math.max(10, ...pts.map(p => p.w / 100), ...gVals);
+  const vmax = Math.ceil((rawMax * 1.1) / 50) * 50;
   const xmax = Math.max(1000, brew.duration_ms || 0, ghost && ghost.length ? ghost[ghost.length - 1].t * 1000 : 0);
   const px = t => x + padL + (cw * t) / xmax;
   const py = v => y + padT + ch - (ch * v) / vmax;
 
+  ctx.save();
+  ctx.font = '500 10.5px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+  ctx.fillStyle = '#8b9484';
+  ctx.textBaseline = 'middle';
   ctx.strokeStyle = '#e7e6de'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
-  for (let i = 1; i <= 2; i++) {
-    const gy = y + padT + (ch * i) / 3;
+  for (const frac of [0.5, 1]) {
+    const gv = Math.round(vmax * frac);
+    const gy = py(gv);
     ctx.beginPath(); ctx.moveTo(x + padL, gy); ctx.lineTo(x + w - padR, gy); ctx.stroke();
+    const lbl = `${gv}g`;
+    ctx.fillText(lbl, x + padL - 6 - ctx.measureText(lbl).width, gy);
   }
   ctx.setLineDash([]);
+  ctx.restore();
+
+  if (pts.length > 1) {
+    ctx.save();
+    const baseLine = y + padT + ch;
+    const areaGrad = ctx.createLinearGradient(0, y + padT, 0, baseLine);
+    areaGrad.addColorStop(0, 'rgba(56, 91, 67, 0.16)');
+    areaGrad.addColorStop(1, 'rgba(56, 91, 67, 0.01)');
+    ctx.beginPath();
+    ctx.moveTo(px(pts[0].t), baseLine);
+    for (const p of pts) ctx.lineTo(px(p.t), py(p.w / 100));
+    ctx.lineTo(px(pts[pts.length - 1].t), baseLine);
+    ctx.closePath();
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+    ctx.restore();
+  }
 
   if (ghost && ghost.length > 1) {
-    ctx.save(); ctx.strokeStyle = '#c27d38'; ctx.lineWidth = 2.4; ctx.setLineDash([6, 5]); ctx.beginPath();
+    ctx.save(); ctx.strokeStyle = '#c27d38'; ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]); ctx.beginPath();
     ghost.forEach((g, idx) => { const gx = px(g.t * 1000), gy = py(g.v); if (idx === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy); });
     ctx.stroke(); ctx.setLineDash([]); ctx.restore();
   }
   if (pts.length > 1) {
-    ctx.save(); ctx.strokeStyle = '#385b43'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath();
+    ctx.save(); ctx.strokeStyle = '#385b43'; ctx.lineWidth = 2.8; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath();
     let prev = null;
     for (const p of pts) {
       const cx = px(p.t), cy = py(p.w / 100);
@@ -345,19 +370,75 @@ function _drawMiniCurve(ctx, x, y, w, h, brew, ghost) {
       prev = p;
     }
     ctx.stroke();
-    if (prev) { ctx.fillStyle = '#385b43'; ctx.beginPath(); ctx.arc(px(prev.t), py(prev.w / 100), 4.5, 0, Math.PI * 2); ctx.fill(); }
+    if (prev) { ctx.fillStyle = '#385b43'; ctx.beginPath(); ctx.arc(px(prev.t), py(prev.w / 100), 4, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   }
   ctx.save();
-  ctx.font = '500 13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+  ctx.font = '500 11.5px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
   ctx.fillStyle = '#737c6d'; ctx.textBaseline = 'alphabetic';
-  ctx.fillText('注水曲线 · 实测', x + padL, y + h - 7);
+  ctx.fillText('注水曲线 · 0:00', x + padL, y + h - 7);
+  const endLbl = duration(xmax);
+  ctx.fillText(endLbl, x + w - padR - ctx.measureText(endLbl).width, y + h - 7);
   if (ghost && ghost.length) {
     const lbl = '虚线为建议轨迹';
     ctx.fillStyle = '#a36222';
-    ctx.fillText(lbl, x + w - padR - ctx.measureText(lbl).width, y + h - 7);
+    ctx.fillText(lbl, x + w - padR - ctx.measureText(lbl).width, y + 14);
   }
   ctx.restore();
+}
+
+function _computeCurveFacts(brew, bInfo, tlLen) {
+  const facts = [];
+  if (bInfo?.origin) facts.push(`产地 ${bInfo.origin}${bInfo.variety ? ` · ${bInfo.variety}` : ''}`);
+  else if (bInfo?.roaster) facts.push(`烘焙 ${bInfo.roaster}`);
+  if (bInfo?.roast_date) {
+    const shortD = String(bInfo.roast_date).replace(/^20(\d\d)[-/]/, '$1/');
+    facts.push(`烘 ${shortD}${bInfo.freshness_label ? `（${bInfo.freshness_label}）` : ''}`);
+  }
+  const pts = (brew.points || []).filter(p => p.w != null);
+  let peakFlow = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.f != null && Number.isFinite(p.f)) {
+      const fv = p.f / 100;
+      if (fv > peakFlow && fv < 25) peakFlow = fv;
+    } else if (i > 0 && !p.gap) {
+      const dt = (p.t - pts[i - 1].t) / 1000;
+      if (dt >= 0.4 && dt <= 6) {
+        const fv = ((p.w - pts[i - 1].w) / 100) / dt;
+        if (fv > peakFlow && fv < 25) peakFlow = fv;
+      }
+    }
+  }
+  if (peakFlow >= 1) facts.push(`峰值 ${peakFlow.toFixed(1)}g/s`);
+  if (brew.final_cg && brew.duration_ms > 5000) {
+    const avg = (brew.final_cg / 100) / (brew.duration_ms / 1000);
+    if (avg > 0.2) facts.push(`均速 ${avg.toFixed(1)}g/s`);
+  }
+  if (tlLen >= 2) facts.push(`建议 ${tlLen} 段`);
+  return facts;
+}
+
+function _rhythmScoreItems(review) {
+  const tr = review?.triage;
+  if (!tr || typeof tr !== 'object') return [];
+  const defs = [
+    ['bloom_score', '闷蒸'],
+    ['flow_stability', '稳流'],
+    ['finish_cleanliness', '收尾'],
+  ];
+  const out = [];
+  for (const [k, label] of defs) {
+    const v = Number(tr[k]);
+    if (Number.isFinite(v) && v >= 1 && v <= 5) {
+      const score = Math.round(v * 10) / 10;
+      const tone = score >= 4 ? {bar: '#385b43', fg: '#274832', tag: '出色'}
+        : (score >= 3 ? {bar: '#c27d38', fg: '#8f5519', tag: '稳定'}
+        : {bar: '#b5563e', fg: '#8c3b27', tag: '偏弱'});
+      out.push({label, score, tone});
+    }
+  }
+  return out;
 }
 
 function _drawBrandIcon(ctx, x, y, s) {
@@ -470,6 +551,10 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   for (const c of comments) if (c.taste_label) tasteCounts[c.taste_label] = (tasteCounts[c.taste_label] || 0) + 1;
   const tastePills = Object.entries(tasteCounts).slice(0, 4).map(([k, v]) => `${k} ${v}`);
 
+  const curveFacts = _computeCurveFacts(brew, bInfo, tl.length);
+  const rhythmItems = _rhythmScoreItems(brew.ai_review);
+  const bedCaption = [...comments].reverse().find(c => (c.guide_caption || '').trim())?.guide_caption?.trim() || '';
+
   const rawHead = (shareCard?.headline || '').trim();
   const strippedHead = rawHead.startsWith(titleName)
     ? rawHead.slice(titleName.length).replace(/^[｜|\s·\-—]+/, '').trim()
@@ -478,65 +563,100 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   const headline = (strippedHead && strippedHead !== '共饮风味速写' && strippedHead !== '共饮速写') ? strippedHead : '';
   const coachSummary = (brew.ai_review?.summary || '').trim();
   const coachTag = (brew.ai_review?.extraction_tendency || '').trim();
+  const coachDiagRaw = Array.isArray(brew.ai_review?.diagnosis) ? brew.ai_review.diagnosis.map(s => String(s || '').trim()).filter(Boolean).slice(0, 2) : [];
   const consensus = (shareCard?.consensus || '').trim()
     || (!coachSummary ? '这杯手冲参数与曲线已收录，欢迎扫码写下你的第一口感受。' : '');
 
   const rawNext = (shareCard?.next_pot || brew.ai_review?.next_recipe?.focus || '').trim();
   const nextAction = rawNext.replace(/^(下一壶|下一杯|下杯)(共识|建议|微调)?[：:，,\s]*/, '').trim() || rawNext;
   const nextChips = nextAction ? _parseParamChips(brew.ai_review?.next_recipe?.params, tl.length, brew) : [];
+  const nextStepsRaw = Array.isArray(brew.ai_review?.next_recipe?.steps)
+    ? brew.ai_review.next_recipe.steps.map(s => String(s || '').trim()).filter(Boolean).slice(0, 3)
+    : [];
 
   // Prioritize comments with taste tags so actual tasting notes appear before photo-only uploads.
   const quotes = comments
     .filter(c => (c.content || '').trim())
     .slice()
     .sort((a, b) => (b.taste_label ? 1 : 0) - (a.taste_label ? 1 : 0))
-    .slice(0, 2);
+    .slice(0, 3);
 
   // Measure pass
   const mctx = _getMeasureCtx();
-  const heroH = heroImg ? 364 : 264;
+  const heroH = heroImg ? 364 : 268;
+  const factsRowH = curveFacts.length ? 36 : 0;
+  const rhythmRowH = rhythmItems.length ? 64 : 0;
+  const telemetryH = (factsRowH ? factsRowH + 10 : 0) + (rhythmRowH ? rhythmRowH + 10 : 0);
+
   mctx.font = `700 26px ${FONT}`;
   const headLines = headline ? _wrapText(mctx, headline, IN_W, 2) : [];
-  mctx.font = headLines.length ? `400 20px ${FONT}` : `600 22px ${FONT}`;
-  const consLines = consensus ? _wrapText(mctx, consensus, IN_W, 4) : [];
-  mctx.font = `400 18px ${FONT}`;
+  mctx.font = headLines.length ? `400 19.5px ${FONT}` : `600 21.5px ${FONT}`;
+  const consLines = consensus ? _wrapText(mctx, consensus, IN_W, 3) : [];
+  mctx.font = `400 17.5px ${FONT}`;
   const quoteBlocks = quotes.map(q => {
     const who = q.author || '咖友';
     const tag = q.taste_label ? ` · ${q.taste_label}` : '';
-    const ls = _wrapText(mctx, q.content, IN_W - 44, 2);
-    return {who: who + tag, lines: ls, h: 35 + ls.length * 26 + 13};
+    const noteBits = (q.sensory?.notes && q.sensory.notes.length) ? ` · ${q.sensory.notes.slice(0, 3).join(' / ')}` : '';
+    const ls = _wrapText(mctx, q.content, IN_W - 44, 3);
+    return {who: who + tag + noteBits, lines: ls, h: 35 + ls.length * 25 + 12};
   });
 
-  mctx.font = `400 18.5px ${FONT}`;
+  mctx.font = `500 18px ${FONT}`;
   const coachLines = coachSummary ? _wrapText(mctx, coachSummary, IN_W - 44, 3) : [];
-  const coachBoxH = coachLines.length ? (50 + coachLines.length * 28 + 16) : 0;
+  mctx.font = `400 15.5px ${FONT}`;
+  const coachDiagLines = coachDiagRaw.map(d => _wrapText(mctx, d, IN_W - 58, 2)).filter(ls => ls.length);
+  const bedLines = bedCaption ? _wrapText(mctx, `粉床观察：${bedCaption}`, IN_W - 48, 2) : [];
+  let coachBoxH = 0;
+  if (coachLines.length || coachDiagLines.length || bedLines.length) {
+    coachBoxH = 50 + coachLines.length * 27;
+    if (coachDiagLines.length) {
+      coachBoxH += 10;
+      for (const dl of coachDiagLines) coachBoxH += dl.length * 22 + 8;
+    }
+    if (bedLines.length) coachBoxH += 10 + bedLines.length * 22 + 8;
+    coachBoxH += 14;
+  }
 
-  mctx.font = `600 20px ${FONT}`;
+  mctx.font = `600 19.5px ${FONT}`;
   const nextLines = nextAction ? _wrapText(mctx, nextAction, IN_W - 48, 3) : [];
   const hasChipsRow = nextLines.length > 0 && nextChips.length > 0;
-  const nextBoxH = nextLines.length ? (58 + nextLines.length * 30 + (hasChipsRow ? 54 : 18)) : 0;
+  mctx.font = `400 15.5px ${FONT}`;
+  const nextStepLines = nextLines.length ? nextStepsRaw.map(st => _wrapText(mctx, st, IN_W - 72, 2)).filter(ls => ls.length) : [];
+  let nextBoxH = 0;
+  if (nextLines.length) {
+    nextBoxH = 56 + nextLines.length * 29 + (hasChipsRow ? 54 : 12);
+    if (nextStepLines.length) {
+      nextBoxH += 10;
+      for (const sl of nextStepLines) nextBoxH += sl.length * 22 + 10;
+      nextBoxH += 8;
+    } else if (!hasChipsRow) {
+      nextBoxH += 6;
+    }
+  }
 
   const sensSummary = (brew.sensory_summary && brew.sensory_summary.radar)
     ? brew.sensory_summary
     : ((bInfo && bInfo.sensory_summary && bInfo.sensory_summary.radar) ? bInfo.sensory_summary : null);
-  const sensBoxH = (sensSummary && typeof drawPosterSensoryRadar === 'function') ? 162 : 0;
+  const hasMultiSensLayers = Boolean(sensSummary && Array.isArray(sensSummary.layers) && sensSummary.layers.filter(l => l && l.radar).length >= 2);
+  const sensBoxH = (sensSummary && typeof drawPosterSensoryRadar === 'function') ? (hasMultiSensLayers ? 186 : 162) : 0;
 
   let bodyH = 22 + 38;
   if (sensBoxH) bodyH += sensBoxH + 14;
   if (headLines.length) bodyH += headLines.length * 36 + 8;
-  if (consLines.length) bodyH += consLines.length * (headLines.length ? 30 : 33) + 16;
+  if (consLines.length) bodyH += consLines.length * (headLines.length ? 29 : 32) + 14;
   for (const qb of quoteBlocks) bodyH += qb.h + 10;
   if (coachBoxH) bodyH += (quoteBlocks.length ? 4 : 0) + coachBoxH + 14;
   if (nextBoxH) bodyH += nextBoxH + 16;
-  const headerH = 86;
-  const footerH = 214;
-  const cardH = headerH + heroH + bodyH + footerH + 18;
+  const headerH = 84;
+  const footerH = 204;
+  const cardH = headerH + heroH + telemetryH + bodyH + footerH + 18;
   const H = cardH + PAD * 2;
 
-  const DPR = 2;
+  // 1.5x DPR (1260px wide) + opaque JPEG avoids iOS WeChat Share Extension 120MB OOM while keeping Retina clarity
+  const DPR = 1.5;
   const useOff = typeof OffscreenCanvas !== 'undefined';
-  const canvas = useOff ? new OffscreenCanvas(W * DPR, H * DPR) : document.createElement('canvas');
-  if (!useOff) { canvas.width = W * DPR; canvas.height = H * DPR; }
+  const canvas = useOff ? new OffscreenCanvas(Math.round(W * DPR), Math.round(H * DPR)) : document.createElement('canvas');
+  if (!useOff) { canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR); }
   const ctx = canvas.getContext('2d');
   ctx.scale(DPR, DPR);
   ctx.imageSmoothingEnabled = true;
@@ -549,12 +669,16 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   ctx.strokeStyle = '#e3dfd3'; ctx.lineWidth = 2; ctx.stroke();
 
   // Header
-  let y = PAD + 30;
+  let y = PAD + 28;
   _drawBrandIcon(ctx, IN_X, y + 2, 30);
+  const spTitle = (typeof currentSpace !== 'undefined' && currentSpace && !currentSpace.is_main && currentSpace.title)
+    ? String(currentSpace.title).slice(0, 14)
+    : '分杯';
   ctx.font = `700 24px ${FONT}`; ctx.fillStyle = '#1f241d'; ctx.textBaseline = 'top';
-  ctx.fillText('分杯', IN_X + 38, y + 3);
+  ctx.fillText(spTitle, IN_X + 38, y + 3);
+  const titleW = ctx.measureText(spTitle).width;
   ctx.font = `600 13px ${FONT}`; ctx.fillStyle = '#737c6d';
-  ctx.fillText('SHARED POUR', IN_X + 94, y + 11);
+  ctx.fillText('SHARED POUR', IN_X + 46 + titleW, y + 11);
   const stamp = `${date(brew.started_ms)}  ·  #${brew.id}`;
   ctx.font = `500 16px ${FONT}`; ctx.fillStyle = '#6c7566';
   ctx.fillText(stamp, IN_X + IN_W - ctx.measureText(stamp).width, y + 9);
@@ -562,17 +686,19 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   y = PAD + headerH;
   ctx.strokeStyle = '#ece9df'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(IN_X, y); ctx.lineTo(IN_X + IN_W, y); ctx.stroke();
-  y += 22;
+  y += 20;
 
   // Hero section
   const waterStr = brew.final_cg != null ? `${(brew.final_cg / 100).toFixed(0)}g` : '—';
   const doseStr = brew.dose_g ? `${brew.dose_g}g` : '—';
   const ratioStr = (brew.dose_g && brew.final_cg) ? `1:${(brew.final_cg / 100 / brew.dose_g).toFixed(1)}` : '—';
   const durTempStr = `${duration(brew.duration_ms)}${brew.temp_c ? ` · ${brew.temp_c}°C` : ''}`;
-  const originTile = _beanOriginTile(bInfo, titleName);
+  const fourthTile = (brew.grind_eval && String(brew.grind_eval).trim())
+    ? [brew.grind_source === 'bed_photo' ? '研磨度 · 粉床反哺' : '研磨度', String(brew.grind_eval).trim()]
+    : _beanOriginTile(bInfo, titleName);
 
   if (heroImg) {
-    const imgW = 272, imgH = 340;
+    const imgW = 272, imgH = 342;
     ctx.save();
     _roundRect(ctx, IN_X, y, imgW, imgH, 18);
     ctx.clip();
@@ -586,13 +712,12 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
     ctx.stroke();
 
     const rx = IN_X + imgW + 24, rw = IN_W - imgW - 24;
-    ctx.font = `700 29px ${FONT}`;
+    ctx.font = `700 28px ${FONT}`;
     ctx.fillStyle = '#1d231b';
     const nameLines = _wrapText(ctx, titleName, rw, 2);
     let ry = y + 2;
-    for (const nl of nameLines) { ctx.fillText(nl, rx, ry); ry += 36; }
+    for (const nl of nameLines) { ctx.fillText(nl, rx, ry); ry += 35; }
 
-    // Flavor tags row
     if (flavorTags.length) {
       ry += 4;
       let tx = rx;
@@ -600,20 +725,19 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
       for (const t of flavorTags) {
         const tw = ctx.measureText(t).width + 18;
         if (tx + tw > rx + rw) break;
-        _drawPill(ctx, tx, ry, 26, t, '#edf2ec', '#2f523b', null, 9);
+        _drawPill(ctx, tx, ry, 25, t, '#edf2ec', '#2f523b', null, 9);
         tx += tw + 7;
       }
-      ry += 36;
+      ry += 34;
     } else {
-      ry += 10;
+      ry += 8;
     }
 
-    // 4-metric compact strip (2x2)
     const metrics = [
       ['粉量 / 注水', `${doseStr} → ${waterStr}`],
       ['水粉比', ratioStr],
       ['时长 · 水温', durTempStr],
-      originTile,
+      fourthTile,
     ];
     const mw = (rw - 10) / 2, mh = 54;
     for (let i = 0; i < 4; i++) {
@@ -631,15 +755,15 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
       const val = _wrapText(ctx, metrics[i][1], mw - 22, 1)[0] || metrics[i][1];
       ctx.fillText(val, mx + 12, i < 3 ? my + 27 : my + 29);
     }
-    const curveY = ry + mh * 2 + 18;
-    const curveH = Math.max(82, y + imgH - curveY);
+    const curveY = ry + mh * 2 + 16;
+    const curveH = Math.max(88, y + imgH - curveY);
     _drawMiniCurve(ctx, rx, curveY, rw, curveH, brew, ghost);
   } else {
-    ctx.font = `700 32px ${FONT}`;
+    ctx.font = `700 31px ${FONT}`;
     ctx.fillStyle = '#1d231b';
     ctx.fillText(_wrapText(ctx, titleName, IN_W, 1)[0] || titleName, IN_X, y);
     let ry = y + 44;
-    const metrics = [['粉量 / 注水', `${doseStr} → ${waterStr}`], ['水粉比', ratioStr], ['时长 · 水温', durTempStr], originTile];
+    const metrics = [['粉量 / 注水', `${doseStr} → ${waterStr}`], ['水粉比', ratioStr], ['时长 · 水温', durTempStr], fourthTile];
     const mw = (IN_W - 24) / 4;
     for (let i = 0; i < 4; i++) {
       const mx = IN_X + i * (mw + 8);
@@ -653,19 +777,59 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
       ctx.fillStyle = '#1f241d';
       ctx.fillText(_wrapText(ctx, metrics[i][1], mw - 20, 1)[0] || metrics[i][1], mx + 12, i < 3 ? ry + 31 : ry + 33);
     }
-    _drawMiniCurve(ctx, IN_X, ry + 72, IN_W, 126, brew, ghost);
+    _drawMiniCurve(ctx, IN_X, ry + 72, IN_W, 130, brew, ghost);
+  }
+
+  // Brew Telemetry & Rhythm Scores Band
+  ctx.textBaseline = 'top';
+  y = PAD + headerH + heroH + 6;
+  if (curveFacts.length) {
+    let fx = IN_X;
+    ctx.font = `500 13px ${FONT}`;
+    for (const f of curveFacts) {
+      const tw = ctx.measureText(f).width + 20;
+      if (fx + tw > IN_X + IN_W) break;
+      _drawPill(ctx, fx, y + 4, 28, f, '#f6f5ef', '#4f5949', '#e5e2d7', 10);
+      fx += tw + 8;
+    }
+    y += factsRowH + 10;
+  }
+
+  if (rhythmItems.length) {
+    const gap = 10;
+    const rw = (IN_W - gap * (rhythmItems.length - 1)) / rhythmItems.length;
+    for (let i = 0; i < rhythmItems.length; i++) {
+      const item = rhythmItems[i];
+      const rx = IN_X + i * (rw + gap);
+      _roundRect(ctx, rx, y, rw, rhythmRowH, 12);
+      ctx.fillStyle = '#f8f7f1'; ctx.fill();
+      ctx.strokeStyle = '#e5e2d7'; ctx.lineWidth = 1.2; ctx.stroke();
+
+      ctx.font = `600 13.5px ${FONT}`; ctx.fillStyle = '#495243';
+      ctx.fillText(item.label, rx + 14, y + 11);
+
+      const scoreTxt = `${item.score}/5 · ${item.tone.tag}`;
+      ctx.font = `600 13px ${FONT}`; ctx.fillStyle = item.tone.fg;
+      ctx.fillText(scoreTxt, rx + rw - 14 - ctx.measureText(scoreTxt).width, y + 11);
+
+      const barX = rx + 14, barY = y + 38, barW = rw - 28, barH = 8;
+      _roundRect(ctx, barX, barY, barW, barH, 4);
+      ctx.fillStyle = '#e6e4d9'; ctx.fill();
+      _roundRect(ctx, barX, barY, Math.max(12, barW * (item.score / 5)), barH, 4);
+      ctx.fillStyle = item.tone.bar; ctx.fill();
+    }
+    y += rhythmRowH + 10;
   }
 
   // Review & Tasting section
-  ctx.textBaseline = 'top';
-  y = PAD + headerH + heroH + 14;
+  y += 6;
   ctx.strokeStyle = '#ece9df';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(IN_X, y);
   ctx.lineTo(IN_X + IN_W, y);
   ctx.stroke();
-  y += 22;
+  y += 20;
 
   ctx.font = `700 14px ${FONT}`;
   ctx.fillStyle = '#385b43';
@@ -695,25 +859,27 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   }
 
   if (consLines.length) {
-    ctx.font = headLines.length ? `400 20px ${FONT}` : `600 22px ${FONT}`;
+    ctx.font = headLines.length ? `400 19.5px ${FONT}` : `600 21.5px ${FONT}`;
     ctx.fillStyle = headLines.length ? '#424a3e' : '#1f251d';
-    const lh = headLines.length ? 30 : 33;
+    const lh = headLines.length ? 29 : 32;
     for (const cl of consLines) { ctx.fillText(cl, IN_X, y); y += lh; }
-    y += 16;
+    y += 14;
   }
 
   for (const qb of quoteBlocks) {
     _roundRect(ctx, IN_X, y, IN_W, qb.h, 12); ctx.fillStyle = '#f7f5ee'; ctx.fill();
     _roundRect(ctx, IN_X, y + 10, 4, qb.h - 20, 2); ctx.fillStyle = '#385b43'; ctx.fill();
-    ctx.font = `600 14.5px ${FONT}`; ctx.fillStyle = '#2f523b'; ctx.fillText(qb.who, IN_X + 20, y + 12);
-    ctx.font = `400 18px ${FONT}`; ctx.fillStyle = '#3a4236';
-    let qy = y + 36;
-    for (const ql of qb.lines) { ctx.fillText(ql, IN_X + 20, qy); qy += 26; }
+    ctx.font = `600 14px ${FONT}`; ctx.fillStyle = '#2f523b';
+    const whoTxt = _wrapText(ctx, qb.who, IN_W - 40, 1)[0] || qb.who;
+    ctx.fillText(whoTxt, IN_X + 20, y + 11);
+    ctx.font = `400 17.5px ${FONT}`; ctx.fillStyle = '#3a4236';
+    let qy = y + 35;
+    for (const ql of qb.lines) { ctx.fillText(ql, IN_X + 20, qy); qy += 25; }
     y += qb.h + 10;
   }
 
-  // Dedicated AI Coach Leon critique card
-  if (coachLines.length) {
+  // Dedicated AI Coach Leon critique card (summary + diagnosis bullets + bed observation)
+  if (coachBoxH) {
     if (quoteBlocks.length) y += 4;
     _roundRect(ctx, IN_X, y, IN_W, coachBoxH, 14);
     ctx.fillStyle = '#faf6ee'; ctx.fill(); ctx.strokeStyle = '#e8decb'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -726,13 +892,34 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
       const tw = ctx.measureText(tagText).width + 18;
       _drawPill(ctx, IN_X + IN_W - 16 - tw, y + 14, 24, tagText, '#f2e5ce', '#874f17', null, 9);
     }
-    ctx.font = `400 18.5px ${FONT}`; ctx.fillStyle = '#38342d';
     let cy = y + 50;
-    for (const cl of coachLines) { ctx.fillText(cl, IN_X + 20, cy); cy += 28; }
+    if (coachLines.length) {
+      ctx.font = `500 18px ${FONT}`; ctx.fillStyle = '#342f28';
+      for (const cl of coachLines) { ctx.fillText(cl, IN_X + 20, cy); cy += 27; }
+    }
+    if (coachDiagLines.length) {
+      cy += 10;
+      ctx.font = `400 15.5px ${FONT}`;
+      for (const dl of coachDiagLines) {
+        ctx.fillStyle = '#c27d38';
+        ctx.beginPath(); ctx.arc(IN_X + 25, cy + 9, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#5a5144';
+        for (const l of dl) { ctx.fillText(l, IN_X + 36, cy); cy += 22; }
+        cy += 8;
+      }
+    }
+    if (bedLines.length) {
+      cy += 4;
+      ctx.strokeStyle = '#ebe1cf'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(IN_X + 20, cy); ctx.lineTo(IN_X + IN_W - 20, cy); ctx.stroke();
+      cy += 10;
+      ctx.font = `500 15px ${FONT}`; ctx.fillStyle = '#735027';
+      for (const bl of bedLines) { ctx.fillText(bl, IN_X + 20, cy); cy += 22; }
+    }
     y += coachBoxH + 14;
   }
 
-  // Upgraded Next-Pour Action Card
+  // Upgraded Next-Pour Action Card (focus + param chips + numbered steps)
   if (nextLines.length) {
     const grad = ctx.createLinearGradient(IN_X, y, IN_X, y + nextBoxH);
     grad.addColorStop(0, '#eef5ef'); grad.addColorStop(1, '#e3efe6');
@@ -746,11 +933,11 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
     ctx.save(); ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.fillText(badgeLabel, IN_X + 47, y + 29.5); ctx.restore();
     ctx.font = `600 12px ${SERIF}`; ctx.fillStyle = '#5c7864';
     ctx.fillText('NEXT POUR', IN_X + IN_W - 20 - ctx.measureText('NEXT POUR').width, y + 23);
-    ctx.font = `600 20px ${FONT}`; ctx.fillStyle = '#1b3524';
-    let ny = y + 58;
-    for (const nl of nextLines) { ctx.fillText(nl, IN_X + 20, ny); ny += 30; }
+    ctx.font = `600 19.5px ${FONT}`; ctx.fillStyle = '#1b3524';
+    let ny = y + 56;
+    for (const nl of nextLines) { ctx.fillText(nl, IN_X + 20, ny); ny += 29; }
     if (hasChipsRow) {
-      const divY = ny + 8;
+      const divY = ny + 6;
       ctx.strokeStyle = '#cadccc'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(IN_X + 20, divY); ctx.lineTo(IN_X + IN_W - 20, divY); ctx.stroke();
       let cx = IN_X + 20, chipY = divY + 12;
@@ -760,6 +947,23 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
         if (cx + cw > IN_X + IN_W - 18) break;
         _drawPill(ctx, cx, chipY, 26, chip, '#ffffff', '#2b4b35', '#c8dacb', 10);
         cx += cw + 8;
+      }
+      ny = chipY + 34;
+    }
+    if (nextStepLines.length) {
+      ny += 6;
+      for (let idx = 0; idx < nextStepLines.length; idx++) {
+        const sl = nextStepLines[idx];
+        ctx.beginPath(); ctx.arc(IN_X + 31, ny + 10, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#2f523b'; ctx.fill();
+        ctx.save();
+        ctx.font = `700 11.5px ${FONT}`; ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(idx + 1), IN_X + 31, ny + 10.5);
+        ctx.restore();
+        ctx.font = `400 15.5px ${FONT}`; ctx.fillStyle = '#25402e';
+        for (const l of sl) { ctx.fillText(l, IN_X + 49, ny); ny += 22; }
+        ny += 10;
       }
     }
     y += nextBoxH + 16;
@@ -772,25 +976,28 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   for (const nx of [CARD_X, CARD_X + CARD_W]) {
     ctx.fillStyle = '#f3f1e9'; ctx.beginPath(); ctx.arc(nx, footY, 13, 0, Math.PI * 2); ctx.fill();
   }
-  const qrSize = 166;
-  _drawQr(ctx, qr, IN_X + IN_W - qrSize, footY + 24, qrSize);
-  const tx = IN_X, ty = footY + 46;
+  const qrSize = 160;
+  _drawQr(ctx, qr, IN_X + IN_W - qrSize, footY + 22, qrSize);
+  const tx = IN_X, ty = footY + 42;
   ctx.font = `700 24px ${FONT}`; ctx.fillStyle = '#1f241d'; ctx.fillText('扫码进入品鉴页', tx, ty);
   ctx.font = `400 18px ${FONT}`; ctx.fillStyle = '#5a6355';
   ctx.fillText('长按识别二维码，选风味颜色、打五维雷达', tx, ty + 38);
   ctx.fillText('写一两句口感或拍粉床，一起调优下一壶', tx, ty + 68);
   ctx.font = `500 15px ${FONT}`; ctx.fillStyle = '#8b9484';
-  ctx.fillText(location.host + location.pathname.replace(/\/$/, ''), tx, ty + 112);
+  ctx.fillText(location.host + location.pathname.replace(/\/$/, ''), tx, ty + 110);
 
-  let blob;
-  if (typeof canvas.convertToBlob === 'function') {
-    blob = await canvas.convertToBlob({type: 'image/png'});
-  } else {
-    blob = await new Promise(resolve => {
-      if (canvas.toBlob) canvas.toBlob(b => resolve(b || _dataUrlToBlob(canvas.toDataURL('image/png'))), 'image/png');
-      else resolve(_dataUrlToBlob(canvas.toDataURL('image/png')));
+  const encodeJpeg = async quality => {
+    if (typeof canvas.convertToBlob === 'function') {
+      return await canvas.convertToBlob({type: 'image/jpeg', quality});
+    }
+    return await new Promise(resolve => {
+      if (canvas.toBlob) canvas.toBlob(b => resolve(b || _dataUrlToBlob(canvas.toDataURL('image/jpeg', quality), 'image/jpeg')), 'image/jpeg', quality);
+      else resolve(_dataUrlToBlob(canvas.toDataURL('image/jpeg', quality), 'image/jpeg'));
     });
-  }
+  };
+  let blob = await encodeJpeg(0.90);
+  if (blob && blob.size > 750_000) blob = await encodeJpeg(0.82);
+
   const isWeChat = /MicroMessenger/i.test(navigator.userAgent || '');
   const previewUrl = (!isWeChat && typeof URL !== 'undefined' && URL.createObjectURL)
     ? URL.createObjectURL(blob)
@@ -800,7 +1007,7 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
     isObjectUrl: !isWeChat && previewUrl.startsWith('blob:'),
     blob,
     shareUrl,
-    filename: `分杯-${titleName.replace(/[^\w\u4e00-\u9fff-]+/g, '').slice(0, 18) || '手冲'}-#${brew.id}.png`,
+    filename: `shared-pour-${brew.id}.jpg`,
   };
 }
 
@@ -813,17 +1020,17 @@ function _blobToDataUrl(blob) {
   });
 }
 
-function _dataUrlToBlob(dataUrl) {
+function _dataUrlToBlob(dataUrl, mime = 'image/jpeg') {
   const parts = dataUrl.split(',');
   const bin = atob(parts[1] || '');
   const buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-  return new Blob([buf], {type: 'image/png'});
+  return new Blob([buf], {type: mime});
 }
 
 // Bottom-sheet share controller (synchronous Blob Web Share + 4-entry LRU + pointerdown pre-warm)
 let _sheetBound = false, _sheetSeq = 0;
-let _curBlob = null, _curFilename = '分杯风味图卡.png', _curShareText = '', _curShareTitle = '分杯 · 共饮风味图卡';
+let _curBlob = null, _curFilename = 'shared-pour.jpg', _curShareText = '', _curShareTitle = '分杯 · 共饮风味图卡';
 let _curSheetCtx = null;
 const _posterMemo = new Map();
 const _posterInflight = new Map();
@@ -832,11 +1039,15 @@ const POSTER_LRU_MAX = 4;
 function _posterSig(brew, bean, card) {
   const comments = brew.comments || [];
   return JSON.stringify([
-    'v4-2x', brew.id, brew.bean, brew.dose_g, brew.temp_c, brew.duration_ms, brew.final_cg,
-    bean?.id, bean?.has_art, bean?.has_image, bean?.art_url, bean?.image_url, bean?.notes, bean?.origin, bean?.variety, bean?.roaster,
+    'v5-rich-jpg', brew.id, brew.bean, brew.dose_g, brew.temp_c, brew.grind_eval, brew.grind_source,
+    brew.duration_ms, brew.final_cg,
+    bean?.id, bean?.has_art, bean?.has_image, bean?.art_url, bean?.image_url, bean?.notes,
+    bean?.origin, bean?.variety, bean?.roaster, bean?.roast_date, bean?.freshness_label,
     card?.headline, card?.consensus, card?.next_pot,
-    brew.ai_review?.updated_ms, brew.ai_review?.summary, brew.ai_review?.next_recipe?.params,
-    comments.map(c => `${c.id}:${c.taste_label || ''}:${(c.content || '').slice(0, 24)}`).join('|'),
+    brew.ai_review?.updated_ms, brew.ai_review?.summary, brew.ai_review?.triage,
+    brew.ai_review?.diagnosis, brew.ai_review?.next_recipe?.params, brew.ai_review?.next_recipe?.steps,
+    brew.sensory_summary?.count, brew.sensory_summary?.radar,
+    comments.map(c => `${c.id}:${c.taste_label || ''}:${c.guide_caption || ''}:${(c.content || '').slice(0, 24)}`).join('|'),
   ]);
 }
 
@@ -884,6 +1095,20 @@ function _closeShareSheet() {
   bd.setAttribute('aria-hidden', 'true');
 }
 
+function _downloadCurrentPoster() {
+  if (!_curBlob) return;
+  if (/MicroMessenger/i.test(navigator.userAgent || '')) {
+    if (typeof toast === 'function') toast('微信内请长按上方图卡保存或转发');
+    return;
+  }
+  const u = URL.createObjectURL(_curBlob);
+  const a = document.createElement('a');
+  a.href = u; a.download = _curFilename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 3000);
+  if (typeof toast === 'function') toast('图卡已保存，可直接发微信');
+}
+
 function _ensureShareSheetBound() {
   if (_sheetBound) return;
   _sheetBound = true;
@@ -891,6 +1116,7 @@ function _ensureShareSheetBound() {
   const closeBtn = document.getElementById('share-sheet-close');
   const refreshBtn = document.getElementById('share-sheet-refresh');
   const sendBtn = document.getElementById('share-poster-send');
+  const saveBtn = document.getElementById('share-poster-save');
   const copyBtn = document.getElementById('share-link-copy');
   if (!bd) return;
   closeBtn?.addEventListener('click', _closeShareSheet);
@@ -902,25 +1128,22 @@ function _ensureShareSheetBound() {
   sendBtn?.addEventListener('click', async () => {
     if (!_curBlob) return;
     try {
-      const file = new File([_curBlob], _curFilename, {type: 'image/png'});
+      const mime = _curBlob.type || 'image/jpeg';
+      const file = new File([_curBlob], _curFilename, {type: mime});
       if (navigator.canShare && navigator.canShare({files: [file]})) {
-        await navigator.share({files: [file], title: _curShareTitle});
+        // Omit title/text/url so iOS WeChat Share Extension receives a single clean image item
+        await navigator.share({files: [file]});
         return;
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
+      if (typeof reportClientError === 'function') {
+        reportClientError('share_fail', `${err?.name || 'Error'}: ${err?.message || 'share failed'}`, _curFilename);
+      }
     }
-    if (/MicroMessenger/i.test(navigator.userAgent || '')) {
-      if (typeof toast === 'function') toast('微信内请直接长按上方图卡保存或转发');
-      return;
-    }
-    const u = URL.createObjectURL(_curBlob);
-    const a = document.createElement('a');
-    a.href = u; a.download = _curFilename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(u), 3000);
-    if (typeof toast === 'function') toast('图卡已保存，可直接发微信');
+    _downloadCurrentPoster();
   });
+  saveBtn?.addEventListener('click', _downloadCurrentPoster);
   copyBtn?.addEventListener('click', async () => {
     if (!_curShareText) return;
     try {
@@ -940,6 +1163,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
   const loadingEl = document.getElementById('share-poster-loading');
   const imgEl = document.getElementById('share-poster-img');
   const sendBtn = document.getElementById('share-poster-send');
+  const saveBtn = document.getElementById('share-poster-save');
   if (!bd || !imgEl || !sendBtn) return;
 
   _curSheetCtx = {brew, bean, opts};
@@ -952,6 +1176,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
   _curBlob = null;
   sendBtn.disabled = true;
   sendBtn.textContent = '生成中...';
+  if (saveBtn) saveBtn.disabled = true;
   imgEl.hidden = true;
   if (loadingEl) {
     loadingEl.hidden = false;
@@ -982,6 +1207,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
     if (loadingEl) loadingEl.hidden = true;
     sendBtn.disabled = false;
     sendBtn.textContent = '分享图卡';
+    if (saveBtn) saveBtn.disabled = false;
   };
 
   let bgPending = false;

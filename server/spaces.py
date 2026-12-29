@@ -99,8 +99,20 @@ def initialize(db) -> None:
             ip_hash TEXT NOT NULL,
             created_ms INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS client_errors (
+            id INTEGER PRIMARY KEY,
+            ts_ms INTEGER NOT NULL,
+            space_id INTEGER NOT NULL DEFAULT 0,
+            kind TEXT NOT NULL DEFAULT 'js_error',
+            message TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT '',
+            path TEXT NOT NULL DEFAULT '',
+            ua_short TEXT NOT NULL DEFAULT '',
+            ip_hash TEXT NOT NULL DEFAULT ''
+        );
         CREATE INDEX IF NOT EXISTS idx_spaces_owner_cid ON spaces(owner_client_id) WHERE owner_client_id != '';
         CREATE INDEX IF NOT EXISTS idx_space_rate_ip ON space_create_rate(ip_hash, created_ms);
+        CREATE INDEX IF NOT EXISTS idx_client_errors_ts ON client_errors(ts_ms DESC);
     """)
     db.execute(
         """INSERT OR IGNORE INTO spaces(id, slug, title, subtitle, owner_name, owner_hash, owner_client_id, daily_ai_limit, created_ms, updated_ms)
@@ -111,6 +123,7 @@ def initialize(db) -> None:
         _ensure_column(db, tbl, "space_id", "INTEGER NOT NULL DEFAULT 0")
     db.execute("CREATE INDEX IF NOT EXISTS idx_brews_space_order ON brews(space_id, started_ms DESC, id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_beans_space_active ON beans(space_id, active DESC, updated_ms DESC)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_beans_space_created ON beans(space_id, created_ms DESC, id DESC)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_latte_space_order ON latte_arts(space_id, created_ms DESC, id DESC)")
 
 
@@ -395,6 +408,54 @@ def update_space_settings(db, space_id: int, body: dict) -> dict:
         )
     sp = get_space_by_id(db, sid)
     return public_space(db, sp, is_owner=True)
+
+
+def _short_ua(ua: str) -> str:
+    s = str(ua or "")
+    if "MicroMessenger" in s:
+        return "iOS-WeChat" if ("iPhone" in s or "iPad" in s) else "WeChat"
+    if "iPhone" in s or "iPad" in s:
+        return "iOS-Safari" if "Safari" in s and "CriOS" not in s else "iOS-Browser"
+    if "Android" in s:
+        return "Android-Chrome" if "Chrome" in s else "Android-Browser"
+    if "Edg/" in s:
+        return "Desktop-Edge"
+    if "Chrome/" in s:
+        return "Desktop-Chrome"
+    if "Safari/" in s:
+        return "Desktop-Safari"
+    return (s[:40] or "unknown").strip()
+
+
+def record_client_error(db, space_id: int, body: dict, *, ua: str = "", ip_raw: str = "") -> dict | None:
+    """Persist a sanitized, rate-limited frontend error event (no PII, capped at 500 rows)."""
+    if not isinstance(body, dict):
+        raise ValueError("invalid error payload")
+    kind = re.sub(r"[^a-z0-9_-]", "", str(body.get("kind") or "js_error").lower())[:24] or "js_error"
+    message = re.sub(r"\s+", " ", str(body.get("message") or "")).strip()[:240]
+    if not message:
+        return None
+    source = re.sub(r"\s+", " ", str(body.get("source") or "")).strip()[:120]
+    path = re.sub(r"\s+", "", str(body.get("path") or "")).strip()[:80]
+    ua_short = _short_ua(ua)
+    ip_hash = hashlib.sha256((ip_raw or "local").encode("utf-8")).hexdigest()[:16]
+    now = time.time_ns() // 1_000_000
+    recent = db.execute(
+        "SELECT count(*) FROM client_errors WHERE ip_hash=? AND ts_ms>=?",
+        (ip_hash, now - 60_000),
+    ).fetchone()[0]
+    if recent >= 10:
+        return None
+    with db:
+        db.execute(
+            """INSERT INTO client_errors(ts_ms, space_id, kind, message, source, path, ua_short, ip_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (now, int(space_id), kind, message, source, path, ua_short, ip_hash),
+        )
+        db.execute(
+            "DELETE FROM client_errors WHERE id NOT IN (SELECT id FROM client_errors ORDER BY id DESC LIMIT 500)"
+        )
+    return {"space_id": int(space_id), "kind": kind, "message": message, "source": source, "path": path, "ua": ua_short}
 
 
 def handle_space_post(

@@ -1073,9 +1073,9 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
   });
   ctx.textAlign = 'left';
 
-  // Right: title, colors, fruit notes & 5D numeric summary
+  // Right: title, per-taster legend, colors, fruit notes & 5D numeric summary
   const rx = x + 236, rw = w - 252;
-  let ry = y + 18;
+  let ry = y + 16;
   ctx.textBaseline = 'top';
   ctx.font = `700 15px ${font}`;
   ctx.fillStyle = '#292e25';
@@ -1083,7 +1083,25 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
     ? `五维风味雷达 · ${layers.length} 人叠加（${summary.count} 次品鉴）`
     : `五维风味雷达 · ${summary.count} 次共饮品鉴`;
   ctx.fillText(hdrTitle, rx, ry);
-  ry += 28;
+  ry += 26;
+
+  if (layers.length >= 2) {
+    const lColors = _resolveLayerColors(layers, accent);
+    let lx = rx;
+    ctx.font = `600 12.5px ${font}`;
+    for (let i = 0; i < Math.min(layers.length, 4); i++) {
+      const name = String(layers[i].label || `咖友${i + 1}`).slice(0, 8);
+      const tw = ctx.measureText(name).width + 20;
+      if (lx + tw > rx + rw) break;
+      ctx.beginPath(); ctx.arc(lx + 5, ry + 8, 4, 0, Math.PI * 2);
+      ctx.fillStyle = lColors[i]; ctx.fill();
+      ctx.fillStyle = '#495243'; ctx.textBaseline = 'middle';
+      ctx.fillText(name, lx + 13, ry + 8.5);
+      lx += tw + 6;
+    }
+    ctx.textBaseline = 'top';
+    ry += 24;
+  }
 
   if (summary.colors && summary.colors.length) {
     let px = rx;
@@ -1103,7 +1121,7 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       ctx.fillText(lbl, px + 20, ry + 12.5);
       px += tw + 7;
     }
-    ry += 32;
+    ry += 30;
   }
 
   if (summary.notes && summary.notes.length) {
@@ -1118,14 +1136,14 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       ctx.fillText(n.name, px + 9, ry + 12.5);
       px += tw + 6;
     }
-    ry += 32;
+    ry += 30;
   }
 
   ctx.textBaseline = 'top';
   ctx.font = `500 13.5px ${font}`;
   ctx.fillStyle = '#535c4e';
   const scores = SENSORY_AXES.filter(a => summary.radar[a.key] != null).map(a => `${a.label} ${summary.radar[a.key]}`).join('  ·  ');
-  ctx.fillText(scores, rx, ry + 4);
+  ctx.fillText(scores, rx, ry + 3);
   ctx.restore();
 }
 

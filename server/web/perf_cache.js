@@ -830,3 +830,42 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
 async function forceRefresh() {
   await syncState({wait: 0, force: true});
 }
+
+let _clientErrSent = 0;
+const _clientErrSeen = new Set();
+function reportClientError(kind, message, source = '') {
+  try {
+    if (_clientErrSent >= 5) return;
+    const msg = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (!msg || /AbortError|ResizeObserver loop/i.test(msg)) return;
+    const key = `${kind}:${msg.slice(0, 80)}`;
+    if (_clientErrSeen.has(key)) return;
+    _clientErrSeen.add(key);
+    _clientErrSent++;
+    const payload = JSON.stringify({
+      kind: String(kind || 'js_error').slice(0, 24),
+      message: msg,
+      source: String(source || '').slice(0, 120),
+      path: String(location.pathname || '/').slice(0, 80),
+    });
+    fetch('./api/client-error', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Notebook': '1'},
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', ev => {
+    const src = ev.filename ? `${String(ev.filename).split('/').pop()}:${ev.lineno || 0}` : '';
+    reportClientError('js_error', ev.message || ev.error?.message || 'Script error', src);
+  });
+  window.addEventListener('unhandledrejection', ev => {
+    const r = ev.reason;
+    const msg = (r && typeof r === 'object') ? (r.message || r.name || String(r)) : String(r || '');
+    if (!msg || /AbortError|NetworkError|Load failed|Failed to fetch/i.test(msg)) return;
+    reportClientError('promise', msg, 'unhandledrejection');
+  });
+}
