@@ -955,6 +955,7 @@ async function saveBleBrew() {
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = ($('tm-dose')?.value !== '' && $('tm-dose')?.value != null) ? Number($('tm-dose').value) : bleState.detectedDoseG;
   const tempC = ($('tm-temp')?.value !== '' && $('tm-temp')?.value != null) ? Number($('tm-temp').value) : null;
+  const grindEval = ($('tm-grind')?.value || '').trim().slice(0, 40);
   if (typeof _validateBrewParams === 'function' && typeof _handleBrewParamInvalid === 'function') {
     if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
   }
@@ -968,6 +969,7 @@ async function saveBleBrew() {
       final_g: finalG,
       dose_g: doseG,
       temp_c: tempC,
+      grind_eval: grindEval,
       bean_id: beanId,
       points: pts,
       notes,

@@ -55,6 +55,7 @@ function _saveTimerSession() {
       dose: $('tm-dose')?.value || '',
       temp: $('tm-temp')?.value || '',
       targetWater: $('tm-target-water')?.value || '',
+      grind: $('tm-grind')?.value || '',
       notes: $('tm-notes')?.value || '',
       finWater: timerFinishing ? ($('tm-fin-water')?.value || '') : '',
       finMin: timerFinishing ? ($('tm-fin-min')?.value || '') : '',
@@ -99,6 +100,7 @@ function _restoreTimerSession(hasPreset = false) {
       if (s.dose && $('tm-dose')) $('tm-dose').value = String(s.dose);
       if (s.temp && $('tm-temp')) $('tm-temp').value = String(s.temp);
       if (s.targetWater != null && $('tm-target-water')) $('tm-target-water').value = String(s.targetWater);
+      if (s.grind != null && $('tm-grind')) $('tm-grind').value = String(s.grind);
       if (s.notes != null && $('tm-notes')) $('tm-notes').value = String(s.notes);
       _updateTimerParamSummary();
       _renderTimerGuide();
@@ -328,15 +330,24 @@ function _renderTimerBeanSelect(forceBeanId = null) {
   _syncBeanDefaultsToTimer(Boolean(forceBeanId) || (!prev && !timerRunning && !timerStages.length));
 }
 
-function _activeTimerGrindHint() {
+function _fallbackTimerGrindHint() {
   const b = _selectedTimerBean();
   const sameBrew = typeof current !== 'undefined' && current && (!b || current.bean_id === b.id);
   const liveInput = sameBrew ? String($('grind-eval')?.value || '').trim() : '';
-  if (liveInput) return liveInput.slice(0, 12);
+  if (liveInput) return liveInput;
   const curGrind = sameBrew ? String(current.grind_eval || '').trim() : '';
-  if (curGrind) return curGrind.slice(0, 12);
-  const recGrind = String(b?.recipe?.grind || '').trim();
-  return recGrind ? recGrind.slice(0, 12) : '';
+  if (curGrind) return curGrind;
+  return String(b?.recipe?.grind || '').trim();
+}
+
+function _activeTimerGrindHint() {
+  const tmGrindEl = $('tm-grind');
+  if (tmGrindEl) {
+    const typed = String(tmGrindEl.value || '').trim();
+    return typed ? typed.slice(0, 12) : '';
+  }
+  const fallback = _fallbackTimerGrindHint();
+  return fallback ? fallback.slice(0, 12) : '';
 }
 
 function _updateTimerParamSummary() {
@@ -379,6 +390,9 @@ function _syncBeanDefaultsToTimer(forceOverride) {
   if ($('tm-target-water') && forceOverride) {
     $('tm-target-water').value = '';
     $('tm-target-water').placeholder = String(_targetTotalWater());
+  }
+  if ($('tm-grind') && (forceOverride || !$('tm-grind').value)) {
+    $('tm-grind').value = _fallbackTimerGrindHint().slice(0, 40);
   }
   if ($('qk-water') && (forceOverride || !$('qk-water').value)) {
     $('qk-water').value = String(_targetTotalWater());
@@ -1144,6 +1158,7 @@ async function _finishLiveTimer() {
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
+  const grindEval = ($('tm-grind')?.value || '').trim().slice(0, 40);
   const check = _validateBrewParams({durationS: durS, finalG, doseG, tempC});
   if (!check.ok) {
     if (check.field === 'qk-min') check.field = 'tm-fin-min';
@@ -1157,6 +1172,7 @@ async function _finishLiveTimer() {
     final_g: finalG,
     dose_g: doseG,
     temp_c: tempC,
+    grind_eval: grindEval,
     bean_id: beanId,
     stages: stagesToSend,
     notes,
@@ -1179,6 +1195,7 @@ async function _submitQuickForm(e) {
   const customBean = !beanId ? ($('qk-bean-name')?.value || '').trim() : '';
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
+  const grindEval = ($('tm-grind')?.value || '').trim().slice(0, 40);
   if (_handleBrewParamInvalid(_validateBrewParams({durationS: durS, finalG, doseG, tempC}))) return;
   const notes = ($('qk-notes')?.value || '').trim();
   const stagesPayload = quickStages.length ? quickStages.map(s => ({
@@ -1192,6 +1209,7 @@ async function _submitQuickForm(e) {
     final_g: finalG,
     dose_g: doseG,
     temp_c: tempC,
+    grind_eval: grindEval,
     bean_id: beanId,
     bean: customBean || undefined,
     pour_count: quickPourCount,
@@ -1237,6 +1255,10 @@ function initBrewTimerUI() {
   $('tm-target-water')?.addEventListener('input', () => {
     _paintTimerRing();
     _renderTimerCurve();
+  });
+  $('tm-grind')?.addEventListener('input', () => {
+    _updateTimerParamSummary();
+    _saveTimerSession();
   });
   $('tm-notes')?.addEventListener('input', _updateTimerParamSummary);
   $('tm-stage-g')?.addEventListener('input', () => _paintTimerRing());

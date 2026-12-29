@@ -323,9 +323,13 @@ function onQuickParamChanged(field) {
   if ($('save-state')) $('save-state').textContent = '保存中...';
   if (field === 'bean') {
     const id = Number($('bean-select')?.value || 0);
-    const found = beanList.find(b => b.id === id);
-    if (found && !$('dose').value && found.recipe?.dose_g) {
-      $('dose').placeholder = String(found.recipe.dose_g);
+    if (typeof syncBeanParamHints === 'function') {
+      syncBeanParamHints(id);
+    } else {
+      const found = beanList.find(b => b.id === id);
+      if (found && !$('dose').value && found.recipe?.dose_g) {
+        $('dose').placeholder = String(found.recipe.dose_g);
+      }
     }
   }
   clearTimeout(_quickSaveTimer);
@@ -989,6 +993,7 @@ function setDetail(data, reset) {
     if (typeof setTempWheelValue === 'function') setTempWheelValue(data.temp_c, {smooth: false, notify: false});
     if ($('grind-eval')) $('grind-eval').value = data.grind_eval || '';
     if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval || '');
+    if (typeof syncBeanParamHints === 'function') syncBeanParamHints(data.bean_id);
     if (reset && typeof syncMobileParamsAutoOpen === 'function') syncMobileParamsAutoOpen(data);
     $('notes').value = data.notes || '';
     if (typeof syncNotesFoldUI === 'function') syncNotesFoldUI(data.notes || '', false);
@@ -1000,6 +1005,7 @@ function setDetail(data, reset) {
     // Allow background bed-photo grind backfill even if another param is mid-autosave
     $('grind-eval').value = data.grind_eval;
     if (typeof syncGrindRailUI === 'function') syncGrindRailUI(data.grind_eval);
+    if (typeof syncBeanParamHints === 'function') syncBeanParamHints();
     if (typeof updateParamsFoldSummary === 'function') updateParamsFoldSummary(data);
   }
   renderReview(data);
@@ -1119,6 +1125,7 @@ async function saveCurrentBrewParams(isAuto = false) {
   if ($('save-state')) $('save-state').textContent = _paramRetryAttempt > 0 ? '同步中...' : '保存中...';
   updateDetailHeader(current);
   brews = brews.map(b => b.id === id ? {...b, bean: beanName, bean_id: beanIdVal, dose_g: nextDose, temp_c: nextTemp, grind_eval: nextGrind, notes: nextNotes} : b);
+  if (typeof syncBeanParamHints === 'function') syncBeanParamHints(beanIdVal);
   renderList();
   if (button) button.disabled = true;
   beginMutation();
@@ -1142,6 +1149,7 @@ async function saveCurrentBrewParams(isAuto = false) {
       }
     }
     brews = brews.map(b => b.id === id ? {...b, bean: data.bean, bean_id: data.bean_id, dose_g: data.dose_g, temp_c: data.temp_c, grind_eval: data.grind_eval, notes: data.notes, ver: data.ver || b.ver} : b);
+    if (typeof syncBeanParamHints === 'function') syncBeanParamHints();
     renderList(); persistCurrentSnapshot();
     if (!isAuto) toast('参数已保存');
     if (stockChanged) { lastVersions.beans = ''; syncAfter = true; }
@@ -1160,6 +1168,7 @@ async function saveCurrentBrewParams(isAuto = false) {
         if ($('save-state')) $('save-state').textContent = '';
       }
       brews = brews.map(b => b.id === id ? {...b, bean: prev.bean, bean_id: prev.bean_id, dose_g: prev.dose_g, temp_c: prev.temp_c, grind_eval: prev.grind_eval, notes: prev.notes} : b);
+      if (typeof syncBeanParamHints === 'function') syncBeanParamHints();
       renderList();
       if (error.message) toast(error.message);
     } else if (current && current.id === id) {
