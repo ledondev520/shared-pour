@@ -388,7 +388,7 @@ function _finishBleRecording(autoLiftoff) {
   const last = bleState.points[bleState.points.length - 1];
   if (autoLiftoff && last && last[0] >= 15000 && last[1] >= 3000) {
     stopBleScaleTimer();
-    toast('已自动停表并收尾，可微调裁剪或直接点「保存这杯」');
+    toast('已自动停表，可裁剪或直接保存');
   }
 }
 

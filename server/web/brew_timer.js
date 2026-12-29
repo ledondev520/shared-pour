@@ -368,7 +368,7 @@ function _renderCurveEditorBar() {
   const list = _activeCurveStages();
   const isQuick = timerMode === 'quick';
   if (!list.length) {
-    host.append(element('span', 'tm-curve-hint', isQuick ? '选节奏后可拖拽节点微调各段水量与时间' : '开始计时并点「记这一段」，曲线将实时同步绘制'));
+    host.append(element('span', 'tm-curve-hint', isQuick ? '选节奏' : '记分段'));
     return;
   }
   const chipsRow = element('div', 'tm-curve-chips');
@@ -988,9 +988,10 @@ async function _submitQuickForm(e) {
 }
 
 function initBrewTimerUI() {
-  for (const id of ['desk-record-btn', 'mobile-record-btn', 'empty-record-btn']) {
+  for (const id of ['desk-record-btn', 'mobile-record-btn']) {
     $(id)?.addEventListener('click', () => openBrewTimerSheet('live'));
   }
+  $('empty-record-btn')?.addEventListener('click', () => openBrewTimerSheet('quick'));
   $('timer-sheet-close')?.addEventListener('click', () => closeBrewTimerSheet(false));
   $('timer-sheet-backdrop')?.addEventListener('click', e => {
     if (e.target === $('timer-sheet-backdrop')) closeBrewTimerSheet(false);

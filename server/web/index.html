@@ -37,7 +37,7 @@
     </a>
     <div class="top-actions">
       <div id="connection" class="connection" hidden title="打开电子秤后自动同步并记录冲煮"><span class="dot"></span><span id="connection-text">秤待机</span></div>
-      <button id="space-btn" class="space-pill" type="button" title="认领或管理我的个人咖啡吧台">
+      <button id="space-btn" class="space-pill" type="button" title="开吧台">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         <span id="space-btn-label">开吧台</span>
       </button>
@@ -56,7 +56,7 @@
       <span id="space-strip-title" class="space-strip-title">专属手冲吧台</span>
       <div class="space-strip-right">
         <span id="space-strip-quota" class="space-quota-pill" hidden></span>
-        <button id="space-strip-copy" class="quiet-btn copy-btn" type="button">复制链接</button>
+        <button id="space-strip-copy" class="quiet-btn copy-btn" type="button">复制</button>
         <a id="space-strip-home" class="quiet-btn copy-btn" href="../../">主吧台</a>
       </div>
     </div>
@@ -91,7 +91,7 @@
         </button>
         <button id="onboard-space-btn" class="entry-pill entry-space-pill" type="button">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-          <span id="onboard-space-label">开我的吧台</span>
+          <span id="onboard-space-label">开吧台</span>
         </button>
         <button id="onboard-close-btn" class="strip-close" type="button" aria-label="收起新手引导" title="收起新手引导">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -176,7 +176,7 @@
       <section id="records-view">
         <div class="mobile-bar">
           <button id="brew-picker-btn" class="pill-btn picker-pill" type="button">
-            <span id="picker-label">选择冲煮记录</span>
+            <span id="picker-label">选记录</span>
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <button id="active-bean-bar" class="pill-btn bean-pill" type="button">
@@ -219,86 +219,6 @@
             <button id="role-tab-taster" class="brew-role-tab" type="button" data-role="taster" aria-pressed="false">口味品鉴</button>
           </div>
 
-          <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
-            <button id="params-fold-btn" class="params-fold-bar" type="button" aria-expanded="false" aria-controls="notes-form">
-              <span class="active-dot"></span>
-              <span id="params-fold-summary" class="params-fold-summary">参数</span>
-              <span id="params-fold-act" class="params-fold-act">调参</span>
-              <svg class="ic params-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-            </button>
-            <form id="notes-form" class="params-form">
-              <div class="params-row-1">
-                <label class="param-bean">
-                  <span class="param-lbl">豆子</span>
-                  <select id="bean-select"><option value="">不关联豆库</option></select>
-                </label>
-                <label class="param-sm">
-                  <span class="param-lbl">粉量 / g</span>
-                  <input id="dose" type="number" inputmode="decimal" min="0.1" max="200" step="0.1" placeholder="15">
-                </label>
-                <div class="temp-dial-field">
-                  <span class="param-lbl">水温</span>
-                  <div class="temp-dial-capsule">
-                    <button id="temp-dec-btn" class="icon-btn td-nudge" type="button" aria-label="降低1度">−</button>
-                    <div id="temp-wheel-track" class="temp-dial-knob" role="slider" tabindex="0" aria-label="水温轮盘" aria-valuemin="80" aria-valuemax="100" aria-valuenow="92" title="左右拖动或滚轮旋转调温">
-                      <svg id="temp-dial-svg" class="temp-dial-svg" viewBox="0 0 46 46" aria-hidden="true">
-                        <path class="td-track" d="M 10.3 35.7 A 18 18 0 1 1 35.7 35.7"/>
-                        <path id="temp-dial-arc" class="td-arc" d="M 10.3 35.7 A 18 18 0 0 1 28.5 5.8"/>
-                        <circle id="temp-dial-dot" class="td-dot" cx="28.5" cy="5.8" r="3"/>
-                      </svg>
-                      <strong id="temp-wheel-val" class="td-val">92°</strong>
-                    </div>
-                    <button id="temp-inc-btn" class="icon-btn td-nudge" type="button" aria-label="升高1度">+</button>
-                  </div>
-                  <input id="temp" type="hidden" value="92">
-                </div>
-              </div>
-
-              <div class="params-row-2">
-                <div class="param-grind">
-                  <div class="param-grind-head">
-                    <label class="param-grind-lbl-wrap" for="grind-eval">
-                      <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
-                    </label>
-                    <button id="grind-bed-jump-btn" class="grind-jump-pill" type="button" hidden>看粉床图 ›</button>
-                  </div>
-                  <div class="grind-row-shell">
-                    <div class="grind-input-group">
-                      <input id="grind-eval" type="text" maxlength="40" placeholder="研磨度 / 刻度">
-                      <input id="grind-bed-file" type="file" accept="image/*" hidden>
-                      <button id="grind-bed-photo-btn" class="grind-cam-btn owner-only" type="button" aria-label="拍粉床自动判研" title="拍照自动上传至复盘区，判研后自动反哺研磨度">
-                        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                        <span>拍粉床</span>
-                      </button>
-                    </div>
-                    <div id="grind-rail" class="grind-rail" role="radiogroup" aria-label="快捷研磨度档位">
-                      <button class="grind-step-btn" type="button" data-grind="极细" aria-pressed="false">极细</button>
-                      <button class="grind-step-btn" type="button" data-grind="偏细" aria-pressed="false">偏细</button>
-                      <button class="grind-step-btn" type="button" data-grind="中细" aria-pressed="false">中细</button>
-                      <button class="grind-step-btn" type="button" data-grind="偏粗" aria-pressed="false">偏粗</button>
-                      <button class="grind-step-btn" type="button" data-grind="粗" aria-pressed="false">粗</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="params-bar-foot">
-                <button id="notes-toggle-btn" class="notes-toggle-btn" type="button" aria-expanded="false" aria-controls="notes-drawer">
-                  <span id="notes-toggle-label">+ 备注</span>
-                </button>
-                <div class="params-bar-actions">
-                  <span id="save-state" class="save-state-pill" role="status"></span>
-                  <button id="save" type="submit" class="quiet-btn param-save-btn" hidden>保存</button>
-                  <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
-                </div>
-              </div>
-
-              <div id="notes-drawer" class="notes-drawer" hidden>
-                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注" aria-label="冲煮备注">
-              </div>
-            </form>
-          </section>
-
           <section class="stage-card hero-card" aria-label="当前冲煮焦点">
             <div class="hero-grid">
               <div class="hero-left">
@@ -308,10 +228,10 @@
                     <p id="brew-status" class="status"></p>
                   </div>
                   <div class="hero-top-actions">
-                    <button id="like" class="icon-btn hero-ic-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="标记这杯好喝">
+                    <button id="like" class="icon-btn hero-ic-btn like" type="button" aria-pressed="false" aria-label="标记好喝" title="好喝">
                       <svg class="ic ic-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4l-1.3-1.2C5.4 14.4 2 11.3 2 7.5 2 4.5 4.4 2.2 7.3 2.2c1.7 0 3.4.8 4.7 2.2 1.3-1.4 3-2.2 4.7-2.2 2.9 0 5.3 2.3 5.3 5.3 0 3.8-3.4 6.9-8.7 11.7L12 20.4z"/></svg>
                     </button>
-                    <button id="brew-share-btn" class="icon-btn hero-ic-btn share-trigger" type="button" aria-label="分享风味图卡" title="生成并分享风味图卡" hidden>
+                    <button id="brew-share-btn" class="icon-btn hero-ic-btn share-trigger" type="button" aria-label="分享图卡" title="分享" hidden>
                       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
                     </button>
                   </div>
@@ -339,7 +259,7 @@
                 <div class="hero-actions">
                   <button id="hero-primary-btn" class="primary hero-primary" type="button">
                     <span id="hero-primary-icon" class="hero-btn-ic" aria-hidden="true"></span>
-                    <span id="hero-primary-label">领航冲下一杯</span>
+                    <span id="hero-primary-label">冲下一杯</span>
                   </button>
                   <button id="hero-tasting-btn" class="quiet-btn hero-sec-btn" type="button">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>
@@ -371,11 +291,91 @@
                   <span id="chart-ghost-summary" class="chart-ghost-summary"></span>
                   <div class="chart-ghost-acts">
                     <button id="chart-ghost-reset" class="quiet-btn copy-btn" type="button">还原建议</button>
-                    <button id="chart-ghost-timer" class="quiet-btn copy-btn ghost-go-btn" type="button">带入计时 ›</button>
+                    <button id="chart-ghost-timer" class="quiet-btn copy-btn ghost-go-btn" type="button">去计时</button>
                   </div>
                 </div>
               </div>
             </div>
+          </section>
+
+          <section id="brew-params-card" class="stage-card params-card owner-only" aria-label="快捷调参">
+            <button id="params-fold-btn" class="params-fold-bar" type="button" aria-expanded="false" aria-controls="notes-form">
+              <span class="active-dot"></span>
+              <span id="params-fold-summary" class="params-fold-summary">参数</span>
+              <span id="params-fold-act" class="params-fold-act">调参</span>
+              <svg class="ic params-fold-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <form id="notes-form" class="params-form">
+              <div class="params-row-1">
+                <label class="param-bean">
+                  <span class="param-lbl">豆子</span>
+                  <select id="bean-select"><option value="">不关联豆库</option></select>
+                </label>
+                <label class="param-sm">
+                  <span class="param-lbl">粉量 / g</span>
+                  <input id="dose" type="number" inputmode="decimal" min="0.1" max="200" step="0.1" placeholder="15">
+                </label>
+                <div class="temp-dial-field">
+                  <span class="param-lbl">水温</span>
+                  <div class="temp-dial-capsule">
+                    <button id="temp-dec-btn" class="icon-btn td-nudge" type="button" aria-label="降低1度">−</button>
+                    <div id="temp-wheel-track" class="temp-dial-knob" role="slider" tabindex="0" aria-label="水温轮盘" aria-valuemin="80" aria-valuemax="100" aria-valuenow="92" title="调温">
+                      <svg id="temp-dial-svg" class="temp-dial-svg" viewBox="0 0 46 46" aria-hidden="true">
+                        <path class="td-track" d="M 10.3 35.7 A 18 18 0 1 1 35.7 35.7"/>
+                        <path id="temp-dial-arc" class="td-arc" d="M 10.3 35.7 A 18 18 0 0 1 28.5 5.8"/>
+                        <circle id="temp-dial-dot" class="td-dot" cx="28.5" cy="5.8" r="3"/>
+                      </svg>
+                      <strong id="temp-wheel-val" class="td-val">92°</strong>
+                    </div>
+                    <button id="temp-inc-btn" class="icon-btn td-nudge" type="button" aria-label="升高1度">+</button>
+                  </div>
+                  <input id="temp" type="hidden" value="92">
+                </div>
+              </div>
+
+              <div class="params-row-2">
+                <div class="param-grind">
+                  <div class="param-grind-head">
+                    <label class="param-grind-lbl-wrap" for="grind-eval">
+                      <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
+                    </label>
+                    <button id="grind-bed-jump-btn" class="grind-jump-pill" type="button" hidden>粉床图</button>
+                  </div>
+                  <div class="grind-row-shell">
+                    <div class="grind-input-group">
+                      <input id="grind-eval" type="text" maxlength="40" placeholder="研磨度 / 刻度">
+                      <input id="grind-bed-file" type="file" accept="image/*" hidden>
+                      <button id="grind-bed-photo-btn" class="grind-cam-btn owner-only" type="button" aria-label="拍粉床" title="拍粉床">
+                        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                        <span>拍粉床</span>
+                      </button>
+                    </div>
+                    <div id="grind-rail" class="grind-rail" role="radiogroup" aria-label="研磨度">
+                      <button class="grind-step-btn" type="button" data-grind="极细" aria-pressed="false">极细</button>
+                      <button class="grind-step-btn" type="button" data-grind="偏细" aria-pressed="false">偏细</button>
+                      <button class="grind-step-btn" type="button" data-grind="中细" aria-pressed="false">中细</button>
+                      <button class="grind-step-btn" type="button" data-grind="偏粗" aria-pressed="false">偏粗</button>
+                      <button class="grind-step-btn" type="button" data-grind="粗" aria-pressed="false">粗</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="params-bar-foot">
+                <button id="notes-toggle-btn" class="notes-toggle-btn" type="button" aria-expanded="false" aria-controls="notes-drawer">
+                  <span id="notes-toggle-label">+ 备注</span>
+                </button>
+                <div class="params-bar-actions">
+                  <span id="save-state" class="save-state-pill" role="status"></span>
+                  <button id="save" type="submit" class="quiet-btn param-save-btn" hidden>保存</button>
+                  <button id="brew-delete-btn" type="button" class="quiet-btn danger-btn owner-only" hidden>删除</button>
+                </div>
+              </div>
+
+              <div id="notes-drawer" class="notes-drawer" hidden>
+                <input id="notes" class="param-notes-inp" type="text" maxlength="2000" placeholder="备注" aria-label="冲煮备注">
+              </div>
+            </form>
           </section>
 
           <div id="below-hero-grid" class="below-hero-grid">
@@ -430,7 +430,7 @@
       <section id="latte-view" hidden>
         <div class="beans-toolbar">
           <div>
-            <h2>拉花照片墙</h2>
+            <h2>拉花墙</h2>
           </div>
           <div class="beans-actions">
             <button id="latte-upload-btn" class="primary" type="button">
@@ -524,7 +524,7 @@
 <div id="brew-sheet" class="sheet-backdrop" hidden>
   <div class="sheet" role="dialog" aria-label="切换冲煮记录">
     <div class="sheet-head">
-      <h3>选择冲煮记录</h3>
+      <h3>选记录</h3>
       <div class="sheet-head-actions">
         <button id="sheet-practice-toggle" class="practice-toggle" type="button" hidden></button>
         <button id="sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
@@ -540,7 +540,7 @@
   <div class="sheet latte-sheet" role="dialog" aria-modal="true" aria-label="上传拉花作品">
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head">
-      <h3>上传拉花作品</h3>
+      <h3>上传拉花</h3>
       <button id="latte-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -550,17 +550,17 @@
       <button id="latte-pick-box" class="latte-pick-box" type="button">
         <div id="latte-pick-placeholder" class="latte-pick-placeholder">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <strong>拍摄或选择拉花图</strong>
+          <strong>选拉花图</strong>
         </div>
         <img id="latte-preview-img" class="latte-preview-img" alt="拉花预览图" hidden>
       </button>
       <div class="latte-pattern-wrap">
-        <span class="guest-claim-title">本次目标图案（选填）</span>
+        <span class="guest-claim-title">图案</span>
         <div id="latte-pattern-chips" class="latte-chip-row"></div>
       </div>
-      <label>自评或困扰（选填）<input id="latte-note-input" type="text" maxlength="300" placeholder="例如：350ml 缸、冰博克，觉得收尾有点糊"></label>
+      <label>自评<input id="latte-note-input" type="text" maxlength="300" placeholder="例如：350ml 缸、冰博克，收尾略糊"></label>
       <div class="guest-actions">
-        <button id="latte-submit-btn" class="primary" type="submit" disabled>先选择拉花照片</button>
+        <button id="latte-submit-btn" class="primary" type="submit" disabled>先选照片</button>
       </div>
     </form>
   </div>
@@ -603,7 +603,7 @@
     <div class="share-sheet-actions">
       <button id="share-poster-send" class="primary share-primary-btn" type="button" disabled>生成中...</button>
       <button id="share-poster-save" class="quiet-btn share-secondary-btn" type="button" disabled>保存</button>
-      <button id="share-link-copy" class="quiet-btn share-secondary-btn" type="button">复制链接</button>
+      <button id="share-link-copy" class="quiet-btn share-secondary-btn" type="button">复制</button>
     </div>
   </div>
 </div>
@@ -620,7 +620,7 @@
     <form id="guest-form" class="guest-form">
       <input id="guest-nick-input" type="text" maxlength="30" autocomplete="nickname" placeholder="输入昵称">
       <div id="guest-claim-box" class="guest-claim-box" hidden>
-        <span class="guest-claim-title">勾选归并你过往的匿名记录</span>
+        <span class="guest-claim-title">归并记录</span>
         <div id="guest-claim-list" class="guest-claim-list"></div>
       </div>
       <div class="guest-actions">
@@ -634,7 +634,7 @@
   <div class="sheet guest-sheet" role="dialog" aria-modal="true" aria-labelledby="weight-sheet-title">
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head">
-      <h3 id="weight-sheet-title">修改整袋净重</h3>
+      <h3 id="weight-sheet-title">改净重</h3>
       <button id="weight-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -653,7 +653,7 @@
   <div class="sheet timer-sheet" role="dialog" aria-modal="true" aria-label="无秤计时与录杯">
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head tm-sheet-head">
-      <h3>记一杯手冲</h3>
+      <h3>记一杯</h3>
       <button id="timer-sheet-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -661,9 +661,9 @@
 
     <div class="tm-param-bar">
       <div class="tm-mode-tabs tm-mode-tabs-3" role="tablist">
-        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">实时计时</button>
-        <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">10秒补录</button>
-        <button id="tm-tab-ble" class="tm-mode-tab" type="button" aria-pressed="false">连蓝牙秤</button>
+        <button id="tm-tab-live" class="tm-mode-tab selected" type="button" aria-pressed="true">计时</button>
+        <button id="tm-tab-quick" class="tm-mode-tab" type="button" aria-pressed="false">补录</button>
+        <button id="tm-tab-ble" class="tm-mode-tab" type="button" aria-pressed="false">蓝牙秤</button>
       </div>
       <button id="tm-param-summary-btn" class="tm-param-pill" type="button" aria-expanded="false" aria-controls="tm-param-drawer">
         <span class="active-dot"></span>
@@ -677,7 +677,7 @@
           <label>粉量 / g<input id="tm-dose" type="number" inputmode="decimal" min="1" max="200" step="0.1" value="15"></label>
           <label>水温 / °C<input id="tm-temp" type="number" inputmode="decimal" min="50" max="100" step="0.5" value="92"></label>
         </div>
-        <label class="tm-note-label">短备注（选填）<input id="tm-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨、三段式"></label>
+        <label class="tm-note-label">备注<input id="tm-notes" type="text" maxlength="300" placeholder="V60 01、中细研磨（选填）"></label>
       </div>
     </div>
 
@@ -722,16 +722,16 @@
 
           <form id="tm-quick-panel" class="tm-quick-panel" hidden>
             <div class="tm-quick-grid">
-              <label>总注水量 / g<input id="qk-water" type="number" inputmode="decimal" min="30" max="2000" step="1" value="240" required></label>
-              <label>时长（分）<input id="qk-min" type="number" inputmode="numeric" min="0" max="15" step="1" value="2" required></label>
-              <label>时长（秒）<input id="qk-sec" type="number" inputmode="numeric" min="0" max="59" step="1" value="20" required></label>
+              <label>水量 / g<input id="qk-water" type="number" inputmode="decimal" min="30" max="2000" step="1" value="240" required></label>
+              <label>分<input id="qk-min" type="number" inputmode="numeric" min="0" max="15" step="1" value="2" required></label>
+              <label>秒<input id="qk-sec" type="number" inputmode="numeric" min="0" max="59" step="1" value="20" required></label>
             </div>
             <div class="tm-preset-wrap">
               <span class="guest-claim-title">注水节奏</span>
               <div id="qk-preset-row" class="tm-preset-row"></div>
             </div>
-            <label>冲煮备注（选填）<input id="qk-notes" type="text" maxlength="300" placeholder="例如：折纸滤杯、偏甜干净"></label>
-            <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存这杯并生成曲线</button>
+            <label>备注<input id="qk-notes" type="text" maxlength="300" placeholder="折纸滤杯、偏甜干净（选填）"></label>
+            <button id="qk-submit-btn" class="primary tm-main-btn" type="submit">保存曲线</button>
           </form>
         </div>
 
@@ -746,9 +746,7 @@
       </div>
 
       <div id="tm-ble-panel" class="tm-ble-panel" hidden>
-        <div id="ble-unsupported" class="notice" hidden>
-          当前浏览器暂不支持网页直连蓝牙。请用电脑或安卓 Chrome / Edge 直接配对 BOOKOO / 泰摩蓝牙电子秤；iPhone 用户可用 Bluefy 浏览器打开本页，或先切回「实时计时」使用。
-        </div>
+        <div id="ble-unsupported" class="notice" hidden>蓝牙不可用</div>
         <div id="ble-connect-wrap" class="ble-connect-wrap">
           <div class="ble-head-row">
             <span id="ble-status-badge" class="ble-status-badge">未连接蓝牙秤</span>
@@ -776,12 +774,12 @@
             <div id="ble-trim-bar" class="ble-trim-bar" hidden>
               <span id="ble-trim-info" class="ble-trim-info"></span>
               <div class="ble-trim-acts">
-                <button id="ble-trim-auto-btn" class="tm-tweak-btn" type="button">自动去移杯</button>
+                <button id="ble-trim-auto-btn" class="tm-tweak-btn" type="button">去移杯</button>
                 <button id="ble-trim-reset-btn" class="tm-tweak-btn" type="button">保留全段</button>
               </div>
             </div>
           </div>
-          <label class="tm-note-label">短备注（选填）<input id="ble-notes" type="text" maxlength="300" placeholder="例如：V60 01、中细研磨"></label>
+          <label class="tm-note-label">备注<input id="ble-notes" type="text" maxlength="300" placeholder="V60 01、中细研磨（选填）"></label>
           <div class="tm-action-row">
             <button id="ble-rec-btn" class="quiet-btn tm-main-btn" type="button" hidden>开始录制</button>
             <button id="ble-stop-btn" class="tm-finish-btn" type="button" hidden>停止</button>
@@ -809,7 +807,7 @@
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head sp-modal-head">
       <div class="sp-head-text">
-        <h3>开一间我的吧台</h3>
+        <h3>开吧台</h3>
       </div>
       <button id="space-claim-close" class="icon-btn sheet-close" type="button" aria-label="关闭">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -834,7 +832,7 @@
       </div>
 
       <div class="sp-field">
-        <label class="sp-lbl" for="sp-slug"><span>专属网址</span><small>字母或数字</small></label>
+        <label class="sp-lbl" for="sp-slug"><span>专属网址</span></label>
         <div class="sp-slug-wrap">
           <span id="sp-slug-prefix" class="sp-slug-prefix">/s/</span>
           <input id="sp-slug" type="text" maxlength="24" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aming-bar">
@@ -842,18 +840,18 @@
       </div>
 
       <div class="sp-field">
-        <label class="sp-lbl" for="sp-passcode"><span>管理口令</span><small>换设备时找回</small></label>
-        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="设置 4 位以上口令">
+        <label class="sp-lbl" for="sp-passcode"><span>管理口令</span></label>
+        <input id="sp-passcode" type="password" minlength="4" maxlength="40" required autocomplete="new-password" placeholder="4 位以上口令，换设备找回">
       </div>
 
       <div class="sp-field">
-        <label class="sp-lbl" for="sp-subtitle"><span>简介</span><small>选填</small></label>
-        <input id="sp-subtitle" type="text" maxlength="80" placeholder="一句话介绍你的冲煮风格">
+        <label class="sp-lbl" for="sp-subtitle"><span>简介</span></label>
+        <input id="sp-subtitle" type="text" maxlength="80" placeholder="一句话介绍（选填）">
       </div>
 
       <p id="sp-claim-error" class="form-error" role="alert"></p>
       <div class="sp-submit-row">
-        <button id="sp-claim-submit" class="primary sp-submit-btn" type="submit">创建我的吧台</button>
+        <button id="sp-claim-submit" class="primary sp-submit-btn" type="submit">建吧台</button>
       </div>
     </form>
   </div>
@@ -876,7 +874,7 @@
         <div class="sp-lbl"><span>分享链接</span></div>
         <div class="sp-share-row">
           <input id="sp-share-url" type="text" readonly aria-label="吧台分享链接">
-          <button id="sp-share-copy-btn" class="primary copy-btn" type="button">复制</button>
+          <button id="sp-share-copy-btn" class="quiet-btn copy-btn" type="button">复制</button>
         </div>
       </div>
 
@@ -898,28 +896,27 @@
           <input id="sp-edit-title" type="text" maxlength="30" required>
         </div>
         <div class="sp-field">
-          <label class="sp-lbl" for="sp-edit-subtitle"><span>简介</span><small>选填</small></label>
-          <input id="sp-edit-subtitle" type="text" maxlength="80" placeholder="一句话介绍你的吧台">
+          <label class="sp-lbl" for="sp-edit-subtitle"><span>简介</span></label>
+          <input id="sp-edit-subtitle" type="text" maxlength="80" placeholder="一句话介绍（选填）">
         </div>
         <p id="sp-manage-error" class="form-error" role="alert"></p>
-        <button id="sp-edit-submit" class="primary sp-submit-btn" type="submit">保存修改</button>
+        <button id="sp-edit-submit" class="primary sp-submit-btn" type="submit">保存</button>
       </form>
-      <a id="sp-manage-home-link" class="sp-text-link" href="../../">返回主吧台</a>
+      <a id="sp-manage-home-link" class="sp-text-link" href="../../">主吧台</a>
     </div>
 
     <div id="sp-unlock-panel" class="sp-form" hidden>
-      <p class="sp-muted-note">输入吧主口令以编辑这间吧台</p>
       <form id="sp-unlock-form" class="sp-edit-form">
         <div class="sp-field">
           <label class="sp-lbl" for="sp-unlock-pass"><span>吧主口令</span></label>
-          <input id="sp-unlock-pass" type="password" minlength="4" maxlength="40" required autocomplete="current-password" placeholder="输入认领时设置的口令">
+          <input id="sp-unlock-pass" type="password" minlength="4" maxlength="40" required autocomplete="current-password" placeholder="输入吧主口令">
         </div>
         <p id="sp-unlock-error" class="form-error" role="alert"></p>
-        <button id="sp-unlock-submit" class="primary sp-submit-btn" type="submit">解锁管理权限</button>
+        <button id="sp-unlock-submit" class="primary sp-submit-btn" type="submit">解锁</button>
       </form>
       <div class="sp-unlock-footer">
-        <button id="sp-unlock-claim-btn" class="quiet-btn" type="button">开我的吧台</button>
-        <a class="quiet-btn" href="../../">去主吧台</a>
+        <button id="sp-unlock-claim-btn" class="quiet-btn" type="button">开吧台</button>
+        <a class="quiet-btn" href="../../">主吧台</a>
       </div>
     </div>
   </div>
@@ -981,7 +978,7 @@
   <div id="lightbox-bar" class="lightbox-bar" hidden>
     <span id="lightbox-caption"></span>
     <div id="lightbox-blend-wrap" class="lightbox-blend-wrap" hidden>
-      <label class="lightbox-blend-lbl">叠层透明度 <input id="lightbox-blend" type="range" min="0" max="100" value="100" aria-label="叠层透明度"></label>
+      <label class="lightbox-blend-lbl">透明度 <input id="lightbox-blend" type="range" min="0" max="100" value="100" aria-label="透明度"></label>
     </div>
     <div class="lightbox-btns">
       <button id="lightbox-compare-btn" class="lightbox-switch" type="button" hidden>拉帘对照</button>

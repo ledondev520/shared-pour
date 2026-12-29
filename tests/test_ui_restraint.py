@@ -1,0 +1,60 @@
+"""Guardrails enforcing Shared Pour's minimalist UI copy & single-focus layout budget."""
+import re
+import unittest
+from pathlib import Path
+
+WEB_DIR = Path(__file__).resolve().parents[1] / "server" / "web"
+BANNED_MODIFIERS = ("一键", "立即", "点击查看")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+class UIRestraintTests(unittest.TestCase):
+    def test_no_banned_modifiers_in_web_chrome(self):
+        targets = [
+            WEB_DIR / "index.html",
+            WEB_DIR / "beans.js",
+            WEB_DIR / "coach_viz.js",
+            WEB_DIR / "space_ui.js",
+            WEB_DIR / "latte.js",
+            WEB_DIR / "brew_timer.js",
+        ]
+        for path in targets:
+            text = path.read_text("utf-8")
+            for word in BANNED_MODIFIERS:
+                self.assertNotIn(word, text, f"Banned modifier '{word}' found in {path.name}")
+
+    def test_static_buttons_and_labels_stay_within_four_cjk_chars(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        for tag in ("button", "label"):
+            for m in re.finditer(rf"<{tag}\b([^>]*)>(.*?)</{tag}>", html, re.S):
+                attrs, inner = m.group(1), m.group(2)
+                if 'class="sr-only"' in attrs:
+                    continue
+                # Strip nested tags like <svg>, <input>, <select>, <em>, <span class="tm-param-text">
+                cleaned = re.sub(r"<(svg|select|em)\b[^>]*>.*?</\1>", "", inner, flags=re.S)
+                cleaned = re.sub(r'<span[^>]*id="(?:tm-param-summary-text|params-fold-summary|active-bean-label|desk-bean-label)"[^>]*>.*?</span>', "", cleaned, flags=re.S)
+                cleaned = re.sub(r'<span[^>]*class="(?:active-bean-eyebrow|entry-mob-txt|tm-param-edit)"[^>]*>.*?</span>', "", cleaned, flags=re.S)
+                cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+                text = re.sub(r"\s+", " ", cleaned).strip()
+                cjk_count = len(CJK_RE.findall(text))
+                self.assertLessEqual(
+                    cjk_count, 4,
+                    f"<{tag}> copy '{text}' ({cjk_count} CJK chars) exceeds 4-char minimalist budget",
+                )
+
+    def test_single_focus_layout_and_primary_button_restraint(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        # Hero card must appear BEFORE brew-params-card in DOM order
+        hero_pos = html.index('class="stage-card hero-card"')
+        params_pos = html.index('id="brew-params-card"')
+        self.assertLess(hero_pos, params_pos, "Hero card must render before brew-params-card")
+        # Space owner panel must have only one solid primary button (save, not copy)
+        self.assertIn('id="sp-share-copy-btn" class="quiet-btn copy-btn"', html)
+        self.assertNotIn('class="sp-muted-note"', html)
+        # Empty latte wall hides duplicate top primary button
+        latte_js = (WEB_DIR / "latte.js").read_text("utf-8")
+        self.assertIn("$('latte-upload-btn').hidden = latteList.length === 0", latte_js)
+
+
+if __name__ == "__main__":
+    unittest.main()

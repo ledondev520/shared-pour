@@ -633,6 +633,7 @@ function renderLatteWall(force = false) {
   if (!grid || !empty) return;
   if ($('latte-count')) $('latte-count').textContent = String(latteList.length);
   empty.hidden = latteList.length > 0;
+  if ($('latte-upload-btn')) $('latte-upload-btn').hidden = latteList.length === 0;
   renderLatteStats();
   const sig = computeLatteSig();
   if (!force && sig === lastLatteSig) return;
@@ -746,7 +747,7 @@ function closeLatteSheet() {
   if ($('latte-note-input')) $('latte-note-input').value = '';
   if ($('latte-preview-img')) { $('latte-preview-img').hidden = true; $('latte-preview-img').src = ''; }
   if ($('latte-pick-placeholder')) $('latte-pick-placeholder').hidden = false;
-  if ($('latte-submit-btn')) $('latte-submit-btn').disabled = true;
+  if ($('latte-submit-btn')) { $('latte-submit-btn').disabled = true; $('latte-submit-btn').textContent = '先选照片'; }
 }
 
 function openLatteSheet() {
@@ -805,10 +806,10 @@ function initLatteEvents() {
         $('latte-preview-img').hidden = false;
       }
       if ($('latte-pick-placeholder')) $('latte-pick-placeholder').hidden = true;
-      if (btn) { btn.disabled = false; btn.textContent = latteAiEnabled ? '上传并请 Leon 点评' : '发布到拉花照片墙'; }
+      if (btn) { btn.disabled = false; btn.textContent = latteAiEnabled ? '上传点评' : '发布'; }
     } catch (err) {
       pendingLattePhoto = null;
-      if (btn) { btn.disabled = true; btn.textContent = '先选择拉花照片'; }
+      if (btn) { btn.disabled = true; btn.textContent = '先选照片'; }
       toast(err.message);
     }
   });

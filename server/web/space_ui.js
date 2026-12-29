@@ -94,13 +94,13 @@ function applySpaceStatus(status) {
     spaceBtn.classList.toggle('owned', Boolean((!isPersonal && mine) || (isPersonal && sp.is_owner)));
     if (!isPersonal) {
       spaceLbl.textContent = mine ? '我的吧台' : '开吧台';
-      spaceBtn.title = mine ? `进入我的专属吧台：${mine.title}` : '免费认领一间属于你的个人咖啡吧台';
+      spaceBtn.title = mine ? '我的吧台' : '开吧台';
     } else if (sp.is_owner) {
       spaceLbl.textContent = '吧台管理';
-      spaceBtn.title = '查看分享链接、每日 AI 额度与吧台设置';
+      spaceBtn.title = '吧台管理';
     } else {
       spaceLbl.textContent = '解锁吧主';
-      spaceBtn.title = '输入吧主口令以解锁编辑权限';
+      spaceBtn.title = '解锁吧主';
     }
   }
 

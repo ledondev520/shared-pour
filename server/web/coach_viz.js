@@ -1162,7 +1162,7 @@ function renderHeroSvgViz(data) {
       btn.type = 'button';
       btn.dataset.phase = key;
       btn.setAttribute('aria-pressed', String(_activePhaseKey === key));
-      btn.title = `点击查看「${lbl}」打分原因并在曲线上定位`;
+      btn.title = `${lbl}打分`;
       btn.append(buildScoreRingSvg(lbl, val, 5));
       btn.addEventListener('click', () => focusBrewPhase(key));
       host.append(btn);
@@ -1231,7 +1231,7 @@ function renderHeroTaste(data) {
   }
 }
 
-function setHeroPrimary(label, iconKind, onClick) {
+function setHeroPrimary(label, iconKind, onClick, isTastingAction = false) {
   const btn = $('hero-primary-btn');
   const lbl = $('hero-primary-label');
   const icWrap = $('hero-primary-icon');
@@ -1242,6 +1242,8 @@ function setHeroPrimary(label, iconKind, onClick) {
     if (iconKind === 'play') icWrap.append(_vizNavIcon('play'));
     else if (iconKind) icWrap.append(svgIcon(iconKind, false));
   }
+  const tasteBtn = $('hero-tasting-btn');
+  if (tasteBtn) tasteBtn.hidden = Boolean(isTastingAction);
   _heroPrimaryAction = onClick;
 }
 
@@ -1253,7 +1255,7 @@ function renderHeroCoaching(data) {
 
   if (!data || data._partial) {
     box.hidden = true;
-    setHeroPrimary('查看冲煮曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    setHeroPrimary('看曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
     return;
   }
 
@@ -1268,7 +1270,7 @@ function renderHeroCoaching(data) {
     lbl.append(svgIcon('spark', false), element('span', '', '正在实时记录'));
     head.append(lbl);
     box.append(head, element('p', 'hero-takeaway-text', '实时记录中'));
-    setHeroPrimary('查看实时曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    setHeroPrimary('看曲线', '', () => $('chart-card')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
     return;
   }
 
@@ -1276,7 +1278,7 @@ function renderHeroCoaching(data) {
     box.hidden = false;
     box.classList.add('pending');
     box.append(element('span', '', '短练习 / 试水记录'));
-    setHeroPrimary('查看正式冲煮记录', '', () => {
+    setHeroPrimary('看记录', '', () => {
       const formal = visibleBrews().find(b => !b.practice);
       if (mobileMq.matches) $('brew-picker-btn')?.click();
       else if (formal) selectBrew(formal.id);
@@ -1288,11 +1290,12 @@ function renderHeroCoaching(data) {
   if (rv && rv.status === 'pending') {
     box.hidden = false;
     box.classList.add('pending');
-    box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在结合曲线与豆卡琢磨下一壶建议...'));
-    setHeroPrimary('写一句喝后感', 'comment', () => {
+    box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在复盘...'));
+    setHeroPrimary('写品鉴', 'comment', () => {
+      if (typeof applyBrewRole === 'function') applyBrewRole('taster');
       $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
       setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
-    });
+    }, true);
     return;
   }
 
@@ -1311,27 +1314,29 @@ function renderHeroCoaching(data) {
       box.hidden = true;
     }
     if (tl.length && _openPacerFn) {
-      setHeroPrimary('领航冲下一杯', 'play', () => { if (_openPacerFn) _openPacerFn(); });
+      setHeroPrimary('冲下一杯', 'play', () => { if (_openPacerFn) _openPacerFn(); });
     } else {
-      setHeroPrimary('写一句品鉴感受', 'comment', () => {
+      setHeroPrimary('写品鉴', 'comment', () => {
+        if (typeof applyBrewRole === 'function') applyBrewRole('taster');
         $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
         setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
-      });
+      }, true);
     }
     return;
   }
 
   if (!rv && data.ai_enabled) {
     box.hidden = true;
-    setHeroPrimary('请 Leon 复盘这杯', 'spark', () => triggerReview(data.id));
+    setHeroPrimary('请复盘', 'spark', () => triggerReview(data.id));
     return;
   }
 
   box.hidden = true;
-  setHeroPrimary('写一句品鉴感受', 'comment', () => {
+  setHeroPrimary('写品鉴', 'comment', () => {
+    if (typeof applyBrewRole === 'function') applyBrewRole('taster');
     $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
     setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
-  });
+  }, true);
 }
 
 function renderReview(data) {
@@ -1381,7 +1386,7 @@ function renderReview(data) {
   const hasNewComment = (data.comments || []).some(c => Number(c.created_ms || 0) > revAt);
   const isStale = Boolean(!rerun.hidden && rv.status === 'ready' && (hasNewComment || _tasteChangedBrews.has(data.id)));
   rerun.classList.toggle('stale', isStale);
-  rerun.title = isStale ? '有新味道或品鉴记录，点此立即更新下一杯配方' : '重新生成下一杯配方';
+  rerun.title = isStale ? '更新配方' : '重算配方';
 
   if (rv.status === 'pending') {
     const box = element('div', 'ai-pending');

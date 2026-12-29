@@ -868,7 +868,7 @@ async function shareSameBeanLink(bean, btn) {
     }
     if (!code) throw new Error('生成同款豆链接失败');
     const url = _sharedBeanShareUrl(code);
-    const txt = `同款豆「${bean.name}」共饮本，点开一键收进你的吧台，一起叠雷达比冲法：${url}`;
+    const txt = `同款豆「${bean.name}」共饮本，点开收进你的吧台，一起叠雷达比冲法：${url}`;
     if (typeof trackUxEvent === 'function') trackUxEvent('shared_bean_share', code);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(txt);
@@ -906,7 +906,7 @@ function _ensureSharedBeanBound() {
   $('sb-copy-link-btn')?.addEventListener('click', async () => {
     if (!_sbCurrentCode) return;
     const url = _sharedBeanShareUrl(_sbCurrentCode);
-    const txt = `同款豆「${_sbCurrentTitle || '精品咖啡豆'}」共饮本，点开一键收进你的吧台，一起叠雷达比冲法：${url}`;
+    const txt = `同款豆「${_sbCurrentTitle || '精品咖啡豆'}」共饮本，点开收进你的吧台，一起叠雷达比冲法：${url}`;
     if (typeof _copyTextToClipboard === 'function') _copyTextToClipboard(txt, '已复制同款豆链接，直接发群里即可');
     else { try { await navigator.clipboard.writeText(txt); toast('已复制同款豆链接'); } catch { prompt('复制链接：', txt); } }
   });
@@ -983,7 +983,7 @@ function _renderSharedBeanBody(hub) {
         location.href = `${base}${encodeURIComponent(mySp.slug)}/?import_bean=${encodeURIComponent(_sbCurrentCode)}`;
       });
     } else {
-      impBtn.textContent = '开吧台收豆';
+      impBtn.textContent = '收进吧台';
       impBtn.addEventListener('click', () => {
         window.__pendingImportBeanCode = _sbCurrentCode;
         closeSharedBeanSheet();

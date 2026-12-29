@@ -155,14 +155,7 @@ function syncMobileParamsAutoOpen(data) {
   if (!data || !data.id) return;
   const readOnly = typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly();
   if (readOnly) return;
-  if (_paramsManualFold.has(data.id)) {
-    setMobileParamsOpen(_paramsManualFold.get(data.id));
-    return;
-  }
-  const hasTemp = data.temp_c != null && Number.isFinite(Number(data.temp_c));
-  const hasGrind = Boolean(String(data.grind_eval || '').trim());
-  const needsTuning = !data.practice && data.status !== 'running' && (!hasTemp || !hasGrind);
-  setMobileParamsOpen(needsTuning);
+  setMobileParamsOpen(Boolean(_paramsManualFold.get(data.id)));
 }
 
 function syncGrindBedState(data) {
@@ -175,7 +168,7 @@ function syncGrindBedState(data) {
   const bedPending = comments.some(c => (c.has_image || c.image_url) && (c.ai_reply_status === 'pending' || c.guide_status === 'pending'));
   if (badge) {
     if (bedPending) {
-      badge.textContent = '后台判研中...';
+      badge.textContent = '判研中';
       badge.classList.add('pending');
       badge.hidden = false;
     } else if (data?.grind_source === 'bed_photo') {
@@ -190,7 +183,7 @@ function syncGrindBedState(data) {
   if (jumpBtn) {
     jumpBtn.hidden = !bedComment;
     if (bedComment) {
-      jumpBtn.textContent = (bedComment.guide_url || bedComment.guide_thumb_url) ? '看粉床导图 ›' : '看粉床图 ›';
+      jumpBtn.textContent = (bedComment.guide_url || bedComment.guide_thumb_url) ? '粉床导图' : '粉床图';
     }
   }
 }

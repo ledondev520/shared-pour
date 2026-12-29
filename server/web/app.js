@@ -54,7 +54,7 @@ function updateOnboardStrip() {
   wrap.hidden = onboardDismissed || view !== 'all' || isEmpty || isReadOnly || isPersonal || isHw;
   const spBtn = $('onboard-space-btn'), spLbl = $('onboard-space-label');
   if (spBtn) spBtn.hidden = isPersonal;
-  if (spLbl && typeof myOwnedSpace !== 'undefined') spLbl.textContent = myOwnedSpace ? '进我的吧台' : '开我的吧台';
+  if (spLbl && typeof myOwnedSpace !== 'undefined') spLbl.textContent = myOwnedSpace ? '我的吧台' : '开吧台';
 }
 
 function showLogin() { abortActivePoll(); pause(); $('login').hidden = false; $('app').hidden = true; }
@@ -357,8 +357,8 @@ $('bean-select').addEventListener('change', () => onQuickParamChanged('bean'));
 
 function renderActiveBeanPills(ab) {
   const shortName = ab ? ab.name.split(/[·\s]/)[0] : '';
-  const mobileLabel = ab ? `在喝 · ${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡建豆库';
-  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩 ${ab.remaining_g}g` : ''}` : '拍豆卡 · 建立我的豆子库';
+  const mobileLabel = ab ? `在喝 · ${shortName}${ab.remaining_g != null ? ` · 剩${ab.remaining_g}g` : ''}` : '拍豆卡';
+  const deskLabel = ab ? `${ab.name}${ab.remaining_g != null ? ` · 剩 ${ab.remaining_g}g` : ''}` : '拍豆卡';
   $('active-bean-label').textContent = mobileLabel;
   const deskBar = $('desk-bean-bar');
   deskBar.hidden = false;
