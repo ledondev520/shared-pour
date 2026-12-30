@@ -195,10 +195,18 @@
             </button>
             <form id="notes-form" class="params-form">
               <div class="params-row-1">
-                <label class="param-bean">
-                  <span class="param-lbl">豆子</span>
+                <div class="param-bean">
+                  <div class="param-bean-head">
+                    <label class="param-bean-lbl-wrap" for="bean-select">
+                      <span class="param-lbl">豆子</span>
+                    </label>
+                    <div id="bean-preset-hint" class="bean-preset-hint" hidden>
+                      <span id="bean-preset-text" class="bean-preset-text"></span>
+                      <button id="bean-preset-apply" class="bean-preset-apply" type="button">套用</button>
+                    </div>
+                  </div>
                   <select id="bean-select"><option value="">不关联豆库</option></select>
-                </label>
+                </div>
                 <label class="param-sm">
                   <span class="param-lbl">粉量 / g</span>
                   <input id="dose" type="number" inputmode="decimal" min="0.1" max="200" step="0.1" placeholder="15">
@@ -221,18 +229,16 @@
                 </div>
               </div>
 
-              <div id="bean-preset-hint" class="bean-preset-hint" hidden>
-                <span id="bean-preset-text" class="bean-preset-text"></span>
-                <button id="bean-preset-apply" class="bean-preset-apply" type="button">套用</button>
-              </div>
-
               <div class="params-row-2">
                 <div class="param-grind">
                   <div class="param-grind-head">
                     <label class="param-grind-lbl-wrap" for="grind-eval">
                       <span class="param-lbl">研磨度 <em id="grind-source-badge" class="grind-src-badge" hidden>粉床反哺</em></span>
                     </label>
-                    <button id="grind-bed-jump-btn" class="grind-jump-pill" type="button" hidden>粉床图</button>
+                    <div class="param-grind-head-right">
+                      <div id="grind-recall-pills" class="grind-recall-pills" role="group" aria-label="常用刻度" hidden></div>
+                      <button id="grind-bed-jump-btn" class="grind-jump-pill" type="button" hidden>粉床图</button>
+                    </div>
                   </div>
                   <div class="grind-row-shell">
                     <div class="grind-input-group">
@@ -244,7 +250,6 @@
                         <span>拍粉床</span>
                       </button>
                     </div>
-                    <div id="grind-recall-pills" class="grind-recall-pills" role="group" aria-label="常用刻度" hidden></div>
                     <div class="grind-visual-wrap">
                       <div id="grind-rail" class="grind-rail" role="radiogroup" aria-label="研磨度">
                         <button class="grind-step-btn" type="button" data-grind="极细" aria-pressed="false">

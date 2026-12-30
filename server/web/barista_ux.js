@@ -305,7 +305,10 @@ function initTempWheel() {
     if (!dragging) return;
     const dx = (e.clientX - dragStartX) - (e.clientY - dragStartY) * 0.5;
     const next = Math.max(TEMP_WHEEL_MIN, Math.min(TEMP_WHEEL_MAX, Math.round(dragStartVal + dx / 10)));
-    if (next !== _tempWheelVal) _paintTempDial(next);
+    if (next !== _tempWheelVal) {
+      _paintTempDial(next);
+      syncBeanPresetHintUI();
+    }
   });
   const endDrag = () => {
     if (!dragging) return;
@@ -486,10 +489,17 @@ function _collectGrindHistory(beanId) {
   const beanSeen = new Set();
   const globalGrinds = [];
   const globalSeen = new Set();
+  const histAll = [];
+  const histSeen = new Set();
   for (const b of list) {
     const g = String(b?.grind_eval || '').trim();
     if (!g) continue;
-    if (beanId && Number(b.bean_id) === beanId && (!curId || Number(b.id) !== curId) && !beanSeen.has(g)) {
+    if (!histSeen.has(g)) {
+      histSeen.add(g);
+      histAll.push(g);
+    }
+    if (curId && Number(b.id) === curId) continue;
+    if (beanId && Number(b.bean_id) === beanId && !beanSeen.has(g)) {
       beanSeen.add(g);
       beanGrinds.push(g);
     }
@@ -498,10 +508,10 @@ function _collectGrindHistory(beanId) {
       globalGrinds.push(g);
     }
   }
-  const pills = (beanGrinds.length ? beanGrinds : globalGrinds).slice(0, 3);
+  const pills = beanGrinds.length ? beanGrinds : globalGrinds;
   const all = [];
   const allSeen = new Set();
-  for (const g of [...beanGrinds, ...globalGrinds]) {
+  for (const g of [...beanGrinds, ...globalGrinds, ...histAll]) {
     if (!allSeen.has(g)) { allSeen.add(g); all.push(g); }
   }
   if (beanId && typeof beanList !== 'undefined' && Array.isArray(beanList)) {
@@ -551,6 +561,18 @@ function _syncGrindRecallSelected(val) {
   });
 }
 
+function _getBeanPresetDiff(preset) {
+  if (!preset) return null;
+  const curDose = _parseRecipeNum($('dose')?.value);
+  const curTemp = _parseRecipeNum($('temp')?.value);
+  const curGrind = String($('grind-eval')?.value || '').trim();
+  const doseDiff = preset.dose_g != null && (curDose == null || Math.abs(curDose - preset.dose_g) > 0.01);
+  const tempDiff = preset.temp_c != null && (curTemp == null || Math.abs(curTemp - preset.temp_c) > 0.01);
+  const grindDiff = Boolean(preset.grind_eval) && curGrind !== preset.grind_eval;
+  if (!doseDiff && !tempDiff && !grindDiff) return null;
+  return {doseDiff, tempDiff, grindDiff};
+}
+
 function syncGrindRecallUI(beanIdOverride) {
   const beanId = _getSelectedParamBeanId(beanIdOverride);
   const {pills, all} = _collectGrindHistory(beanId);
@@ -566,20 +588,19 @@ function syncGrindRecallUI(beanIdOverride) {
   const wrap = $('grind-recall-pills');
   if (!wrap) return;
   wrap.replaceChildren();
-  if (!pills.length) {
+  const curVal = String($('grind-eval')?.value || '').trim();
+  const altPills = pills.filter(g => g !== curVal).slice(0, 3);
+  if (!altPills.length) {
     wrap.hidden = true;
     return;
   }
-  const curVal = String($('grind-eval')?.value || '').trim();
-  for (const g of pills) {
+  for (const g of altPills) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'grind-recall-pill';
     btn.dataset.grind = g;
     btn.textContent = g;
-    const on = Boolean(curVal) && curVal === g;
-    btn.classList.toggle('selected', on);
-    btn.setAttribute('aria-pressed', String(on));
+    btn.setAttribute('aria-pressed', 'false');
     btn.addEventListener('click', () => {
       const inp = $('grind-eval');
       if (!inp) return;
@@ -614,17 +635,18 @@ function syncBeanPresetHintUI(beanIdOverride) {
   const box = $('bean-preset-hint');
   const txt = $('bean-preset-text');
   if (!box || !txt) return;
-  if (!preset) {
+  const diff = _getBeanPresetDiff(preset);
+  if (!diff) {
     box.hidden = true;
     txt.textContent = '';
     return;
   }
   const parts = [];
-  if (preset.dose_g != null) parts.push(`${preset.dose_g}g`);
-  if (preset.temp_c != null) parts.push(`${preset.temp_c}°C`);
-  if (preset.grind_eval) parts.push(preset.grind_eval);
+  if (diff.doseDiff) parts.push(`${preset.dose_g}g`);
+  if (diff.tempDiff) parts.push(`${preset.temp_c}°C`);
+  if (diff.grindDiff) parts.push(preset.grind_eval);
   const prefix = preset.source === 'brew' ? '上次' : '配方';
-  txt.textContent = `${prefix} · ${parts.join(' · ')}`;
+  txt.textContent = `${prefix} ${parts.join(' · ')}`;
   box.hidden = false;
 }
 
@@ -632,17 +654,23 @@ function applyBeanPresetHint() {
   if (!_activeBeanPreset) return;
   if (typeof current === 'undefined' || !current || current._partial) return;
   const p = _activeBeanPreset;
-  if (p.dose_g != null && $('dose')) $('dose').value = String(p.dose_g);
-  if (p.temp_c != null && typeof setTempWheelValue === 'function') {
+  const diff = _getBeanPresetDiff(p);
+  if (!diff) {
+    syncBeanPresetHintUI();
+    return;
+  }
+  if (diff.doseDiff && $('dose')) $('dose').value = String(p.dose_g);
+  if (diff.tempDiff && typeof setTempWheelValue === 'function') {
     setTempWheelValue(p.temp_c, {smooth: false, notify: false});
   }
-  if (p.grind_eval && $('grind-eval')) {
+  if (diff.grindDiff && $('grind-eval')) {
     $('grind-eval').value = p.grind_eval;
     syncGrindRailUI(p.grind_eval);
     _syncGrindRecallSelected(p.grind_eval);
+    if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
   }
-  if ($('grind-source-badge')) $('grind-source-badge').hidden = true;
   updateParamsFoldSummary(current);
+  syncBeanParamHints();
   if (typeof saveCurrentBrewParams === 'function') saveCurrentBrewParams(true);
 }
 
