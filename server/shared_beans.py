@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from server import beans, cache_media, sensory
+from server import ai_review, beans, cache_media, notebook, sensory
 
 SHARED_CODE_RE = re.compile(r"^[a-z0-9]{6,16}\Z")
 _NORM_STRIP_RE = re.compile(r"[\s·•\-_/|｜,，、。()（）\[\]【】'\"`]+")
@@ -198,6 +198,57 @@ def resolve_shared_media(db, db_path: str, shared_code: str, kind: str) -> tuple
     raise LookupError("media not found")
 
 
+def _extract_recipe_curve_and_stages(db, b, points_cache=None) -> tuple[list[list[float]], list[dict]]:
+    """Load brew points via notebook cache and extract <=24-point curve + pour stages."""
+    bid = int(b["id"])
+    dur_ms = int(b["duration_ms"] or 0)
+    final_cg = int(b["final_cg"] or 0)
+    b_meta = {
+        "duration_ms": dur_ms,
+        "final_cg": final_cg,
+        "trimmed": int(b["trimmed"] or 0) if "trimmed" in b.keys() else 0,
+        "status": (b["status"] or "done") if "status" in b.keys() else "done",
+    }
+    mjson = (b["manual_points_json"] or "") if "manual_points_json" in b.keys() else ""
+    packed = notebook._load_brew_points(db, bid, b_meta, True, points_cache=points_cache, manual_json=mjson)
+    if not packed:
+        return [], []
+    pts = []
+    for p in packed:
+        if isinstance(p, (list, tuple)) and len(p) >= 2:
+            pts.append({"t": p[0], "w": p[1], "f": p[2] if len(p) > 2 else 0})
+        elif isinstance(p, dict) and "t" in p and "w" in p:
+            pts.append({"t": p["t"], "w": p["w"], "f": p.get("f", 0)})
+    if len(pts) < 2:
+        return [], []
+
+    feats = ai_review.extract_pour_features(pts, {"duration_ms": dur_ms, "final_cg": final_cg})
+    raw_traj = feats.get("trajectory") or []
+    raw_curve = [[p["t_s"], p["w_g"]] for p in raw_traj]
+    if len(raw_curve) > 24:
+        m = len(raw_curve)
+        idxs = [round(i * (m - 1) / 23) for i in range(24)]
+        curve = [raw_curve[i] for i in idxs]
+    else:
+        curve = raw_curve
+
+    phases = feats.get("phases") or []
+    dur_s = round(dur_ms / 1000.0, 1)
+    pour_stages = []
+    for idx, ph in enumerate(phases):
+        hold_end = phases[idx + 1]["start_s"] if idx + 1 < len(phases) else max(ph["end_s"], dur_s)
+        pour_stages.append({
+            "label": "闷蒸" if idx == 0 else f"第{idx + 1}段",
+            "start_s": ph["start_s"],
+            "pour_end_s": ph["end_s"],
+            "hold_end_s": round(float(hold_end), 1),
+            "target_g": ph["end_g"],
+            "added_g": ph["added_g"],
+            "flow_gps": ph["avg_flow_gps"],
+        })
+    return curve, pour_stages
+
+
 def get_shared_bean_hub(
     db,
     db_path: str,
@@ -207,6 +258,7 @@ def get_shared_bean_hub(
     space_id: int = 0,
     client_id: str = "",
     user_id: int = 0,
+    points_cache=None,
 ) -> dict:
     """Return canonical bean info + cross-bar overlaid 5D sensory radar + recipe comparison list."""
     matched, code = _find_group_rows(db, shared_code=shared_code, bean_id=bean_id, space_id=space_id if bean_id is not None else None)
@@ -229,7 +281,7 @@ def get_shared_bean_hub(
     placeholders = ",".join("?" for _ in bean_ids)
     brew_rows = db.execute(
         f"SELECT b.id, b.space_id, b.bean_id, b.started_ms, b.duration_ms, b.final_cg, b.dose_g, b.temp_c, "
-        f"b.grind_eval, b.notes, b.liked, b.source, "
+        f"b.grind_eval, b.notes, b.liked, b.source, b.trimmed, b.status, b.manual_points_json, "
         f"r.summary AS rev_summary, r.coaching_json AS rev_coaching, r.triage_json AS rev_triage "
         f"FROM brews b LEFT JOIN brew_reviews r ON r.brew_id = b.id "
         f"WHERE b.bean_id IN ({placeholders}) AND b.duration_ms >= 15000 AND b.final_cg > 0 "
@@ -239,6 +291,7 @@ def get_shared_bean_hub(
 
     brew_ids = [int(b["id"]) for b in brew_rows]
     comments_by_brew: dict[int, list] = {}
+    brew_radar_key: dict[int, str] = {}
     sensory_entries: list[dict] = []
     viewer_has_tasted = False
 
@@ -264,6 +317,8 @@ def get_shared_bean_hub(
                 water_g = round(float(brow["final_cg"]) / 100.0, 1) if (brow and brow["final_cg"]) else None
                 dose_g = float(brow["dose_g"]) if (brow and brow["dose_g"]) else None
                 ratio = round(water_g / dose_g, 1) if (water_g and dose_g and dose_g > 0) else None
+                if s_obj.get("radar"):
+                    brew_radar_key[bid] = sensory.person_layer_key(author, c["client_id"] or "", int(c["id"]))
                 sensory_entries.append({
                     **s_obj,
                     "_author": author,
@@ -282,6 +337,11 @@ def get_shared_bean_hub(
                 })
 
     sensory_summary = sensory.aggregate_sensory(sensory_entries) if sensory_entries else None
+    valid_layer_keys = {
+        layer["radar_layer_key"]
+        for layer in (sensory_summary or {}).get("layers", [])
+        if layer.get("radar_layer_key")
+    }
 
     recipes = []
     for b in brew_rows[:12]:
@@ -320,6 +380,12 @@ def get_shared_bean_hub(
         except ValueError:
             pass
 
+        curve, pour_stages = _extract_recipe_curve_and_stages(db, b, points_cache=points_cache)
+        r_layer_key = brew_radar_key.get(bid)
+        if r_layer_key not in valid_layer_keys:
+            fallback_key = sensory.person_layer_key(sp_info["title"], "", bid)
+            r_layer_key = fallback_key if fallback_key in valid_layer_keys else None
+
         recipes.append({
             "brew_id": bid if bsid == int(space_id) else None,
             "bar_title": sp_info["title"],
@@ -338,6 +404,9 @@ def get_shared_bean_hub(
             "triage": triage,
             "tendency": tendency,
             "summary": (b["rev_summary"] or "")[:120],
+            "curve": curve,
+            "pour_stages": pour_stages,
+            "radar_layer_key": r_layer_key,
         })
 
     try:

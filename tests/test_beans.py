@@ -696,6 +696,108 @@ class BeanLibraryTests(unittest.TestCase):
                 for ext in ("jpg", "png", "webp"):
                     self.assertFalse((beans_dir / f"bean-{bid}{suffix}.{ext}").exists())
 
+    def test_shared_bean_hub_returns_curves_stages_radar_keys_and_degrades_cleanly(self):
+        from contextlib import closing
+        from server.store import Store
+
+        server = make_server(("127.0.0.1", 0), self.path, "a" * 48, "bookoo-s3-01", public_notebook=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(path, body=None, cookie=None):
+            c = http.client.HTTPConnection(*server.server_address, timeout=3)
+            headers = {"Content-Type": "application/json", "X-Notebook": "1"}
+            if cookie:
+                headers["Cookie"] = cookie
+            c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+            r = c.getresponse()
+            data = json.loads(r.read())
+            set_cookies = r.headers.get_all("Set-Cookie") or []
+            c.close()
+            return r.status, data, "; ".join(sc.split(";", 1)[0] for sc in set_cookies)
+
+        try:
+            code, b1, _ = req("/api/beans", {
+                "name": "巴拿马 翡翠瑰夏", "roaster": "山丘烘焙", "origin": "巴拿马",
+                "process": "水洗", "notes": "茉莉 · 白桃", "weight_g": 150, "analyze": False,
+            })
+            self.assertEqual(code, 200)
+            code, br1, _ = req("/api/brews/manual", {
+                "source": "manual", "duration_s": 145, "final_g": 240,
+                "dose_g": 15, "temp_c": 92, "grind_eval": "C40 24格", "bean_id": b1["id"],
+            })
+            self.assertEqual(code, 200)
+            code, _, _ = req(f"/api/brews/{br1['id']}/comments", {
+                "author": "阿泽", "content": "花香很透亮",
+                "sensory": {"radar": {"aroma": 5, "acidity": 4, "sweetness": 4, "body": 3, "aftertaste": 5}, "colors": ["green"], "notes": ["茉莉花"]},
+            })
+            self.assertEqual(code, 200)
+
+            code, sh, _ = req(f"/api/beans/{b1['id']}/share", {})
+            self.assertEqual(code, 200)
+            shared_code = sh["shared_code"]
+
+            # Second space imports the bean and logs a brew + sensory tasting
+            code, _, sp_cookie = req("/api/spaces", {
+                "title": "林的吧台", "slug": "linbar", "passcode": "1234",
+            })
+            self.assertEqual(code, 200)
+            code, imp, _ = req("/s/linbar/api/beans/import", {"shared_code": shared_code}, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            b2 = imp["bean"]
+            code, br2, _ = req("/s/linbar/api/brews/manual", {
+                "source": "manual", "duration_s": 160, "final_g": 240,
+                "dose_g": 15, "temp_c": 90, "grind_eval": "中细", "bean_id": b2["id"],
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+            code, _, _ = req(f"/s/linbar/api/brews/{br2['id']}/comments", {
+                "author": "林", "content": "尾韵白桃甜",
+                "sensory": {"radar": {"aroma": 4, "acidity": 5, "sweetness": 5, "body": 3, "aftertaste": 4}, "colors": ["yellow"], "notes": ["白桃"]},
+            }, cookie=sp_cookie)
+            self.assertEqual(code, 200)
+
+            # Insert a brew without any recorded points to verify graceful degradation
+            store = Store(self.path)
+            with closing(store.connect()) as db, db:
+                db.execute(
+                    "INSERT INTO brews (space_id, device_id, bean_id, started_ms, last_received_ms, duration_ms, final_cg, dose_g, temp_c, source, status, manual_points_json) "
+                    "VALUES (0, 'bookoo-s3-01', ?, ?, ?, 120000, 22500, 15.0, 91.0, 'scale', 'done', '')",
+                    (b1["id"], 1700000000000, 1700000120000),
+                )
+
+            for ep in (f"/api/beans/{b1['id']}/shared", f"/api/shared-bean/{shared_code}"):
+                code, hub, _ = req(ep)
+                self.assertEqual(code, 200)
+                layers = hub["sensory_summary"]["layers"]
+                self.assertEqual(len(layers), 2)
+                layer_keys = {l["radar_layer_key"] for l in layers}
+                self.assertTrue(all(isinstance(k, str) and k for k in layer_keys))
+
+                by_bar = {r["bar_title"]: r for r in hub["recipes"] if r["curve"]}
+                self.assertEqual(set(by_bar.keys()), {"分杯", "林的吧台"})
+                for title, rec in by_bar.items():
+                    self.assertLessEqual(len(rec["curve"]), 24)
+                    self.assertGreaterEqual(len(rec["curve"]), 2)
+                    self.assertTrue(all(isinstance(pt, list) and len(pt) == 2 for pt in rec["curve"]))
+                    self.assertGreaterEqual(len(rec["pour_stages"]), 1)
+                    st0 = rec["pour_stages"][0]
+                    for field in ("label", "start_s", "pour_end_s", "hold_end_s", "target_g"):
+                        self.assertIn(field, st0)
+                    self.assertIn(rec["radar_layer_key"], layer_keys)
+                # Cross-space privacy: non-current-space recipe keeps brew_id=None
+                self.assertIsNone(by_bar["林的吧台"]["brew_id"])
+                self.assertIsNotNone(by_bar["分杯"]["brew_id"])
+
+                # Pointless brew degrades cleanly to empty curve & stages
+                empty_recs = [r for r in hub["recipes"] if not r["curve"]]
+                self.assertEqual(len(empty_recs), 1)
+                self.assertEqual(empty_recs[0]["curve"], [])
+                self.assertEqual(empty_recs[0]["pour_stages"], [])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
 
 if __name__ == "__main__":
     unittest.main()

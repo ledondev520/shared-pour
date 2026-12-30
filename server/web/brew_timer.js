@@ -24,6 +24,7 @@ let tmCurveDrag = null;
 let mobileLiveCurveOpen = false;
 let lastCurvePaintMs = 0;
 let timerCustomTimeline = null;
+let timerPresetDurationS = null;
 let timerWakeLock = null;
 const TIMER_SESSION_KEY = 'coffee_live_timer_v1:' + (typeof _SPACE_SCOPE !== 'undefined' ? _SPACE_SCOPE : '/');
 
@@ -209,7 +210,10 @@ function _targetDurationSec() {
   if (tl.length) {
     const last = tl[tl.length - 1];
     const endS = Math.round(Number(last.hold_end_s || last.pour_end_s || 0));
-    if (endS >= 45) return Math.min(420, endS);
+    if (endS >= 45) return Math.min(420, Math.max(endS, timerPresetDurationS || 0));
+  }
+  if (timerPresetDurationS && timerPresetDurationS >= 15) {
+    return Math.max(45, Math.min(420, timerPresetDurationS));
   }
   const b = _selectedTimerBean();
   const txt = String(b?.recipe?.target_time || '');
@@ -939,20 +943,27 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
   timerCustomTimeline = (Array.isArray(preset?.customTimeline) && preset.customTimeline.length)
     ? preset.customTimeline.map(s => ({...s}))
     : null;
+  timerPresetDurationS = (Number(preset?.durationS) >= 15) ? Math.round(Number(preset.durationS)) : null;
   _renderTimerBeanSelect(preset?.beanId || null);
   if (preset) {
     if (preset.doseG && $('tm-dose')) $('tm-dose').value = String(preset.doseG);
     if (preset.tempC && $('tm-temp')) $('tm-temp').value = String(preset.tempC);
+    if (preset.grindEval != null && String(preset.grindEval).trim() && $('tm-grind')) {
+      $('tm-grind').value = String(preset.grindEval).trim().slice(0, 40);
+    }
     if ($('tm-target-water')) {
       $('tm-target-water').value = preset.waterG ? String(Math.round(preset.waterG)) : '';
       $('tm-target-water').placeholder = String(_targetTotalWater());
     }
     if (preset.waterG && $('qk-water')) $('qk-water').value = String(Math.round(preset.waterG));
     else if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
-    if (timerCustomTimeline?.length) {
-      const lastS = Math.round(Number(timerCustomTimeline[timerCustomTimeline.length - 1].hold_end_s || timerCustomTimeline[timerCustomTimeline.length - 1].pour_end_s || 140));
-      if ($('qk-min')) $('qk-min').value = String(Math.floor(lastS / 60));
-      if ($('qk-sec')) $('qk-sec').value = String(lastS % 60);
+    const targetDurS = timerPresetDurationS
+      || (timerCustomTimeline?.length
+        ? Math.round(Number(timerCustomTimeline[timerCustomTimeline.length - 1].hold_end_s || timerCustomTimeline[timerCustomTimeline.length - 1].pour_end_s || 140))
+        : null);
+    if (targetDurS) {
+      if ($('qk-min')) $('qk-min').value = String(Math.floor(targetDurS / 60));
+      if ($('qk-sec')) $('qk-sec').value = String(targetDurS % 60);
     }
     _updateTimerParamSummary();
     _renderTimerGuide();

@@ -1,5 +1,6 @@
 """Coffee flavor color-wheel taxonomy and 5D sensory radar aggregation."""
 from collections import Counter
+import hashlib
 import json
 
 RADAR_AXES = (
@@ -128,6 +129,17 @@ def _person_identity(author: str | None, client_id: str | None, fallback_id, ano
     return key, f"咖友 {anon_seq[key]}"
 
 
+def format_radar_layer_key(pkey: str) -> str:
+    if pkey.startswith("cid:"):
+        return f"cid:{hashlib.sha1(pkey.encode('utf-8')).hexdigest()[:10]}"
+    return pkey
+
+
+def person_layer_key(author: str | None, client_id: str | None, fallback_id) -> str:
+    pkey, _ = _person_identity(author, client_id, fallback_id, {})
+    return format_radar_layer_key(pkey)
+
+
 def aggregate_sensory(entries: list[dict]) -> dict | None:
     """Aggregate multiple sensory records into a 5D radar summary + per-person overlay layers."""
     valid = [e for e in entries if isinstance(e, dict) and (e.get("radar") or e.get("colors") or e.get("notes"))]
@@ -211,6 +223,7 @@ def aggregate_sensory(entries: list[dict]) -> dict | None:
         top_color = b["colors"].most_common(1)[0][0] if b["colors"] else ""
         top_notes = [n for n, _ in b["notes"].most_common(3)]
         layer_obj = {
+            "radar_layer_key": format_radar_layer_key(pkey),
             "label": b["label"],
             "count": b["count"],
             "color_key": top_color,
