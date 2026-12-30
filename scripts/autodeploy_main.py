@@ -58,18 +58,41 @@ def _remote_main_sha(repo: Path) -> str:
     return out.split()[0]
 
 
-def _ci_test_passed(gh_repo: str, sha: str) -> tuple[bool, str]:
+def _check_run_status(gh_repo: str, sha: str, name: str = "test") -> tuple[bool, str]:
     raw = _run(["gh", "api", f"repos/{gh_repo}/commits/{sha}/check-runs"], timeout=25)
     runs = (json.loads(raw) or {}).get("check_runs") or []
-    test_runs = [r for r in runs if r.get("name") == "test"]
-    if not test_runs:
+    matched = [r for r in runs if r.get("name") == name]
+    if not matched:
         return False, "no_check_run_yet"
-    latest = sorted(test_runs, key=lambda r: r.get("id", 0))[-1]
+    latest = sorted(matched, key=lambda r: r.get("id", 0))[-1]
     status = latest.get("status") or ""
     conclusion = latest.get("conclusion") or ""
     if status != "completed":
         return False, f"ci_{status}"
     return conclusion == "success", f"ci_{conclusion}"
+
+
+def _ci_test_passed(gh_repo: str, sha: str) -> tuple[bool, str]:
+    ok, state = _check_run_status(gh_repo, sha, "test")
+    if ok or state != "no_check_run_yet":
+        return ok, state
+    # PRs merged by GITHUB_TOKEN do not trigger push workflows on main; verify via the merged PR's head CI.
+    raw = _run(["gh", "api", f"repos/{gh_repo}/commits/{sha}/pulls"], timeout=25)
+    pulls = json.loads(raw) or []
+    for pr in pulls:
+        if not pr.get("merged_at"):
+            continue
+        head = pr.get("head") or {}
+        head_sha = head.get("sha") or ""
+        head_ref = head.get("ref") or ""
+        if not head_sha or not head_ref.startswith("stitch/"):
+            continue
+        t_ok, t_st = _check_run_status(gh_repo, head_sha, "test")
+        m_ok, m_st = _check_run_status(gh_repo, head_sha, "auto-merge")
+        if t_ok and m_ok:
+            return True, f"pr#{pr.get('number')}_ci_success"
+        return False, f"pr#{pr.get('number')}_{t_st}_{m_st}"
+    return False, "no_check_run_yet"
 
 
 def _local_verify(repo: Path) -> None:
