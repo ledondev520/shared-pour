@@ -85,7 +85,12 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("MutationObserver", timer_js)
         self.assertIn("finWater", timer_js)
         self.assertIn("tm-target-water", timer_js)
-        self.assertIn("s.end_s <= durS + 1.5", timer_js)
+        self.assertIn("_reconcileFinishStages", timer_js)
+        self.assertNotIn("s.end_s <= durS + 1.5", timer_js)
+        self.assertIn("_syncFinishInputsFromStages", timer_js)
+        self.assertIn("_onFinishInputsChanged", timer_js)
+        fin_card_chunk = html[html.index('id="tm-finish-card"'):html.index('id="tm-stage-ctrl"')]
+        self.assertIn('id="tm-curve-toggle"', fin_card_chunk)
         # Single-bean view hides search/filter bar; shared bean hub enforces blind tasting & short labels
         self.assertIn("const showSearch = beanList.length > 1", beans_js)
         self.assertNotIn("生成推荐配方", beans_js)
