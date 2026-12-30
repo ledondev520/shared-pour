@@ -496,6 +496,47 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("removeAttribute('src')", block)
         self.assertIsNone(empty_src_re.search(block))
 
+    def test_mobile_timer_ring_and_finish_header_restraint(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        css = (WEB_DIR / "style.css").read_text("utf-8")
+        timer_js = (WEB_DIR / "brew_timer.js").read_text("utf-8")
+
+        # .tm-curve-toggle must never wrap vertically on 390px screens
+        curve_toggle_lines = [ln for ln in css.splitlines() if ln.startswith(".tm-curve-toggle{")]
+        self.assertEqual(len(curve_toggle_lines), 1)
+        self.assertIn("white-space:nowrap", curve_toggle_lines[0])
+        self.assertIn("flex-shrink:0", curve_toggle_lines[0])
+
+        # .tm-phase-label stays comfortably inside the 164px ring track
+        phase_label_lines = [ln for ln in css.splitlines() if ln.startswith(".tm-phase-label{")]
+        self.assertEqual(len(phase_label_lines), 1)
+        self.assertIn("max-width:112px", phase_label_lines[0])
+
+        # Ring card has id="tm-ring-card" and is hidden during finish confirmation
+        self.assertIn('<div id="tm-ring-card" class="tm-ring-card">', html)
+        m = re.search(r"\bfunction\s+_syncTimerControls\s*\([^)]*\)\s*\{", timer_js)
+        self.assertIsNotNone(m, "_syncTimerControls() not found in brew_timer.js")
+        sync_block = _extract_balanced_block(timer_js, m.end() - 1, "{", "}")
+        self.assertIn("$('tm-ring-card').hidden = timerFinishing", sync_block)
+
+        # Finish header title and hint remain concise
+        fin_card_chunk = html[html.index('id="tm-finish-card"'):html.index('id="tm-stage-ctrl"')]
+        self.assertIn('<span class="tm-stage-lbl">确认总量与时长</span>', fin_card_chunk)
+        self.assertIn('<span id="tm-fin-hint" class="tm-stage-suggest">可微调</span>', fin_card_chunk)
+        self.assertIn("'已按参考预填'", timer_js)
+        self.assertIn("`已含 ${timerStages.length} 段`", timer_js)
+        self.assertIn("'可微调'", timer_js)
+        self.assertNotIn("不足 15 秒，已按参考时长预填可改", timer_js)
+
+        # Ring phase labels remain concise so they do not clip against the dashed ring
+        self.assertIn("`参考 ${_fmtClock(targetS * 1000)}`", timer_js)
+        self.assertIn("'冲完点收杯'", timer_js)
+        self.assertIn("`已记 ${timerStages.length} 段`", timer_js)
+        self.assertIn("'已暂停'", timer_js)
+        self.assertNotIn("冲完直接收杯", timer_js)
+        self.assertNotIn("点圆环可暂停", timer_js)
+        self.assertNotIn("点圆环继续", timer_js)
+
 
 if __name__ == "__main__":
     unittest.main()

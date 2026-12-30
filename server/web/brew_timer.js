@@ -82,8 +82,8 @@ function _populateFinishInputs(elapsedMs, overrides = null) {
   if ($('tm-fin-sec')) $('tm-fin-sec').value = finS;
   if ($('tm-fin-hint')) {
     $('tm-fin-hint').textContent = rawDurS < 15
-      ? '不足 15 秒，已按参考时长预填可改'
-      : (timerStages.length ? `已含 ${timerStages.length} 段节点` : '自动生成平滑曲线');
+      ? '已按参考预填'
+      : (timerStages.length ? `已含 ${timerStages.length} 段` : '可微调');
   }
 }
 
@@ -1030,9 +1030,9 @@ function _paintTimerRing() {
   }
   if ($('tm-phase-label')) {
     if (timerFinishing) $('tm-phase-label').textContent = '核对后保存';
-    else if (!timerRunning && nowMs === 0) $('tm-phase-label').textContent = `参考 ${_fmtClock(targetS * 1000)} · 冲完直接收杯`;
-    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '计时中 · 冲完点收杯' : `已记 ${timerStages.length} 段 · 点圆环可暂停`;
-    else $('tm-phase-label').textContent = '已暂停 · 点圆环继续';
+    else if (!timerRunning && nowMs === 0) $('tm-phase-label').textContent = `参考 ${_fmtClock(targetS * 1000)}`;
+    else if (timerRunning) $('tm-phase-label').textContent = timerStages.length === 0 ? '冲完点收杯' : `已记 ${timerStages.length} 段`;
+    else $('tm-phase-label').textContent = '已暂停';
   }
   const addBtn = $('tm-stage-btn');
   if (addBtn) {
@@ -1053,6 +1053,7 @@ function _tickTimer() {
 
 function _syncTimerControls() {
   const started = timerRunning || timerElapsedMs > 0;
+  if ($('tm-ring-card')) $('tm-ring-card').hidden = timerFinishing;
   if ($('tm-finish-card')) $('tm-finish-card').hidden = !timerFinishing;
   if ($('tm-stage-ctrl')) $('tm-stage-ctrl').hidden = true;
   if ($('tm-start-btn')) {
