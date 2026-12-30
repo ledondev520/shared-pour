@@ -117,6 +117,17 @@ def maybe_push_clean_code(repo_dir: Path, workspace_id: str, state: dict, *, dry
     return True
 
 
+def trigger_loop_insights(workspace_id: str, loop_id: str, *, dry_run: bool = False) -> str:
+    if dry_run:
+        return "dry-run"
+    cmd = ["stitch", "generate", "insights", "-w", workspace_id, "--loop", loop_id, "--json"]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if res.returncode != 0:
+        raise RuntimeError(f"stitch generate insights failed ({res.returncode}): {res.stderr or res.stdout}")
+    data = (json.loads(res.stdout) or {}).get("data") or {}
+    return str(data.get("executionId") or data.get("state") or "queued")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync Shared Pour production telemetry & code into Stitch Loop")
     ap.add_argument("-w", "--workspace", default=os.environ.get("SHARED_POUR_STITCH_WS", DEFAULT_WORKSPACE))
@@ -125,6 +136,9 @@ def main() -> int:
     ap.add_argument("--journal-hours", type=int, default=24)
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--sync-code", action="store_true")
+    ap.add_argument("--trigger-insights", action="store_true")
+    ap.add_argument("--trigger-loop", default="Tc-vm7Fatbs")
+    ap.add_argument("--trigger-cooldown-min", type=int, default=20)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -143,9 +157,17 @@ def main() -> int:
                 f"ux_groups={len(audit.get('ux_funnel', []))} client_errs={len(audit.get('client_errors', []))} "
                 f"ai_errs={len(audit.get('ai_errors', []))} dry_run={args.dry_run}"
             )
+            now_ms = int(time.time() * 1000)
             if not args.dry_run:
                 state["last_audit_fp"] = fp
-                state["last_sync_ms"] = int(time.time() * 1000)
+                state["last_sync_ms"] = now_ms
+            if args.trigger_insights and args.trigger_loop:
+                last_trig = int(state.get("last_trigger_ms") or 0)
+                if now_ms - last_trig >= args.trigger_cooldown_min * 60_000:
+                    exec_id = trigger_loop_insights(args.workspace, args.trigger_loop, dry_run=args.dry_run)
+                    _log(f"TRIGGERED insights loop={args.trigger_loop} exec={exec_id} dry_run={args.dry_run}")
+                    if not args.dry_run:
+                        state["last_trigger_ms"] = now_ms
 
         if args.sync_code:
             uploaded = maybe_push_clean_code(Path(args.repo), args.workspace, state, dry_run=args.dry_run)

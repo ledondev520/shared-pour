@@ -20,6 +20,7 @@ FORBIDDEN_PREFIXES = (
 FORBIDDEN_FILES = {
     "scripts/stitch_pr_gate.py",
     "scripts/autodeploy_main.py",
+    "scripts/stitch_auto_dispatch.py",
     "server/auth.py",
     "server/email_auth.py",
     "server/spaces.py",

@@ -24,7 +24,7 @@ jobs:
       - name: Check JS and Python syntax
         run: |
           for f in server/web/*.js; do node --check "$f"; done
-          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py scripts/stitch_pr_gate.py scripts/autodeploy_main.py
+          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py scripts/stitch_pr_gate.py scripts/autodeploy_main.py scripts/stitch_auto_dispatch.py
       - name: Run full unit & UI restraint test suite
         run: python -m unittest discover -s tests -p 'test_*.py' -v
 
