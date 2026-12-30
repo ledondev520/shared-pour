@@ -24,7 +24,7 @@ jobs:
       - name: Check JS and Python syntax
         run: |
           for f in server/web/*.js; do node --check "$f"; done
-          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py scripts/stitch_pr_gate.py scripts/autodeploy_main.py scripts/stitch_auto_dispatch.py
+          python -m py_compile server/*.py scripts/prod_audit.py
       - name: Run full unit & UI restraint test suite
         run: python -m unittest discover -s tests -p 'test_*.py' -v
 
@@ -46,22 +46,66 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Evaluate Stitch PR safety gate & auto-merge
+      - name: Allowlist gate & auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_BRANCH: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
+          ALLOWED_PREFIXES: "server/web/"
+          ADDITIVE_ONLY_FILES: "tests/test_ui_restraint.py"
+          MAX_FILES: "5"
+          MAX_LINES: "300"
         run: |
           git fetch origin "$BASE_REF"
           set +e
-          OUT=$(python3 scripts/stitch_pr_gate.py --base "origin/$BASE_REF" --head HEAD --branch "$HEAD_BRANCH")
+          REASONS=$(python3 - <<'PY'
+          import os, subprocess, sys
+
+          base = f"origin/{os.environ['BASE_REF']}"
+          allowed = tuple(p.strip().rstrip("/") + "/" for p in os.environ.get("ALLOWED_PREFIXES", "").split(",") if p.strip())
+          additive = {p.strip() for p in os.environ.get("ADDITIVE_ONLY_FILES", "").split(",") if p.strip()}
+          max_files = int(os.environ.get("MAX_FILES", "5"))
+          max_lines = int(os.environ.get("MAX_LINES", "300"))
+
+          numstat = subprocess.check_output(
+              ["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--numstat", f"{base}...HEAD"],
+              text=True,
+          )
+          files, total, reasons = [], 0, []
+          for row in numstat.splitlines():
+              parts = row.split("\t")
+              if len(parts) < 3:
+                  continue
+              add_s, del_s, path = parts[0], parts[1], parts[-1].strip()
+              while path.startswith("./"):
+                  path = path[2:]
+              files.append(path)
+              if not add_s.isdigit() or not del_s.isdigit():
+                  reasons.append(f"包含二进制文件改动：{path}")
+                  continue
+              total += int(add_s) + int(del_s)
+              if path in additive:
+                  if int(del_s) > 0:
+                      reasons.append(f"红线测试 {path} 只允许新增，不允许删除或修改既有行（删除 {del_s} 行）")
+              elif not any(path.startswith(prefix) for prefix in allowed):
+                  reasons.append(f"改动路径不在自动合入白名单内：{path}")
+
+          if not files:
+              reasons.append("未检测到任何文件改动")
+          if len(files) > max_files:
+              reasons.append(f"改动文件数 {len(files)} 超过上限 {max_files}")
+          if total > max_lines:
+              reasons.append(f"改动总行数 {total} 超过上限 {max_lines}")
+
+          if reasons:
+              print("\n".join("- " + r for r in reasons))
+              sys.exit(2)
+          PY
+          )
           RC=$?
           set -e
-          echo "Gate verdict (rc=$RC): $OUT"
           if [ "$RC" -eq 2 ]; then
-            MSG=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("自动合入已拦截，等待人工确认：\n" + "\n".join("- " + r for r in d["reasons"]))' "$OUT")
-            gh pr comment "$PR_NUMBER" --body "$MSG" || true
+            gh pr comment "$PR_NUMBER" --body "自动合入已拦截，等待人工确认："$'\n'"$REASONS" || true
             exit 0
           elif [ "$RC" -ne 0 ]; then
             exit "$RC"
@@ -69,8 +113,8 @@ jobs:
 
           MERGEABLE=$(gh pr view "$PR_NUMBER" --json mergeable --jq '.mergeable')
           if [ "$MERGEABLE" = "CONFLICTING" ]; then
-            gh pr comment "$PR_NUMBER" --body "自动合入已跳过：与主干存在合并冲突，待人工或下一轮解决后再合并。" || true
+            gh pr comment "$PR_NUMBER" --body "自动合入已跳过：与主干存在合并冲突，待人工解决后再合并。" || true
             exit 0
           fi
 
-          gh pr merge "$PR_NUMBER" --squash --delete-branch || gh pr comment "$PR_NUMBER" --body "自动合入未立即完成（可能分支刚变更或需重试），CI 与红线门禁均已通过。"
+          gh pr merge "$PR_NUMBER" --squash --delete-branch || gh pr comment "$PR_NUMBER" --body "自动合入未立即完成，CI 与白名单门禁已通过，请人工复核合并。"
