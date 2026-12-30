@@ -4,20 +4,200 @@ import unittest
 from pathlib import Path
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "server" / "web"
-BANNED_MODIFIERS = ("一键", "立即", "点击查看")
+BANNED_MODIFIERS = ("一键", "立即", "点击查看", "马上", "点击此处")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+BUTTON_VAR_RE = re.compile(r"(?:^btn$|btn$|btnlbl$|button$|buttonlbl$)", re.I)
+
+
+def _active_web_js_files():
+    return sorted(p for p in WEB_DIR.glob("*.js") if p.name != "sw.js")
+
+
+def _collect_button_dom_ids(html: str) -> set[str]:
+    ids = set()
+    for m in re.finditer(r"<button\b([^>]*)>(.*?)</button>", html, re.S):
+        attrs, inner = m.group(1), m.group(2)
+        for idm in re.finditer(r'id="([^"]+)"', attrs + " " + inner):
+            ids.add(idm.group(1))
+    return ids
+
+
+def _skip_js_string(src: str, idx: int) -> int:
+    quote = src[idx]
+    i = idx + 1
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if quote == "`" and ch == "$" and i + 1 < n and src[i + 1] == "{":
+            i += 2
+            depth = 1
+            while i < n and depth > 0:
+                c = src[i]
+                if c in ("'", '"', "`"):
+                    i = _skip_js_string(src, i)
+                    continue
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                i += 1
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return n
+
+
+def _split_call_args(src: str, open_paren_idx: int) -> list[str]:
+    args = []
+    n = len(src)
+    i = open_paren_idx + 1
+    start = i
+    depth_paren = 1
+    depth_brace = 0
+    depth_bracket = 0
+    while i < n and depth_paren > 0:
+        ch = src[i]
+        if ch in ("'", '"', "`"):
+            i = _skip_js_string(src, i)
+            continue
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")":
+            depth_paren -= 1
+            if depth_paren == 0:
+                arg = src[start:i].strip()
+                if arg:
+                    args.append(arg)
+                break
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}":
+            depth_brace -= 1
+        elif ch == "[":
+            depth_bracket += 1
+        elif ch == "]":
+            depth_bracket -= 1
+        elif ch == "," and depth_paren == 1 and depth_brace == 0 and depth_bracket == 0:
+            args.append(src[start:i].strip())
+            start = i + 1
+        i += 1
+    return args
+
+
+def _extract_balanced_block(src: str, open_idx: int, open_ch: str, close_ch: str) -> str:
+    n = len(src)
+    i = open_idx + 1
+    depth = 1
+    while i < n and depth > 0:
+        ch = src[i]
+        if ch in ("'", '"', "`"):
+            i = _skip_js_string(src, i)
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+        i += 1
+    return src[open_idx:i]
+
+
+def _extract_js_expr_until(src: str, start_idx: int, stop_chars: str) -> str:
+    n = len(src)
+    i = start_idx
+    depth_paren = 0
+    depth_brace = 0
+    depth_bracket = 0
+    while i < n:
+        ch = src[i]
+        if ch in ("'", '"', "`"):
+            i = _skip_js_string(src, i)
+            continue
+        if depth_paren == 0 and depth_brace == 0 and depth_bracket == 0 and ch in stop_chars:
+            break
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")":
+            if depth_paren == 0:
+                break
+            depth_paren -= 1
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}":
+            if depth_brace == 0:
+                break
+            depth_brace -= 1
+        elif ch == "[":
+            depth_bracket += 1
+        elif ch == "]":
+            if depth_bracket == 0:
+                break
+            depth_bracket -= 1
+        i += 1
+    return src[start_idx:i].strip()
+
+
+def _iter_static_string_literals(expr: str):
+    """Yield static text from JS string/template literals with ${...} interpolations stripped."""
+    n = len(expr)
+    i = 0
+    while i < n:
+        ch = expr[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            buf = []
+            while i < n:
+                c = expr[i]
+                if c == "\\" and i + 1 < n:
+                    buf.append(expr[i + 1])
+                    i += 2
+                    continue
+                if c == quote:
+                    i += 1
+                    break
+                buf.append(c)
+                i += 1
+            yield "".join(buf)
+        elif ch == "`":
+            i += 1
+            buf = []
+            while i < n:
+                c = expr[i]
+                if c == "\\" and i + 1 < n:
+                    buf.append(expr[i + 1])
+                    i += 2
+                    continue
+                if c == "$" and i + 1 < n and expr[i + 1] == "{":
+                    i += 2
+                    depth = 1
+                    while i < n and depth > 0:
+                        ic = expr[i]
+                        if ic in ("'", '"', "`"):
+                            i = _skip_js_string(expr, i)
+                            continue
+                        if ic == "{":
+                            depth += 1
+                        elif ic == "}":
+                            depth -= 1
+                        i += 1
+                    continue
+                if c == "`":
+                    i += 1
+                    break
+                buf.append(c)
+                i += 1
+            yield "".join(buf)
+        else:
+            i += 1
 
 
 class UIRestraintTests(unittest.TestCase):
     def test_no_banned_modifiers_in_web_chrome(self):
-        targets = [
-            WEB_DIR / "index.html",
-            WEB_DIR / "beans.js",
-            WEB_DIR / "coach_viz.js",
-            WEB_DIR / "space_ui.js",
-            WEB_DIR / "latte.js",
-            WEB_DIR / "brew_timer.js",
-        ]
+        targets = [WEB_DIR / "index.html", *_active_web_js_files()]
         for path in targets:
             text = path.read_text("utf-8")
             for word in BANNED_MODIFIERS:
@@ -214,6 +394,66 @@ class UIRestraintTests(unittest.TestCase):
 
         # app.js live-syncs hints on dose, temp, and grind edits (not just bean)
         self.assertIn("field === 'bean' || field === 'dose' || field === 'temp' || field === 'grind'", app_js)
+
+    def test_dynamic_js_buttons_stay_within_four_cjk_chars(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        button_ids = _collect_button_dom_ids(html)
+        violations = []
+
+        def check_expr(path: Path, src: str, offset: int, expr: str):
+            lineno = src.count("\n", 0, offset) + 1
+            for literal in _iter_static_string_literals(expr):
+                cjk_count = len(CJK_RE.findall(literal))
+                if cjk_count > 4:
+                    violations.append(
+                        f"{path.name}:{lineno} dynamic button copy '{literal}' "
+                        f"({cjk_count} CJK chars) exceeds 4-char minimalist budget"
+                    )
+
+        for path in _active_web_js_files():
+            src = path.read_text("utf-8")
+
+            # 1. element('button', classExpr, labelExpr)
+            for m in re.finditer(r"\belement\(\s*['\"]button['\"]\s*,", src):
+                open_paren = src.index("(", m.start())
+                args = _split_call_args(src, open_paren)
+                if len(args) >= 3:
+                    check_expr(path, src, m.start(), args[2])
+
+            # 2. Lightbox action label: entries inside openLightbox / openPairLightbox
+            for m in re.finditer(r"\bfunction\s+openLightbox\b[^{]*\{", src):
+                block_start = m.end() - 1
+                block = _extract_balanced_block(src, block_start, "{", "}")
+                for lm in re.finditer(r"\blabel\s*:", block):
+                    expr = _extract_js_expr_until(block, lm.end(), ",}\n")
+                    check_expr(path, src, block_start + lm.start(), expr)
+
+            for m in re.finditer(r"(?<!function\s)\bopenPairLightbox\s*\(", src):
+                open_paren = m.end() - 1
+                call_src = _extract_balanced_block(src, open_paren, "(", ")")
+                for lm in re.finditer(r"\b(?:label|toAlt|toMain)\s*:", call_src):
+                    expr = _extract_js_expr_until(call_src, lm.end(), ",}\n")
+                    check_expr(path, src, open_paren + lm.start(), expr)
+
+            # 3. setHeroPrimary(labelExpr, ...)
+            for m in re.finditer(r"(?<!function\s)\bsetHeroPrimary\s*\(", src):
+                open_paren = m.end() - 1
+                args = _split_call_args(src, open_paren)
+                if args:
+                    check_expr(path, src, m.start(), args[0])
+
+            # 4. Button .textContent = <expr> assignments
+            for m in re.finditer(r"\$\(\s*['\"]([^'\"]+)['\"]\s*\)\.textContent\s*=(?!=)", src):
+                if m.group(1) in button_ids:
+                    expr = _extract_js_expr_until(src, m.end(), ";}\n")
+                    check_expr(path, src, m.start(), expr)
+
+            for m in re.finditer(r"\b([A-Za-z_$][\w$]*)\.textContent\s*=(?!=)", src):
+                if BUTTON_VAR_RE.search(m.group(1)):
+                    expr = _extract_js_expr_until(src, m.end(), ";}\n")
+                    check_expr(path, src, m.start(), expr)
+
+        self.assertEqual(violations, [], "\n".join(violations))
 
 
 if __name__ == "__main__":

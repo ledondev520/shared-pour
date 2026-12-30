@@ -330,7 +330,7 @@ function openLightbox(bean, mode) {
   ];
   if (bean.has_image && bean.has_art) {
     actions.push({
-      label: bean.show_art ? '封面改原图' : '封面改插画',
+      label: bean.show_art ? '用原图' : '用插画',
       onClick: async () => {
         const nextArt = !Boolean(bean.show_art);
         const prevArt = Boolean(bean.show_art);
@@ -1205,6 +1205,118 @@ async function importSharedBeanToCurrentSpace(code, opts = {}) {
   }
 }
 
+function _buildHubCurveSvg(curve, pourStages) {
+  if (!Array.isArray(curve) || curve.length < 2) return null;
+  const ns = 'http://www.w3.org/2000/svg';
+  const W = 156, H = 48, padL = 4, padR = 4, padT = 5, padB = 5;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxT = Math.max(1, ...curve.map(p => Number(p[0]) || 0));
+  const maxW = Math.max(1, ...curve.map(p => Number(p[1]) || 0));
+  const xOf = (t) => padL + Math.max(0, Math.min(1, t / maxT)) * plotW;
+  const yOf = (w) => padT + (1 - Math.max(0, Math.min(1, w / maxW))) * plotH;
+
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'sb-rec-curve');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `注水曲线，共 ${curve.length} 点`);
+
+  const baseLine = document.createElementNS(ns, 'line');
+  baseLine.setAttribute('x1', String(padL));
+  baseLine.setAttribute('y1', String(H - padB));
+  baseLine.setAttribute('x2', String(W - padR));
+  baseLine.setAttribute('y2', String(H - padB));
+  baseLine.setAttribute('stroke', '#e3e1d6');
+  baseLine.setAttribute('stroke-width', '1');
+  svg.append(baseLine);
+
+  const stages = Array.isArray(pourStages) ? pourStages : [];
+  stages.forEach((st, idx) => {
+    const tickT = idx === 0 ? Number(st.pour_end_s || st.start_s || 0) : Number(st.start_s || 0);
+    if (tickT > 0 && tickT < maxT) {
+      const tx = xOf(tickT).toFixed(1);
+      const tick = document.createElementNS(ns, 'line');
+      tick.setAttribute('x1', tx);
+      tick.setAttribute('y1', String(padT));
+      tick.setAttribute('x2', tx);
+      tick.setAttribute('y2', String(H - padB));
+      tick.setAttribute('stroke', idx === 0 ? '#c79a63' : '#b8cab2');
+      tick.setAttribute('stroke-width', '1');
+      tick.setAttribute('stroke-dasharray', '2 2');
+      svg.append(tick);
+    }
+  });
+
+  const ptsStr = curve.map(p => `${xOf(Number(p[0]) || 0).toFixed(1)},${yOf(Number(p[1]) || 0).toFixed(1)}`);
+  const firstX = xOf(Number(curve[0][0]) || 0).toFixed(1);
+  const lastX = xOf(Number(curve[curve.length - 1][0]) || 0).toFixed(1);
+  const area = document.createElementNS(ns, 'path');
+  area.setAttribute('d', `M ${firstX},${H - padB} L ${ptsStr.join(' L ')} L ${lastX},${H - padB} Z`);
+  area.setAttribute('fill', 'rgba(56, 91, 67, 0.10)');
+  svg.append(area);
+
+  const poly = document.createElementNS(ns, 'polyline');
+  poly.setAttribute('points', ptsStr.join(' '));
+  poly.setAttribute('fill', 'none');
+  poly.setAttribute('stroke', '#385b43');
+  poly.setAttribute('stroke-width', '1.75');
+  poly.setAttribute('stroke-linecap', 'round');
+  poly.setAttribute('stroke-linejoin', 'round');
+  svg.append(poly);
+
+  stages.forEach((st, idx) => {
+    const endT = Number(st.pour_end_s || 0);
+    const endW = Number(st.target_g || 0);
+    if (endT > 0 && endW > 0) {
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', xOf(endT).toFixed(1));
+      dot.setAttribute('cy', yOf(endW).toFixed(1));
+      dot.setAttribute('r', idx === 0 ? '2.2' : '1.9');
+      dot.setAttribute('fill', idx === 0 ? '#b8763e' : '#385b43');
+      svg.append(dot);
+    }
+  });
+
+  return svg;
+}
+
+function _scaleHubPourStages(stages, baseWater, scaledWater, durationS) {
+  if (!Array.isArray(stages) || !stages.length) return null;
+  const scale = (baseWater > 0 && scaledWater > 0) ? (scaledWater / baseWater) : 1;
+  const out = [];
+  let prevG = 0;
+  for (let i = 0; i < stages.length; i++) {
+    const s = stages[i];
+    const isLast = i === stages.length - 1;
+    const rawTarget = Number(s.target_g || 0);
+    let targetG = Math.max(prevG + 1, Math.round(rawTarget * scale));
+    if (isLast && scaledWater > 0 && baseWater > 0 && Math.abs(rawTarget - baseWater) <= Math.max(4, baseWater * 0.03)) {
+      targetG = Math.max(prevG + 1, Math.round(scaledWater));
+    }
+    const startS = Math.max(0, Math.round(Number(s.start_s || 0)));
+    const pourEndS = Math.max(startS + 2, Math.round(Number(s.pour_end_s ?? s.end_s ?? (startS + 10))));
+    let holdEndS = Math.max(pourEndS, Math.round(Number(s.hold_end_s ?? pourEndS)));
+    if (isLast && durationS && durationS > holdEndS) holdEndS = Math.round(durationS);
+    out.push({
+      label: s.label || (i === 0 ? '闷蒸' : `第${i + 1}段`),
+      start_s: startS,
+      pour_end_s: pourEndS,
+      hold_end_s: holdEndS,
+      target_g: targetG,
+      flow_gps: s.flow_gps ? Number((Number(s.flow_gps) * scale).toFixed(2)) : undefined,
+    });
+    prevG = targetG;
+  }
+  return out.length ? out : null;
+}
+
+function _fmtHubDose(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '15';
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(1)));
+}
+
 function _renderSharedBeanBody(hub) {
   const body = $('sb-body');
   if (!body) return;
@@ -1290,9 +1402,26 @@ function _renderSharedBeanBody(hub) {
   }
   frag.append(actRow);
 
+  // Bidirectional radar <-> recipe card focus state
+  let sBlock = null;
+  let lockedRadarKey = null;
+  let isHoverSync = false;
+  const cardEls = [];
+  const syncCardHighlight = (activeKey) => {
+    for (const cardEl of cardEls) {
+      const k = cardEl.dataset.radarKey || '';
+      const isMatch = Boolean(activeKey && k && k === activeKey);
+      const isDim = Boolean(activeKey && (!k || k !== activeKey));
+      cardEl.classList.toggle('is-radar-active', isMatch);
+      cardEl.classList.toggle('is-radar-dim', isDim);
+    }
+  };
+
   // Cross-bar overlaid 5D sensory radar (respect blind tasting until viewer has tasted or explicitly peeks)
+  const blindHub = Boolean(
+    hub.sensory_summary && hub.sensory_summary.count > 0 && !hub.viewer_has_tasted && !_revealedSharedBeans.has(_sbCurrentCode)
+  );
   if (hub.sensory_summary && typeof buildSensorySummaryBlock === 'function') {
-    const blindHub = Boolean(hub.sensory_summary.count > 0 && !hub.viewer_has_tasted && !_revealedSharedBeans.has(_sbCurrentCode));
     if (blindHub) {
       const bar = element('div', 'sensory-blind-bar');
       bar.append(element('span', 'sensory-blind-text', `已有 ${hub.sensory_summary.count} 次品鉴 · 盲评后揭晓`));
@@ -1306,9 +1435,14 @@ function _renderSharedBeanBody(hub) {
       bar.append(peek);
       frag.append(bar);
     } else {
-      const sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
+      sBlock = buildSensorySummaryBlock(hub.sensory_summary, {
         compact: true,
         title: '同豆五维',
+        onFocusChange: (_idx, layer) => {
+          const key = layer?.radar_layer_key || null;
+          if (!isHoverSync) lockedRadarKey = key;
+          syncCardHighlight(key);
+        },
       });
       if (sBlock) frag.append(sBlock);
     }
@@ -1324,6 +1458,10 @@ function _renderSharedBeanBody(hub) {
     const list = element('div', 'sb-recipe-list');
     for (const r of recs) {
       const card = element('div', 'sb-recipe-card' + (r.liked ? ' liked' : ''));
+      card.tabIndex = 0;
+      const rKey = r.radar_layer_key || '';
+      if (rKey) card.dataset.radarKey = rKey;
+
       const top = element('div', 'sb-rec-top');
       top.append(element('strong', 'sb-rec-bar', r.bar_title || '分杯'));
       const badges = element('div', 'sb-rec-badges');
@@ -1333,14 +1471,23 @@ function _renderSharedBeanBody(hub) {
       top.append(badges);
       card.append(top);
 
-      const paramBits = [];
-      if (r.dose_g && r.water_g) paramBits.push(`${r.dose_g}g → ${Math.round(r.water_g)}g`);
-      else if (r.water_g) paramBits.push(`${Math.round(r.water_g)}g水`);
-      if (r.ratio) paramBits.push(`1:${r.ratio}`);
-      if (r.temp_c) paramBits.push(`${r.temp_c}°C`);
-      if (r.duration_s) paramBits.push(`${Math.floor(r.duration_s / 60)}:${String(r.duration_s % 60).padStart(2, '0')}`);
-      if (r.grind_eval) paramBits.push(r.grind_eval);
-      if (paramBits.length) card.append(element('div', 'sb-rec-params', paramBits.join(' · ')));
+      const baseDose = Number(r.dose_g) > 0 ? Number(r.dose_g) : 15;
+      const baseWater = Number(r.water_g) > 0 ? Number(r.water_g) : Math.round(baseDose * 16);
+      const ratio = Number(r.ratio) > 0 ? Number(r.ratio) : Number((baseWater / baseDose).toFixed(1));
+      let curDose = baseDose;
+
+      const getScaledWater = () => (
+        Math.abs(curDose - baseDose) < 0.05 ? Math.round(baseWater) : Math.round(curDose * ratio)
+      );
+
+      const mainRow = element('div', 'sb-rec-main');
+      const infoCol = element('div', 'sb-rec-info');
+      const paramsEl = element('div', 'sb-rec-params');
+      infoCol.append(paramsEl);
+
+      const hasStages = Array.isArray(r.pour_stages) && r.pour_stages.length > 0;
+      const stagesEl = hasStages ? element('div', 'sb-rec-stages') : null;
+      if (stagesEl) infoCol.append(stagesEl);
 
       const tr = r.triage || {};
       const trBits = [];
@@ -1348,31 +1495,121 @@ function _renderSharedBeanBody(hub) {
       if (tr.flow_stability) trBits.push(`稳流 ${tr.flow_stability}`);
       if (tr.finish_cleanliness) trBits.push(`收尾 ${tr.finish_cleanliness}`);
       if (r.tasting_notes?.length) trBits.push(`风味：${r.tasting_notes.join(' / ')}`);
-      if (trBits.length) card.append(element('div', 'sb-rec-sub', trBits.join(' · ')));
+      if (trBits.length) infoCol.append(element('div', 'sb-rec-sub', trBits.join(' · ')));
 
-      if (r.summary) card.append(element('p', 'sb-rec-sum', r.summary));
+      if (r.summary) infoCol.append(element('p', 'sb-rec-sum', r.summary));
+      mainRow.append(infoCol);
+
+      const curveSvg = _buildHubCurveSvg(r.curve, r.pour_stages);
+      if (curveSvg) mainRow.append(curveSvg);
+      card.append(mainRow);
 
       const foot = element('div', 'sb-rec-foot');
+      const stepper = element('div', 'sb-dose-stepper');
+      stepper.setAttribute('role', 'group');
+      stepper.setAttribute('aria-label', '调整粉量');
+      const decBtn = element('button', 'sb-dose-btn', '−1g');
+      decBtn.type = 'button';
+      decBtn.setAttribute('aria-label', '减少1g粉量');
+      const doseValEl = element('span', 'sb-dose-val');
+      const incBtn = element('button', 'sb-dose-btn', '+1g');
+      incBtn.type = 'button';
+      incBtn.setAttribute('aria-label', '增加1g粉量');
+      stepper.append(decBtn, doseValEl, incBtn);
+      foot.append(stepper);
+
+      const syncScaledRecipe = () => {
+        const scaledWater = getScaledWater();
+        const paramBits = [`${_fmtHubDose(curDose)}g → ${scaledWater}g`];
+        if (ratio) paramBits.push(`1:${ratio}`);
+        if (r.temp_c) paramBits.push(`${r.temp_c}°C`);
+        if (r.duration_s) paramBits.push(`${Math.floor(r.duration_s / 60)}:${String(r.duration_s % 60).padStart(2, '0')}`);
+        if (r.grind_eval) paramBits.push(r.grind_eval);
+        paramsEl.textContent = paramBits.join(' · ');
+        doseValEl.textContent = `${_fmtHubDose(curDose)}g`;
+        decBtn.disabled = curDose <= 5;
+        incBtn.disabled = curDose >= 50;
+        if (stagesEl) {
+          const scaledStages = _scaleHubPourStages(r.pour_stages, baseWater, scaledWater, r.duration_s) || [];
+          stagesEl.textContent = scaledStages.map(st => `${st.label} ${st.target_g}g`).join(' · ');
+        }
+      };
+
+      decBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        curDose = Math.max(5, Number((curDose - 1).toFixed(1)));
+        syncScaledRecipe();
+      });
+      incBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        curDose = Math.min(50, Number((curDose + 1).toFixed(1)));
+        syncScaledRecipe();
+      });
+      syncScaledRecipe();
+
+      const acts = element('div', 'sb-rec-acts');
       if (typeof openBrewTimerSheet === 'function' && !(typeof isCurrentSpaceReadOnly === 'function' && isCurrentSpaceReadOnly())) {
         const useBtn = element('button', 'quiet-btn copy-btn', '用这组冲');
         useBtn.type = 'button';
-        useBtn.addEventListener('click', () => {
+        useBtn.addEventListener('click', ev => {
+          ev.stopPropagation();
           useBtn.disabled = true;
+          const scaledWater = getScaledWater();
+          const scaledTimeline = _scaleHubPourStages(r.pour_stages, baseWater, scaledWater, r.duration_s);
           launchSharedTimer({
-            doseG: r.dose_g || 15,
+            doseG: curDose,
             tempC: r.temp_c || 92,
-            waterG: r.water_g || 240,
+            waterG: scaledWater,
+            customTimeline: scaledTimeline,
+            durationS: r.duration_s || null,
+            grindEval: r.grind_eval || '',
           }).finally(() => { useBtn.disabled = false; });
         });
-        foot.append(useBtn);
+        acts.append(useBtn);
       }
       if (r.brew_id && r.is_current_space && typeof jumpToBrewFromBean === 'function') {
         const viewBtn = element('button', 'quiet-btn copy-btn', '看曲线 ›');
         viewBtn.type = 'button';
-        viewBtn.addEventListener('click', () => { closeSharedBeanSheet(); jumpToBrewFromBean(r.brew_id); });
-        foot.append(viewBtn);
+        viewBtn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          closeSharedBeanSheet();
+          jumpToBrewFromBean(r.brew_id);
+        });
+        acts.append(viewBtn);
       }
-      if (foot.childElementCount) card.append(foot);
+      if (acts.childElementCount) foot.append(acts);
+      card.append(foot);
+
+      // Bidirectional card -> radar focus (disabled while blindHub is active)
+      if (!blindHub && sBlock && typeof sBlock.setFocusByKey === 'function' && rKey) {
+        card.addEventListener('mouseenter', () => {
+          isHoverSync = true;
+          sBlock.setFocusByKey(rKey);
+          isHoverSync = false;
+        });
+        card.addEventListener('mouseleave', () => {
+          isHoverSync = true;
+          sBlock.setFocusByKey(lockedRadarKey);
+          isHoverSync = false;
+        });
+        card.addEventListener('focus', () => {
+          isHoverSync = true;
+          sBlock.setFocusByKey(rKey);
+          isHoverSync = false;
+        });
+        card.addEventListener('blur', () => {
+          isHoverSync = true;
+          sBlock.setFocusByKey(lockedRadarKey);
+          isHoverSync = false;
+        });
+        card.addEventListener('click', ev => {
+          if (ev.target.closest('button')) return;
+          lockedRadarKey = lockedRadarKey === rKey ? null : rKey;
+          sBlock.setFocusByKey(lockedRadarKey);
+        });
+      }
+
+      cardEls.push(card);
       list.append(card);
     }
     recSec.append(list);

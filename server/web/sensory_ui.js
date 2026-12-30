@@ -895,13 +895,13 @@ function buildSensorySummaryBlock(summary, opts = {}) {
     meta.append(element('strong', 'radar-brew-who', titleBits.join(' · ')));
     const pTxt = _formatBrewMetaText(brew);
     if (pTxt) meta.append(element('span', 'radar-brew-params', pTxt));
-    const goBtn = element('button', 'radar-brew-jump-btn', '看这杯曲线 ›');
+    const goBtn = element('button', 'radar-brew-jump-btn', '看曲线 ›');
     goBtn.type = 'button';
     goBtn.addEventListener('click', () => jumpToBrewFromBean(brew.id));
     brewLinkEl.append(meta, goBtn);
   };
 
-  const paintRadar = () => {
+  const paintRadar = (silent = false) => {
     if (rWrap) {
       rWrap.replaceChildren(buildSensoryRadarSvg(summary.radar, {
         compact, accentHex: leadHex, layers, layerColors, focusIdx,
@@ -917,7 +917,9 @@ function buildSensorySummaryBlock(summary, opts = {}) {
       btn.setAttribute('aria-pressed', String(isAct));
     });
     if (resetBtn) resetBtn.hidden = focusIdx == null || !multi;
-    if (typeof opts.onFocusChange === 'function') opts.onFocusChange(focusIdx);
+    if (!silent && typeof opts.onFocusChange === 'function') {
+      opts.onFocusChange(focusIdx, focusIdx != null ? layers[focusIdx] : null);
+    }
   };
 
   if (rWrap) {
@@ -946,6 +948,7 @@ function buildSensorySummaryBlock(summary, opts = {}) {
       seenSig.set(sig, (seenSig.get(sig) || 0) + 1);
       const btn = element('button', 'radar-legend-chip');
       btn.type = 'button';
+      if (layer.radar_layer_key) btn.dataset.radarKey = layer.radar_layer_key;
       btn.setAttribute('aria-pressed', 'false');
       btn.title = layer.brew?.id
         ? `点按查看「${layer.label}」的五维与对应冲煮参数`
@@ -993,6 +996,20 @@ function buildSensorySummaryBlock(summary, opts = {}) {
   }
 
   if (statsEl) info.append(statsEl);
+
+  box.setFocusByKey = (key, focusOpts = {}) => {
+    const nextIdx = key
+      ? layers.findIndex(l => l.radar_layer_key && l.radar_layer_key === key)
+      : -1;
+    const resolved = nextIdx >= 0 ? nextIdx : null;
+    if (resolved === focusIdx) return focusIdx;
+    focusIdx = resolved;
+    paintRadar(Boolean(focusOpts && focusOpts.silent));
+    return focusIdx;
+  };
+  box.getFocusedKey = () => (focusIdx != null && layers[focusIdx])
+    ? (layers[focusIdx].radar_layer_key || null)
+    : null;
 
   paintRadar();
   box.append(info);

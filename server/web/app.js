@@ -159,7 +159,7 @@ function renderList(forceSheet = false) {
   $('sheet-practice-toggle').hidden = practiceCount === 0;
   if (practiceCount > 0) {
     $('toggle-practice').textContent = showPractice ? '隐藏练习' : `+${practiceCount} 练习`;
-    $('sheet-practice-toggle').textContent = showPractice ? '隐藏短练习' : `短练习 (${practiceCount})`;
+    $('sheet-practice-toggle').textContent = showPractice ? '隐藏练习' : `短练习 (${practiceCount})`;
   }
   const isEmpty = filtered.length === 0;
   $('empty').hidden = !isEmpty;
@@ -208,7 +208,7 @@ function renderList(forceSheet = false) {
     const cntTag = filtered.length > 1 ? ` · 共${filtered.length}杯` : '';
     $('picker-label').textContent = `${date(current.started_ms).slice(0, 5)} · ${current.bean || '手冲 ' + String(current.id).padStart(2, '0')}${cntTag}`;
   } else {
-    $('picker-label').textContent = filtered.length ? '选择冲煮记录' : '暂无记录';
+    $('picker-label').textContent = filtered.length ? '选记录' : '暂无记录';
   }
 }
 
@@ -958,7 +958,7 @@ function renderComments(comments, force = false, opts = null) {
     }
     const foot = element('div', 'comment-foot');
     if (replies.length && isExpanded && !isOpen && !hasPending) {
-      const collapseBtn = element('button', 'thread-toggle-btn thread-collapse-btn', `收起 ${replies.length} 条追问`);
+      const collapseBtn = element('button', 'thread-toggle-btn thread-collapse-btn', `收起 ${replies.length} 条`);
       collapseBtn.type = 'button';
       collapseBtn.addEventListener('click', () => {
         const top = card.getBoundingClientRect().top;

@@ -679,18 +679,32 @@ label input,label textarea,label select{margin-top:5px}
 .sb-recipes-sec{display:grid;gap:8px}
 .sb-sec-title{margin:0;font-size:13px;font-weight:600;color:var(--ink)}
 .sb-recipe-list{display:grid;gap:8px}
-.sb-recipe-card{display:grid;gap:5px;padding:11px 12px;border-radius:11px;background:var(--surface);border:1px solid var(--line)}
+.sb-recipe-card{display:grid;gap:6px;padding:11px 12px;border-radius:11px;background:var(--surface);border:1px solid var(--line);transition:border-color .14s ease,box-shadow .14s ease,opacity .14s ease}
+.sb-recipe-card:focus-visible{outline:2px solid var(--green);outline-offset:1px}
 .sb-recipe-card.liked{border-color:#b8cab2;background:#fafdf9}
+.sb-recipe-card.is-radar-active{border-color:var(--green);box-shadow:0 0 0 1px var(--green),0 4px 12px rgba(56,91,67,.10);background:#f7fbf6}
+.sb-recipe-card.is-radar-dim{opacity:.52}
 .sb-rec-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .sb-rec-bar{font-size:13px;color:var(--ink)}
 .sb-rec-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .sb-rec-tag{font-size:10.5px;padding:1px 7px;border-radius:999px;background:#f2f0e8;color:#4f5849}
 .sb-rec-tag.good{background:var(--soft);color:var(--green);font-weight:600}
 .sb-rec-tag.warn{background:#f7ead7;color:#8c5319}
+.sb-rec-main{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sb-rec-info{display:grid;gap:4px;min-width:0;flex:1}
+.sb-rec-curve{width:156px;height:48px;flex-shrink:0;display:block;border-radius:7px;background:#faf9f4;border:1px solid #eceae0}
 .sb-rec-params{font-size:12.5px;font-weight:600;color:#283125;font-variant-numeric:tabular-nums}
+.sb-rec-stages{font-size:11px;color:#4a5a48;font-variant-numeric:tabular-nums}
 .sb-rec-sub{font-size:11.5px;color:var(--muted)}
 .sb-rec-sum{margin:0;font-size:12px;line-height:1.45;color:#464f41}
-.sb-rec-foot{display:flex;align-items:center;gap:6px;margin-top:2px}
+.sb-rec-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px}
+.sb-rec-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sb-dose-stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:#faf8f2;overflow:hidden}
+.sb-dose-btn{min-height:26px;padding:0 8px;border:0;background:transparent;font-size:11px;font-weight:600;color:#4a5344;cursor:pointer;font-variant-numeric:tabular-nums}
+.sb-dose-btn:hover:not(:disabled){background:var(--soft);color:var(--green)}
+.sb-dose-btn:disabled{opacity:.4;cursor:default}
+.sb-dose-val{min-width:34px;text-align:center;font-size:11.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;border-left:1px solid var(--line);border-right:1px solid var(--line);padding:0 5px;line-height:26px}
+@media(max-width:540px){.sb-rec-main{flex-direction:column;align-items:stretch}.sb-rec-curve{width:100%;height:52px}}
 .bean-media{display:grid;gap:5px;flex-shrink:0;width:72px}
 .bean-thumb{width:72px;height:90px;border-radius:8px;object-fit:cover;border:1px solid var(--line);cursor:zoom-in;background:var(--paper);display:block}
 .media-toggle{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:var(--paper);padding:2px;border-radius:6px;border:1px solid var(--line)}
