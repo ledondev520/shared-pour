@@ -81,7 +81,7 @@ function _populateFinishInputs(elapsedMs, overrides = null) {
   if ($('tm-fin-min')) $('tm-fin-min').value = finM;
   if ($('tm-fin-sec')) $('tm-fin-sec').value = finS;
   if ($('tm-fin-hint')) {
-    $('tm-fin-hint').textContent = rawDurS < 15
+    $('tm-fin-hint').textContent = (rawDurS === 0 || rawDurS < 15)
       ? '已按参考预填'
       : (timerStages.length ? `已含 ${timerStages.length} 段` : '可微调');
   }
@@ -1060,11 +1060,15 @@ function _syncTimerControls() {
     $('tm-start-btn').hidden = timerRunning || timerFinishing;
     $('tm-start-btn').textContent = timerElapsedMs > 0 ? '继续计时' : '开始计时';
   }
+  if ($('tm-direct-log-btn')) $('tm-direct-log-btn').hidden = started || timerFinishing;
   if ($('tm-pause-btn')) $('tm-pause-btn').hidden = !timerRunning || timerFinishing;
   if ($('tm-stage-btn')) $('tm-stage-btn').hidden = !timerRunning || timerFinishing;
   if ($('tm-finish-btn')) $('tm-finish-btn').hidden = !started || timerFinishing;
   if ($('tm-save-btn')) $('tm-save-btn').hidden = !timerFinishing;
-  if ($('tm-resume-btn')) $('tm-resume-btn').hidden = !timerFinishing;
+  if ($('tm-resume-btn')) {
+    $('tm-resume-btn').hidden = !timerFinishing;
+    $('tm-resume-btn').textContent = timerElapsedMs > 0 ? '继续计时' : '开始计时';
+  }
   if ($('tm-reset-btn')) $('tm-reset-btn').hidden = !started && !timerFinishing;
 }
 
@@ -1416,7 +1420,7 @@ async function _finishLiveTimer() {
   }
   const stagesToSend = _reconcileFinishStages(timerStages, durS, finalG);
   await _submitManualBrew({
-    source: 'web_timer',
+    source: timerElapsedMs > 0 ? 'web_timer' : 'manual',
     duration_s: durS,
     final_g: finalG,
     dose_g: doseG,
@@ -1540,6 +1544,7 @@ function initBrewTimerUI() {
     });
   });
   $('tm-start-btn')?.addEventListener('click', _startOrResumeTimer);
+  $('tm-direct-log-btn')?.addEventListener('click', _enterFinishConfirm);
   $('tm-pause-btn')?.addEventListener('click', _pauseTimer);
   $('tm-ring-hit')?.addEventListener('click', () => {
     if (timerFinishing) return;
