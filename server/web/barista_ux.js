@@ -479,8 +479,8 @@ function _getSelectedParamBeanId(override) {
   return Number($('bean-select')?.value || 0) || 0;
 }
 
-function _collectGrindHistory(beanId) {
-  const curId = typeof current !== 'undefined' && current ? Number(current.id) : 0;
+function _collectGrindHistory(beanId, {includeCurrent = false} = {}) {
+  const curId = (!includeCurrent && typeof current !== 'undefined' && current) ? Number(current.id) : 0;
   const list = typeof brews !== 'undefined' && Array.isArray(brews) ? brews : [];
   const beanGrinds = [];
   const beanSeen = new Set();
@@ -512,9 +512,9 @@ function _collectGrindHistory(beanId) {
   return {pills, all};
 }
 
-function _resolveBeanPreset(beanId) {
+function _resolveBeanPreset(beanId, {includeCurrent = false} = {}) {
   if (!beanId) return null;
-  const curId = typeof current !== 'undefined' && current ? Number(current.id) : 0;
+  const curId = (!includeCurrent && typeof current !== 'undefined' && current) ? Number(current.id) : 0;
   const list = typeof brews !== 'undefined' && Array.isArray(brews) ? brews : [];
   for (const b of list) {
     if (Number(b?.bean_id) !== beanId) continue;
@@ -564,10 +564,14 @@ function syncGrindRecallUI(beanIdOverride) {
     }
   }
   const wrap = $('grind-recall-pills');
-  if (!wrap) return;
+  if (!wrap) {
+    if (typeof _syncTimerGrindRecallUI === 'function') _syncTimerGrindRecallUI({updateDatalist: false});
+    return;
+  }
   wrap.replaceChildren();
   if (!pills.length) {
     wrap.hidden = true;
+    if (typeof _syncTimerGrindRecallUI === 'function') _syncTimerGrindRecallUI({updateDatalist: false});
     return;
   }
   const curVal = String($('grind-eval')?.value || '').trim();
@@ -593,6 +597,7 @@ function syncGrindRecallUI(beanIdOverride) {
     wrap.append(btn);
   }
   wrap.hidden = false;
+  if (typeof _syncTimerGrindRecallUI === 'function') _syncTimerGrindRecallUI({updateDatalist: false});
 }
 
 function syncBeanPresetHintUI(beanIdOverride) {
