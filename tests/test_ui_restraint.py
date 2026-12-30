@@ -171,6 +171,8 @@ class UIRestraintTests(unittest.TestCase):
         self.assertNotIn("调五维", sensory_js)
 
     def test_share_poster_omits_barista_fault_chrome(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        self.assertNotIn('id="share-link-copy"', html)
         poster_js = (WEB_DIR / "share_poster.js").read_text("utf-8")
         for forbidden in ("虚线为建议轨迹", "偏弱", "Leon 教练点评", "粉床反哺"):
             self.assertNotIn(

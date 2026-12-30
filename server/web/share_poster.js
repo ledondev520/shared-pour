@@ -1076,7 +1076,6 @@ function _ensureShareSheetBound() {
   const refreshBtn = document.getElementById('share-sheet-refresh');
   const sendBtn = document.getElementById('share-poster-send');
   const saveBtn = document.getElementById('share-poster-save');
-  const copyBtn = document.getElementById('share-link-copy');
   if (!bd) return;
   closeBtn?.addEventListener('click', _closeShareSheet);
   bd.addEventListener('click', ev => { if (ev.target === bd) _closeShareSheet(); });
@@ -1106,16 +1105,6 @@ function _ensureShareSheetBound() {
   saveBtn?.addEventListener('click', () => {
     if (typeof trackUxEvent === 'function') trackUxEvent('share_save', _curFilename);
     _downloadCurrentPoster();
-  });
-  copyBtn?.addEventListener('click', async () => {
-    if (!_curShareText) return;
-    if (typeof trackUxEvent === 'function') trackUxEvent('share_copy', _curFilename);
-    try {
-      await navigator.clipboard.writeText(_curShareText);
-      if (typeof toast === 'function') toast('已复制风味文案和直达链接');
-    } catch (_) {
-      prompt('复制下方风味链接：', _curShareText);
-    }
   });
 }
 
@@ -1201,7 +1190,7 @@ async function openBrewShareSheet(brew, bean, opts = {}) {
     if (loadingEl) {
       loadingEl.hidden = false;
       const sp = loadingEl.querySelector('span:last-child');
-      if (sp) sp.textContent = '图卡生成失败，可点「复制」分享';
+      if (sp) sp.textContent = '图卡生成失败，请稍后重试';
     }
     sendBtn.disabled = true;
     sendBtn.textContent = '暂不可用';
