@@ -428,6 +428,38 @@ class UIRestraintTests(unittest.TestCase):
 
         self.assertEqual(violations, [], "\n".join(violations))
 
+    def test_preset_and_recall_strips_are_diff_gated_and_inline_in_headers(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        barista_js = (WEB_DIR / "barista_ux.js").read_text("utf-8")
+        app_js = (WEB_DIR / "app.js").read_text("utf-8")
+
+        # #bean-preset-hint sits inline inside .param-bean-head opposite 豆子 (no standalone stacked row)
+        bean_head_start = html.index('class="param-bean-head"')
+        bean_select_pos = html.index('id="bean-select"')
+        bean_head_chunk = html[bean_head_start:bean_select_pos]
+        self.assertIn('id="bean-preset-hint"', bean_head_chunk)
+        self.assertIn('id="bean-preset-apply"', bean_head_chunk)
+        self.assertIn('>套用<', bean_head_chunk)
+
+        # #grind-recall-pills sits inline inside .param-grind-head opposite 研磨度 (not inside .grind-row-shell)
+        grind_head_start = html.index('class="param-grind-head"')
+        grind_shell_start = html.index('class="grind-row-shell"')
+        grind_head_chunk = html[grind_head_start:grind_shell_start]
+        self.assertIn('id="grind-recall-pills"', grind_head_chunk)
+        grind_shell_chunk = html[grind_shell_start:html.index('id="grind-rail"')]
+        self.assertNotIn('id="grind-recall-pills"', grind_shell_chunk)
+        self.assertIn('id="grind-history-list"', grind_shell_chunk)
+
+        # barista_ux.js diff-gates preset hint & apply, excludes active brew from both grind lists, and filters recall pills
+        self.assertIn("function _getBeanPresetDiff(preset)", barista_js)
+        self.assertIn("const diff = _getBeanPresetDiff(preset);", barista_js)
+        self.assertIn("const diff = _getBeanPresetDiff(p);", barista_js)
+        self.assertIn("if (curId && Number(b.id) === curId) continue;", barista_js)
+        self.assertIn("const altPills = pills.filter(g => g !== curVal)", barista_js)
+
+        # app.js live-syncs hints on dose, temp, and grind edits (not just bean)
+        self.assertIn("field === 'bean' || field === 'dose' || field === 'temp' || field === 'grind'", app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

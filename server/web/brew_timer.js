@@ -473,7 +473,7 @@ function _syncTimerGrindRecallUI({updateDatalist = true} = {}) {
     return;
   }
   const curVal = String($('tm-grind')?.value || '').trim();
-  for (const g of pills) {
+  for (const g of pills.slice(0, 3)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'grind-recall-pill';

@@ -325,11 +325,11 @@ function onQuickParamChanged(field) {
   _paramRetryAttempt = 0;
   clearTimeout(_paramRetryTimer);
   if ($('save-state')) $('save-state').textContent = '保存中...';
-  if (field === 'bean') {
+  if (field === 'bean' || field === 'dose' || field === 'temp' || field === 'grind') {
     const id = Number($('bean-select')?.value || 0);
     if (typeof syncBeanParamHints === 'function') {
       syncBeanParamHints(id);
-    } else {
+    } else if (field === 'bean') {
       const found = beanList.find(b => b.id === id);
       if (found && !$('dose').value && found.recipe?.dose_g) {
         $('dose').placeholder = String(found.recipe.dose_g);
