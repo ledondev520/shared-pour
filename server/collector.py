@@ -707,6 +707,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 if m_sb:
                     result = shared_beans.get_shared_bean_hub(
                         db, store.path, shared_code=m_sb.group(1), space_id=sid, client_id=cid, user_id=uid,
+                        points_cache=store.points_cache,
                     )
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
@@ -716,6 +717,7 @@ def make_server(address, path, token, device_id, notebook_token=None, public_not
                 if m_bsh:
                     result = shared_beans.get_shared_bean_hub(
                         db, store.path, bean_id=int(m_bsh.group(1)), space_id=sid, client_id=cid, user_id=uid,
+                        points_cache=store.points_cache,
                     )
                     raw = json.dumps(result, separators=(',', ':')).encode('utf-8')
                     self._reply_json_etag(None, cache_media.make_etag(raw), raw=raw)
