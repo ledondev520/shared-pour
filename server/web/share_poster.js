@@ -830,8 +830,8 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
       const val = _wrapText(ctx, metrics[i][1], mw - 18, 1)[0] || metrics[i][1];
       ctx.fillText(val, mx + 10, i < 3 ? my + 23 : my + 25);
     }
-    const curveH = 64;
-    const curveY = Math.max(ry + mh * 2 + 12, y + imgH - curveH);
+    const curveY = ry + mh * 2 + 10;
+    const curveH = Math.max(64, y + imgH - curveY);
     _drawMiniCurve(ctx, rx, curveY, rw, curveH, brew);
   } else {
     ctx.font = `700 26px ${FONT}`;
@@ -932,7 +932,7 @@ async function buildSharePosterDataUrl(brew, bean, shareCard) {
   const tx = IN_X, ty = footY + 20;
   ctx.font = `700 19px ${FONT}`; ctx.fillStyle = '#1f241d'; ctx.fillText('扫码一起品鉴', tx, ty);
   ctx.font = `400 14.5px ${FONT}`; ctx.fillStyle = '#5a6355';
-  ctx.fillText('记风味 · 看曲线 · 拍粉床', tx, ty + 28);
+  ctx.fillText('选风味色 · 打五维 · 看曲线', tx, ty + 28);
   ctx.font = `500 12.5px ${FONT}`; ctx.fillStyle = '#8b9484';
   ctx.fillText(location.host + location.pathname.replace(/\/$/, ''), tx, ty + 54);
 

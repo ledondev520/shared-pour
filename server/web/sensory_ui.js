@@ -1113,7 +1113,7 @@ function _posterStandoutLabel(sortedAxes) {
     }
   }
   if (pairLabel && a2.v >= 3.5 && a1.v - a2.v <= 0.6) {
-    return `${pairLabel} · ${singleMap[a2.key] || ''}`.replace(/\s*·\s*$/, '');
+    return pairLabel;
   }
   const s1 = singleMap[a1.key] || '';
   const s2 = (a2.v >= 3.5 && singleMap[a2.key]) ? singleMap[a2.key] : '';
