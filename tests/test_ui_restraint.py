@@ -496,6 +496,34 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("removeAttribute('src')", block)
         self.assertIsNone(empty_src_re.search(block))
 
+    def test_idle_direct_log_footer_button_and_finish_card_flow(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        timer_js = (WEB_DIR / "brew_timer.js").read_text("utf-8")
+
+        # Keep only 2 timer mode tabs (计时 and 蓝牙秤)
+        tabs_start = html.index('class="tm-mode-tabs"')
+        tabs_end = html.index('</div>', tabs_start)
+        tabs_chunk = html[tabs_start:tabs_end]
+        self.assertIn('id="tm-tab-live"', tabs_chunk)
+        self.assertIn('id="tm-tab-ble"', tabs_chunk)
+        self.assertNotIn('id="tm-tab-quick"', tabs_chunk)
+
+        # Idle sticky footer keeps #tm-start-btn as single primary button and adds secondary #tm-direct-log-btn (已冲好)
+        footer_start = html.index('id="tm-sticky-footer"')
+        footer_end = html.index('id="space-claim-backdrop"', footer_start)
+        footer_chunk = html[footer_start:footer_end]
+        self.assertIn('<button id="tm-start-btn" class="primary tm-main-btn" type="button">开始计时</button>', footer_chunk)
+        self.assertIn('<button id="tm-direct-log-btn" class="quiet-btn tm-stage-sec-btn" type="button">已冲好</button>', footer_chunk)
+
+        # Wire direct-log button to _enterFinishConfirm, hide ring card in finish confirm, toggle resume label & hint, and send source='manual' when elapsed is 0
+        self.assertIn("$('tm-direct-log-btn')?.addEventListener('click', _enterFinishConfirm);", timer_js)
+        self.assertIn("if (ringCard) ringCard.hidden = timerFinishing;", timer_js)
+        self.assertIn("if ($('tm-direct-log-btn')) $('tm-direct-log-btn').hidden = started || timerFinishing;", timer_js)
+        self.assertIn("$('tm-resume-btn').textContent = timerElapsedMs > 0 ? '继续计时' : '开始计时';", timer_js)
+        self.assertIn("rawDurS === 0", timer_js)
+        self.assertIn("'已按参考预填'", timer_js)
+        self.assertIn("source: timerElapsedMs > 0 ? 'web_timer' : 'manual'", timer_js)
+
 
 if __name__ == "__main__":
     unittest.main()
