@@ -749,7 +749,13 @@ function closeLatteSheet() {
   pendingLattePhoto = null;
   if ($('latte-file')) $('latte-file').value = '';
   if ($('latte-note-input')) $('latte-note-input').value = '';
-  if ($('latte-preview-img')) { $('latte-preview-img').hidden = true; $('latte-preview-img').src = ''; }
+  const img = $('latte-preview-img');
+  if (img) {
+    img.hidden = true;
+    const prevSrc = img.getAttribute('src');
+    if (prevSrc && prevSrc.startsWith('blob:')) URL.revokeObjectURL(prevSrc);
+    img.removeAttribute('src');
+  }
   if ($('latte-pick-placeholder')) $('latte-pick-placeholder').hidden = false;
   if ($('latte-submit-btn')) { $('latte-submit-btn').disabled = true; $('latte-submit-btn').textContent = '先选照片'; }
 }

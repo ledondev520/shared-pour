@@ -476,6 +476,26 @@ class UIRestraintTests(unittest.TestCase):
         # app.js live-syncs hints on dose, temp, and grind edits (not just bean)
         self.assertIn("field === 'bean' || field === 'dose' || field === 'temp' || field === 'grind'", app_js)
 
+    def test_no_empty_src_assignment_in_web_js(self):
+        empty_src_re = re.compile(
+            r"\.src\s*=\s*(?:''|\"\"|``)|"
+            r"\bsetAttribute\s*\(\s*['\"]src['\"]\s*,\s*(?:''|\"\"|``)\s*\)"
+        )
+        violations = []
+        for path in _active_web_js_files():
+            src = path.read_text("utf-8")
+            for m in empty_src_re.finditer(src):
+                lineno = src.count("\n", 0, m.start()) + 1
+                violations.append(f"{path.name}:{lineno} assigns empty src: {m.group(0)}")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+        latte_js = (WEB_DIR / "latte.js").read_text("utf-8")
+        m = re.search(r"\bfunction\s+closeLatteSheet\s*\([^)]*\)\s*\{", latte_js)
+        self.assertIsNotNone(m, "closeLatteSheet() not found in latte.js")
+        block = _extract_balanced_block(latte_js, m.end() - 1, "{", "}")
+        self.assertIn("removeAttribute('src')", block)
+        self.assertIsNone(empty_src_re.search(block))
+
 
 if __name__ == "__main__":
     unittest.main()
