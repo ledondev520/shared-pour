@@ -930,8 +930,20 @@ SHARE_SCHEMA = {
         "consensus": {"type": "string"},
         "next_pot": {"type": "string"},
         "copy_text": {"type": "string"},
+        "temp_arc": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "stage": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                "required": ["stage", "note"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["headline", "consensus", "next_pot", "copy_text"],
+    "required": ["headline", "consensus", "next_pot", "copy_text", "temp_arc"],
     "additionalProperties": False,
 }
 
@@ -1004,26 +1016,46 @@ def generate_share_card(store, brew_id: int, api_key: str, model: str = DEFAULT_
         ]
         if not comments:
             raise ValueError("先让至少一位咖友写一句喝后感，再生成共饮风味卡")
-        rv = read_review(db, brew_id)
+        bean_row = None
+        if brew["bean_id"]:
+            bean_row = db.execute(
+                "SELECT name, origin, process, roast_level, notes FROM beans WHERE id=?",
+                (brew["bean_id"],),
+            ).fetchone()
         _consume_daily_quota(db)
         spaces.consume_space_ai_quota(db, int(brew["space_id"] or 0))
         ctx = {
-            "bean": brew["bean"] or f"手冲 {brew_id}",
+            "bean": brew["bean"] or (bean_row["name"] if bean_row else f"手冲 {brew_id}"),
+            "origin": bean_row["origin"] if bean_row else "",
+            "process": bean_row["process"] if bean_row else "",
+            "roast_level": bean_row["roast_level"] if bean_row else "",
+            "bean_notes": bean_row["notes"] if bean_row else "",
             "dose_g": brew["dose_g"],
             "temp_c": brew["temp_c"],
             "water_g": round((brew["final_cg"] or 0) / 100.0, 1),
             "duration_s": round(brew["duration_ms"] / 1000.0, 1),
-            "ai_summary": rv["summary"] if rv else "",
             "comments": comments,
         }
-    prompt = "请把这壶手冲的参数和各位咖友的真实评价浓缩成一张适合发微信群的极简「共饮风味速写卡」（禁止 emoji，copy_text 为 4-6 行可直接粘贴发送的干净纯文本）：\n" + json.dumps(ctx, ensure_ascii=False)
+    prompt = (
+        "请把这壶手冲的豆卡风味、参数和各位咖友的真实品鉴浓缩成一张适合发微信群的「共饮风味卡」。\n"
+        "要求：\n"
+        "1. 仅输出正向风味体验与香气层次，严禁提及任何冲煮失误、偏弱、过萃、欠萃、粉床缺陷或负面点评，禁止 emoji。\n"
+        "2. temp_arc 必须严格包含 3 段温度风味演变，stage 依次为「热饮 · 65°C+」「温热 · 55°C」「放凉 · 45°C」，"
+        "每段 note 不超过 14 个汉字，简明描绘该温度段的正向香气、甜感与余韵。\n"
+        "3. copy_text 为 4-6 行可直接粘贴发微信的干净纯文本，无 emoji。\n"
+        + json.dumps(ctx, ensure_ascii=False)
+    )
+    sys_prompt = (
+        "你是「分杯」咖啡日记主编，专注正向风味赏析与温度风味弧线描绘，"
+        "严禁出现冲煮缺陷评价与 emoji，输出严格 JSON。"
+    )
     t0 = time.perf_counter()
     u_box: dict = {}
     try:
         if caller:
-            res = caller(api_key, "你是「分杯」咖啡日记主编，擅长用克制有温度的语言总结朋友共饮风味并给出下一壶共识。输出严格 JSON，禁止 emoji。", prompt, "share_card", SHARE_SCHEMA, model=model, effort="low")
+            res = caller(api_key, sys_prompt, prompt, "share_card", SHARE_SCHEMA, model=model, effort="low")
         else:
-            res = _call_json_schema(api_key, "你是「分杯」咖啡日记主编，擅长用克制有温度的语言总结朋友共饮风味并给出下一壶共识。输出严格 JSON，禁止 emoji。", prompt, "share_card", SHARE_SCHEMA, model=model, effort="low", usage_out=u_box)
+            res = _call_json_schema(api_key, sys_prompt, prompt, "share_card", SHARE_SCHEMA, model=model, effort="low", usage_out=u_box)
     except Exception as e:
         usage_ledger.record_usage(
             store, feature="share_card", model=model, effort="low",

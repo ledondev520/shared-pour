@@ -1081,10 +1081,50 @@ function _posterRoundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function _posterStandoutLabel(sortedAxes) {
+  if (!sortedAxes || !sortedAxes.length) return '';
+  const singleMap = {
+    aroma: '香气突出',
+    acidity: '酸质清亮',
+    sweetness: '甜感饱满',
+    body: '醇厚顺滑',
+    aftertaste: '余韵突出',
+  };
+  const pairMap = {
+    'acidity+aroma': '香酸清亮',
+    'aroma+sweetness': '香甜饱满',
+    'aftertaste+aroma': '花香悠长',
+    'acidity+sweetness': '酸甜平衡',
+    'acidity+aftertaste': '酸亮回甘',
+    'aftertaste+sweetness': '甜润回甘',
+    'body+sweetness': '醇甜顺滑',
+    'aftertaste+body': '醇厚悠长',
+    'aroma+body': '醇香浓郁',
+    'acidity+body': '果酸饱满',
+  };
+  if (sortedAxes.length === 1) return singleMap[sortedAxes[0].key] || '';
+  const [a1, a2, a3] = sortedAxes;
+  const pairKey = [a1.key, a2.key].sort().join('+');
+  const pairLabel = pairMap[pairKey];
+  if (a3 && a3.v >= 3.6 && a1.v - a3.v <= 0.6) {
+    const topPairKey = [a1.key, a3.key].sort().join('+');
+    if (pairMap[topPairKey] && singleMap[a2.key]) {
+      return `${pairMap[topPairKey]} · ${singleMap[a2.key]}`;
+    }
+  }
+  if (pairLabel && a2.v >= 3.5 && a1.v - a2.v <= 0.6) {
+    return `${pairLabel} · ${singleMap[a2.key] || ''}`.replace(/\s*·\s*$/, '');
+  }
+  const s1 = singleMap[a1.key] || '';
+  const s2 = (a2.v >= 3.5 && singleMap[a2.key]) ? singleMap[a2.key] : '';
+  return s2 && s2 !== s1 ? `${s1} · ${s2}` : s1;
+}
+
 function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
   if (!summary || !summary.radar) return;
+  const serif = 'Georgia,"Songti SC","Noto Serif SC",serif';
   const leadKey = summary.colors && summary.colors[0] ? summary.colors[0].key : '';
-  const accent = (SENSORY_COLOR_MAP[leadKey] && SENSORY_COLOR_MAP[leadKey].hex) || '#385b43';
+  const accent = (SENSORY_COLOR_MAP[leadKey] && SENSORY_COLOR_MAP[leadKey].hex) || '#1f4d3a';
 
   // Soft card frame
   ctx.save();
@@ -1092,8 +1132,8 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
   ctx.fillStyle = '#f8f6ef'; ctx.fill();
   ctx.strokeStyle = '#e2e0d4'; ctx.lineWidth = 1.5; ctx.stroke();
 
-  // Left: 5D radar chart
-  const cx = x + 112, cy = y + h / 2 + 4, maxR = 54;
+  // Left: compact 5D radar chart
+  const cx = x + 104, cy = y + h / 2 + 4, maxR = 48;
   for (let lv = 1; lv <= 5; lv++) {
     const r = (maxR * lv) / 5;
     ctx.beginPath();
@@ -1102,14 +1142,14 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.strokeStyle = lv === 5 ? '#c8cdc0' : '#e2e4da';
-    ctx.lineWidth = lv === 5 ? 1.2 : 0.9;
+    ctx.strokeStyle = lv === 5 ? '#c0c9c2' : '#dfe3db';
+    ctx.lineWidth = lv === 5 ? 1.1 : 0.85;
     ctx.stroke();
   }
   for (let i = 0; i < 5; i++) {
     const [px, py] = _radarPt(cx, cy, maxR, i);
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py);
-    ctx.strokeStyle = '#dfe2d7'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = '#dfe2d7'; ctx.lineWidth = 0.9; ctx.stroke();
   }
   const layers = Array.isArray(summary.layers)
     ? summary.layers.filter(l => l && l.radar && SENSORY_AXES.some(a => Number(l.radar[a.key]) > 0))
@@ -1130,7 +1170,7 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       });
       ctx.closePath();
       ctx.fillStyle = lColors[idx] + '26'; ctx.fill();
-      ctx.strokeStyle = lColors[idx]; ctx.lineWidth = 2.1;
+      ctx.strokeStyle = lColors[idx]; ctx.lineWidth = 2.0;
       if (isDup) ctx.setLineDash([5, 3]);
       ctx.stroke();
       ctx.restore();
@@ -1143,92 +1183,140 @@ function drawPosterSensoryRadar(ctx, x, y, w, h, summary, font) {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.closePath();
-    ctx.fillStyle = accent + '38'; ctx.fill();
-    ctx.strokeStyle = accent; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = accent + '2e'; ctx.fill();
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.2; ctx.stroke();
   }
 
-  ctx.font = `600 12px ${font}`;
-  ctx.fillStyle = '#4e5548';
+  ctx.font = `600 11.5px ${font}`;
+  ctx.fillStyle = '#495243';
   ctx.textBaseline = 'middle';
   SENSORY_AXES.forEach((a, i) => {
-    const [lx, ly] = _radarPt(cx, cy, maxR + 18, i);
+    const [lx, ly] = _radarPt(cx, cy, maxR + 16, i);
     ctx.textAlign = i === 0 ? 'center' : (i === 1 || i === 2 ? 'left' : 'right');
-    const ox = i === 1 || i === 2 ? lx - 4 : (i === 3 || i === 4 ? lx + 4 : lx);
+    const ox = i === 1 || i === 2 ? lx - 3 : (i === 3 || i === 4 ? lx + 3 : lx);
     ctx.fillText(a.label, ox, ly);
   });
   ctx.textAlign = 'left';
 
-  // Right: title, per-taster legend, colors, fruit notes & 5D numeric summary
-  const rx = x + 236, rw = w - 252;
-  let ry = y + 16;
+  // Right: composite mean score, standout flavor pill, colors/notes & highlighted axis chips
+  const rx = x + 214, rw = w - 230;
+  let ry = y + 14;
+
+  const axisVals = SENSORY_AXES
+    .map(a => ({...a, v: Number(summary.radar[a.key])}))
+    .filter(a => Number.isFinite(a.v) && a.v > 0);
+  const meanScore = axisVals.length
+    ? (axisVals.reduce((acc, a) => acc + a.v, 0) / axisVals.length)
+    : 0;
+  const sortedAxes = axisVals.slice().sort((a, b) => b.v - a.v);
+  const topKeys = new Set(sortedAxes.slice(0, 2).map(a => a.key));
+  const standout = _posterStandoutLabel(sortedAxes);
+  const tasterCount = Math.max(1, Number(summary.count) || layers.length || 1);
+
+  // Row 1: Prominent composite score (X.X / 5.0 · N 人共饮)
+  ctx.textBaseline = 'alphabetic';
+  const scoreTxt = meanScore > 0 ? meanScore.toFixed(1) : '—';
+  ctx.font = `700 32px ${serif}`;
+  ctx.fillStyle = '#023625';
+  ctx.fillText(scoreTxt, rx, ry + 26);
+  const scoreW = ctx.measureText(scoreTxt).width;
+  ctx.font = `500 13.5px ${font}`;
+  ctx.fillStyle = '#535c4e';
+  ctx.fillText(` / 5.0 · ${tasterCount} 人共饮`, rx + scoreW + 4, ry + 24);
+  ry += 34;
+
+  // Row 2: Standout flavor pill (deep forest green) + optional multi-taster dot legend
   ctx.textBaseline = 'top';
-  ctx.font = `700 15px ${font}`;
-  ctx.fillStyle = '#292e25';
-  const hdrTitle = layers.length >= 2
-    ? `五维风味雷达 · ${layers.length} 人叠加（${summary.count} 次品鉴）`
-    : `五维风味雷达 · ${summary.count} 次共饮品鉴`;
-  ctx.fillText(hdrTitle, rx, ry);
-  ry += 26;
+  if (standout) {
+    ctx.font = `600 12px ${font}`;
+    const stW = ctx.measureText(standout).width + 20;
+    _posterRoundRectPath(ctx, rx, ry, Math.min(stW, rw), 22, 11);
+    ctx.fillStyle = '#1f4d3a'; ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle';
+    ctx.fillText(standout, rx + 10, ry + 11.5);
+    ctx.textBaseline = 'top';
+    ry += 28;
+  }
 
   if (layers.length >= 2) {
     const lColors = _resolveLayerColors(layers, accent);
     let lx = rx;
-    ctx.font = `600 12.5px ${font}`;
+    ctx.font = `600 11.5px ${font}`;
     for (let i = 0; i < Math.min(layers.length, 4); i++) {
       const name = String(layers[i].label || `咖友${i + 1}`).slice(0, 8);
-      const tw = ctx.measureText(name).width + 20;
+      const tw = ctx.measureText(name).width + 18;
       if (lx + tw > rx + rw) break;
-      ctx.beginPath(); ctx.arc(lx + 5, ry + 8, 4, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(lx + 4.5, ry + 7, 3.5, 0, Math.PI * 2);
       ctx.fillStyle = lColors[i]; ctx.fill();
       ctx.fillStyle = '#495243'; ctx.textBaseline = 'middle';
-      ctx.fillText(name, lx + 13, ry + 8.5);
+      ctx.fillText(name, lx + 12, ry + 7.5);
       lx += tw + 6;
     }
     ctx.textBaseline = 'top';
-    ry += 24;
+    ry += 20;
   }
 
-  if (summary.colors && summary.colors.length) {
+  // Row 3: Color badges + fruit note pills (combined cleanly on one row)
+  const hasColors = Boolean(summary.colors && summary.colors.length);
+  const hasNotes = Boolean(summary.notes && summary.notes.length);
+  if (hasColors || hasNotes) {
     let px = rx;
-    ctx.font = `600 13px ${font}`;
-    for (const c of summary.colors.slice(0, 3)) {
-      const def = SENSORY_COLOR_MAP[c.key];
-      if (!def) continue;
-      const lbl = def.tag;
-      const tw = ctx.measureText(lbl).width + 26;
-      if (px + tw > rx + rw) break;
-      _posterRoundRectPath(ctx, px, ry, tw, 24, 12);
-      ctx.fillStyle = '#ffffff'; ctx.fill();
-      ctx.strokeStyle = def.hex + '88'; ctx.lineWidth = 1.2; ctx.stroke();
-      ctx.beginPath(); ctx.arc(px + 11, ry + 12, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = def.hex; ctx.fill();
-      ctx.fillStyle = '#333a2f'; ctx.textBaseline = 'middle';
-      ctx.fillText(lbl, px + 20, ry + 12.5);
-      px += tw + 7;
+    if (hasColors) {
+      ctx.font = `600 12px ${font}`;
+      for (const c of summary.colors.slice(0, 2)) {
+        const def = SENSORY_COLOR_MAP[c.key];
+        if (!def) continue;
+        const lbl = def.tag;
+        const tw = ctx.measureText(lbl).width + 24;
+        if (px + tw > rx + rw) break;
+        _posterRoundRectPath(ctx, px, ry, tw, 22, 11);
+        ctx.fillStyle = '#ffffff'; ctx.fill();
+        ctx.strokeStyle = def.hex + '88'; ctx.lineWidth = 1.1; ctx.stroke();
+        ctx.beginPath(); ctx.arc(px + 10, ry + 11, 4, 0, Math.PI * 2);
+        ctx.fillStyle = def.hex; ctx.fill();
+        ctx.fillStyle = '#333a2f'; ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, px + 18, ry + 11.5);
+        px += tw + 6;
+      }
     }
-    ry += 30;
+    if (hasNotes) {
+      ctx.font = `500 12px ${font}`;
+      for (const n of summary.notes.slice(0, 5)) {
+        const tw = ctx.measureText(n.name).width + 16;
+        if (px + tw > rx + rw) break;
+        _posterRoundRectPath(ctx, px, ry, tw, 22, 11);
+        ctx.fillStyle = '#e5ede7'; ctx.fill();
+        ctx.fillStyle = '#1f4d3a'; ctx.textBaseline = 'middle';
+        ctx.fillText(n.name, px + 8, ry + 11.5);
+        px += tw + 6;
+      }
+    }
+    ctx.textBaseline = 'top';
+    ry += 28;
   }
 
-  if (summary.notes && summary.notes.length) {
-    let px = rx;
-    ctx.font = `500 13px ${font}`;
-    for (const n of summary.notes.slice(0, 5)) {
-      const tw = ctx.measureText(n.name).width + 18;
-      if (px + tw > rx + rw) break;
-      _posterRoundRectPath(ctx, px, ry, tw, 24, 12);
-      ctx.fillStyle = '#edf2ec'; ctx.fill();
-      ctx.fillStyle = '#2f523b'; ctx.textBaseline = 'middle';
-      ctx.fillText(n.name, px + 9, ry + 12.5);
-      px += tw + 6;
+  // Row 4: Compact axis chips highlighting top 1-2 scores
+  if (axisVals.length) {
+    let ax = rx;
+    const chipY = Math.min(ry, y + h - 32);
+    for (const a of axisVals) {
+      const isTop = topKeys.has(a.key);
+      const chipTxt = `${a.label} ${Number(a.v).toFixed(1).replace(/\.0$/, '')}`;
+      ctx.font = isTop ? `600 12px ${font}` : `500 12px ${font}`;
+      const cw = ctx.measureText(chipTxt).width + 16;
+      if (ax + cw > rx + rw) break;
+      _posterRoundRectPath(ctx, ax, chipY, cw, 22, 6);
+      ctx.fillStyle = isTop ? '#edf2ec' : '#f0eee8';
+      ctx.fill();
+      ctx.strokeStyle = isTop ? '#b5c8bc' : '#dcdad0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = isTop ? '#1f4d3a' : '#495243';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(chipTxt, ax + 8, chipY + 11.5);
+      ax += cw + 6;
     }
-    ry += 30;
   }
-
-  ctx.textBaseline = 'top';
-  ctx.font = `500 13.5px ${font}`;
-  ctx.fillStyle = '#535c4e';
-  const scores = SENSORY_AXES.filter(a => summary.radar[a.key] != null).map(a => `${a.label} ${summary.radar[a.key]}`).join('  ·  ');
-  ctx.fillText(scores, rx, ry + 3);
   ctx.restore();
 }
 
