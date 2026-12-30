@@ -330,7 +330,7 @@ function openLightbox(bean, mode) {
   ];
   if (bean.has_image && bean.has_art) {
     actions.push({
-      label: bean.show_art ? '封面改原图' : '封面改插画',
+      label: bean.show_art ? '用原图' : '用插画',
       onClick: async () => {
         const nextArt = !Boolean(bean.show_art);
         const prevArt = Boolean(bean.show_art);

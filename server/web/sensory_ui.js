@@ -895,7 +895,7 @@ function buildSensorySummaryBlock(summary, opts = {}) {
     meta.append(element('strong', 'radar-brew-who', titleBits.join(' · ')));
     const pTxt = _formatBrewMetaText(brew);
     if (pTxt) meta.append(element('span', 'radar-brew-params', pTxt));
-    const goBtn = element('button', 'radar-brew-jump-btn', '看这杯曲线 ›');
+    const goBtn = element('button', 'radar-brew-jump-btn', '看曲线 ›');
     goBtn.type = 'button';
     goBtn.addEventListener('click', () => jumpToBrewFromBean(brew.id));
     brewLinkEl.append(meta, goBtn);

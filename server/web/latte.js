@@ -382,7 +382,7 @@ function renderLatteStats() {
     element('span', 'eyebrow', dimMeta ? `近 ${Math.min(reviewed.length, 10)} 杯 · ${dimMeta[1]}分项` : `近 ${Math.min(reviewed.length, 10)} 杯进步曲线`),
     element('span', 'latte-delta' + (delta < 0 ? ' down' : ''), delta === 0 ? `最新 ${latestScore} 分` : `最新 ${latestScore} 分 (${delta > 0 ? '+' : ''}${delta})`),
   );
-  const cmpBtn = element('button', 'quiet-btn copy-btn' + (latteCompareOpen ? ' active-cmp' : ''), latteCompareOpen ? '收起对比' : '对比前后两杯');
+  const cmpBtn = element('button', 'quiet-btn copy-btn' + (latteCompareOpen ? ' active-cmp' : ''), latteCompareOpen ? '收起对比' : '前后对比');
   cmpBtn.type = 'button';
   cmpBtn.addEventListener('click', () => {
     latteCompareOpen = !latteCompareOpen;
@@ -654,7 +654,7 @@ function renderLatteWall(force = false) {
     if (latteActiveDim && rest.length) {
       const dm = LATTE_SCORE_LABELS.find(([k]) => k === latteActiveDim);
       if (dm) {
-        const clr = element('button', 'latte-wall-filter', `按「${dm[1]}」标注 · 清除 ×`);
+        const clr = element('button', 'latte-wall-filter', `${dm[1]} · 清除 ×`);
         clr.type = 'button';
         clr.addEventListener('click', () => {
           latteActiveDim = null;
@@ -802,7 +802,7 @@ function initLatteEvents() {
     const file = $('latte-file').files[0];
     if (!file) return;
     const btn = $('latte-submit-btn');
-    if (btn) { btn.disabled = true; btn.textContent = '压缩照片中...'; }
+    if (btn) { btn.disabled = true; btn.textContent = '压缩中...'; }
     try {
       pendingLattePhoto = await compressImage(file);
       if ($('latte-preview-img')) {
