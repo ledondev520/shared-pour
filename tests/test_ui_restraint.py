@@ -170,15 +170,16 @@ class UIRestraintTests(unittest.TestCase):
         self.assertNotIn("_sensoryRadarOpen", sensory_js)
         self.assertNotIn("调五维", sensory_js)
 
-    def test_share_poster_omits_barista_fault_chrome(self):
+    def test_share_poster_replaces_coach_critique_block(self):
         html = (WEB_DIR / "index.html").read_text("utf-8")
         self.assertNotIn('id="share-link-copy"', html)
         poster_js = (WEB_DIR / "share_poster.js").read_text("utf-8")
-        for forbidden in ("虚线为建议轨迹", "偏弱", "Leon 教练点评", "粉床反哺"):
+        for forbidden in ("Leon 教练点评", "粉床观察："):
             self.assertNotIn(
                 forbidden, poster_js,
-                f"Barista fault string '{forbidden}' must not appear in public share_poster.js",
+                f"Brewing critique block string '{forbidden}' must not appear in share_poster.js",
             )
+        self.assertIn("风味表现", poster_js)
         for word in BANNED_MODIFIERS:
             self.assertNotIn(word, poster_js, f"Banned modifier '{word}' found in share_poster.js")
 
