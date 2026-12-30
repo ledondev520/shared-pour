@@ -327,17 +327,81 @@ function _renderTimerBeanSelect(forceBeanId = null) {
     }
     sel.value = chosenId ? String(chosenId) : '';
   }
-  _syncBeanDefaultsToTimer(Boolean(forceBeanId) || (!prev && !timerRunning && !timerStages.length));
+  const bleActive = typeof bleState !== 'undefined' && Boolean(bleState?.recording);
+  _syncBeanDefaultsToTimer(Boolean(forceBeanId) || (!prev && !timerRunning && !timerStages.length && !bleActive));
 }
 
 function _fallbackTimerGrindHint() {
   const b = _selectedTimerBean();
+  if (b && typeof _resolveBeanPreset === 'function') {
+    const preset = _resolveBeanPreset(b.id, {includeCurrent: true});
+    if (preset?.grind_eval) return preset.grind_eval;
+  }
   const sameBrew = typeof current !== 'undefined' && current && (!b || current.bean_id === b.id);
   const liveInput = sameBrew ? String($('grind-eval')?.value || '').trim() : '';
   if (liveInput) return liveInput;
   const curGrind = sameBrew ? String(current.grind_eval || '').trim() : '';
   if (curGrind) return curGrind;
   return String(b?.recipe?.grind || '').trim();
+}
+
+function _syncTimerGrindRecallSelected(val) {
+  const wrap = $('tm-grind-recall-pills');
+  if (!wrap) return;
+  const cur = String(val || '').trim();
+  wrap.querySelectorAll('.grind-recall-pill').forEach(btn => {
+    const on = Boolean(cur) && btn.dataset.grind === cur;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function _syncTimerGrindRecallUI({updateDatalist = true} = {}) {
+  const wrap = $('tm-grind-recall-pills');
+  if (typeof _collectGrindHistory !== 'function') {
+    if (wrap) wrap.hidden = true;
+    return;
+  }
+  const beanId = Number($('tm-bean-select')?.value || 0) || 0;
+  const {pills, all} = _collectGrindHistory(beanId, {includeCurrent: true});
+  if (updateDatalist) {
+    const dl = $('grind-history-list');
+    if (dl) {
+      dl.replaceChildren();
+      for (const g of all) {
+        const opt = document.createElement('option');
+        opt.value = g;
+        dl.append(opt);
+      }
+    }
+  }
+  if (!wrap) return;
+  wrap.replaceChildren();
+  if (!pills.length) {
+    wrap.hidden = true;
+    return;
+  }
+  const curVal = String($('tm-grind')?.value || '').trim();
+  for (const g of pills) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'grind-recall-pill';
+    btn.dataset.grind = g;
+    btn.textContent = g;
+    const on = Boolean(curVal) && curVal === g;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.addEventListener('click', () => {
+      const inp = $('tm-grind');
+      if (!inp) return;
+      inp.value = g;
+      _syncTimerGrindRecallSelected(g);
+      _updateTimerParamSummary();
+      _saveTimerSession();
+    });
+    wrap.append(btn);
+  }
+  wrap.hidden = false;
 }
 
 function _activeTimerGrindHint() {
@@ -380,12 +444,17 @@ function _setTimerParamDrawer(open) {
 function _syncBeanDefaultsToTimer(forceOverride) {
   const b = _selectedTimerBean();
   const rec = b?.recipe || null;
+  const preset = (b && typeof _resolveBeanPreset === 'function')
+    ? _resolveBeanPreset(b.id, {includeCurrent: true})
+    : null;
   if ($('tm-dose') && (forceOverride || !$('tm-dose').value)) {
-    $('tm-dose').value = rec?.dose_g ? String(rec.dose_g) : '15';
+    const doseVal = preset?.dose_g != null ? preset.dose_g : (rec?.dose_g || null);
+    $('tm-dose').value = doseVal != null ? String(doseVal) : '15';
   }
   if ($('tm-temp') && (forceOverride || !$('tm-temp').value)) {
     const tm = String(rec?.temp_c || '').match(/(\d+(?:\.\d+)?)/);
-    $('tm-temp').value = tm ? tm[1] : '92';
+    const tempVal = preset?.temp_c != null ? String(preset.temp_c) : (tm ? tm[1] : '92');
+    $('tm-temp').value = tempVal;
   }
   if ($('tm-target-water') && forceOverride) {
     $('tm-target-water').value = '';
@@ -407,6 +476,7 @@ function _syncBeanDefaultsToTimer(forceOverride) {
   if ($('tm-stage-g') && !timerRunning && !timerStages.length) {
     $('tm-stage-g').value = String(_suggestNextStageWater());
   }
+  _syncTimerGrindRecallUI();
   _updateTimerParamSummary();
   _renderTimerGuide();
   _reseedQuickStages();
@@ -982,6 +1052,7 @@ function openBrewTimerSheet(initialMode = 'live', preset = null) {
     _paintTimerRing();
     _renderTimerCurve();
   }
+  _syncTimerGrindRecallUI();
   bd.hidden = false;
   bd.setAttribute('aria-hidden', 'false');
   if (typeof trackUxEvent === 'function') trackUxEvent('timer_open', String(initialMode || 'live'));
@@ -1001,6 +1072,7 @@ function closeBrewTimerSheet(force = false) {
   bd.querySelector('.sheet')?.classList.remove('sheet-expanded');
   bd.hidden = true;
   bd.setAttribute('aria-hidden', 'true');
+  if (typeof syncGrindRecallUI === 'function') syncGrindRecallUI();
   if (typeof updateBleDockBar === 'function') updateBleDockBar();
 }
 
@@ -1065,6 +1137,7 @@ async function _submitManualBrew(payload, btn) {
     if (typeof dismissOnboardStrip === 'function') dismissOnboardStrip();
     setView('all');
     setDetail(norm, true);
+    _syncTimerGrindRecallUI({updateDatalist: false});
     renderList();
     if (payload.bean_id) lastVersions.beans = '';
     persistCurrentSnapshot();
@@ -1239,6 +1312,7 @@ function initBrewTimerUI() {
     timerCustomTimeline = null;
     _syncBeanDefaultsToTimer(true);
     _syncQuickBeanInputVisibility();
+    _saveTimerSession();
   });
   $('tm-dose')?.addEventListener('input', () => {
     if ($('qk-water')) $('qk-water').value = String(_targetTotalWater());
@@ -1257,6 +1331,7 @@ function initBrewTimerUI() {
     _renderTimerCurve();
   });
   $('tm-grind')?.addEventListener('input', () => {
+    _syncTimerGrindRecallSelected($('tm-grind')?.value || '');
     _updateTimerParamSummary();
     _saveTimerSession();
   });
