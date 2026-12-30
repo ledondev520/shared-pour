@@ -779,7 +779,10 @@
             <div id="tm-finish-card" class="tm-finish-card" hidden>
               <div class="tm-fin-head">
                 <span class="tm-stage-lbl">确认本杯总量与时长</span>
-                <span id="tm-fin-hint" class="tm-stage-suggest">无需逐段手填</span>
+                <span class="tm-stage-ctrl-right">
+                  <span id="tm-fin-hint" class="tm-stage-suggest">无需逐段手填</span>
+                  <button id="tm-curve-toggle" class="tm-curve-toggle" type="button" aria-expanded="false" aria-controls="tm-curve-pane">曲线</button>
+                </span>
               </div>
               <div class="tm-fin-grid">
                 <div class="tm-fin-box">
@@ -806,7 +809,6 @@
                 <span class="tm-stage-lbl">本段累计水量 (g)</span>
                 <span class="tm-stage-ctrl-right">
                   <span id="tm-stage-suggest" class="tm-stage-suggest"></span>
-                  <button id="tm-curve-toggle" class="tm-curve-toggle" type="button" aria-expanded="false">曲线</button>
                 </span>
               </div>
               <div class="tm-stepper">

@@ -16,6 +16,7 @@ let timerStartAt = 0;
 let timerElapsedMs = 0;
 let timerRaf = 0;
 let timerStages = [];
+let timerStagesAutoSeeded = false;
 let quickStages = [];
 let quickPourCount = 3;
 let timerSubmitting = false;
@@ -52,6 +53,7 @@ function _saveTimerSession() {
       startAt: timerStartAt,
       elapsedMs: timerRunning ? Math.max(0, Date.now() - timerStartAt) : timerElapsedMs,
       stages: timerStages,
+      stagesAutoSeeded: timerStagesAutoSeeded,
       beanId: $('tm-bean-select')?.value || '',
       dose: $('tm-dose')?.value || '',
       temp: $('tm-temp')?.value || '',
@@ -107,6 +109,7 @@ function _restoreTimerSession(hasPreset = false) {
       _renderTimerGuide();
     }
     timerStages = Array.isArray(s.stages) ? s.stages : [];
+    timerStagesAutoSeeded = Boolean(s.stagesAutoSeeded);
     timerFinishing = Boolean(s.finishing);
     if (s.running && s.startAt > 0 && !timerFinishing) {
       timerStartAt = Number(s.startAt);
@@ -119,6 +122,10 @@ function _restoreTimerSession(hasPreset = false) {
     }
     if (timerFinishing) {
       _populateFinishInputs(timerElapsedMs, s);
+      if (!timerStages.length) {
+        timerStages = _buildFinishSeedStages(_finishDurationSec(), _finishWaterG());
+        timerStagesAutoSeeded = true;
+      }
     }
     return timerRunning || timerElapsedMs > 0 || timerStages.length > 0 || timerFinishing;
   } catch { return false; }
@@ -257,6 +264,86 @@ function _quickDurationSec() {
 function _quickWaterG() {
   const w = Number($('qk-water')?.value || 0);
   return Number.isFinite(w) && w >= 30 ? Math.min(2000, Math.round(w)) : _targetTotalWater();
+}
+
+function _finishDurationSec() {
+  const mins = Number($('tm-fin-min')?.value || 0);
+  const secs = Number($('tm-fin-sec')?.value || 0);
+  const tot = Math.round((mins * 60 + secs) * 10) / 10;
+  return Number.isFinite(tot) && tot >= 15 ? Math.min(900, tot) : _targetDurationSec();
+}
+
+function _finishWaterG() {
+  const w = Number($('tm-fin-water')?.value || 0);
+  return Number.isFinite(w) && w >= 30 ? Math.min(2000, Math.round(w)) : _targetTotalWater();
+}
+
+function _buildFinishSeedStages(durationS, finalG) {
+  const totalS = Math.max(15, Math.min(900, Number(durationS) || _targetDurationSec()));
+  const totalG = Math.max(30, Math.min(2000, Math.round(Number(finalG) || _targetTotalWater())));
+  const tl = _getTimerRecipeTimeline();
+  if (tl.length) {
+    const last = tl[tl.length - 1];
+    const tlTotalS = Math.max(20, Number(last.hold_end_s || last.pour_end_s || 140));
+    const tlTotalG = Math.max(10, Number(last.target_g || totalG));
+    const tScale = totalS / tlTotalS;
+    const gScale = totalG / tlTotalG;
+    const maxEndCap = Math.max(4, Math.round(totalS - 2));
+    const out = [];
+    let prevEnd = 0;
+    let prevG = 0;
+    for (let i = 0; i < tl.length; i++) {
+      const seg = tl[i];
+      const rem = tl.length - 1 - i;
+      const isLast = rem === 0;
+      const rawStart = Math.round((Number(seg.start_s) || 0) * tScale);
+      const rawEnd = Math.round((Number(seg.pour_end_s || seg.end_s || (seg.start_s + 10))) * tScale);
+      const maxStart = Math.max(prevEnd, maxEndCap - rem * 4 - 2);
+      const startS = Math.max(prevEnd, Math.min(maxStart, rawStart));
+      const maxEnd = Math.max(startS + 2, maxEndCap - rem * 4);
+      const endS = Math.max(startS + 2, Math.min(maxEnd, rawEnd));
+      const rawG = Math.round((Number(seg.target_g) || 0) * gScale);
+      const maxG = Math.max(prevG + 5, totalG - rem * 5);
+      const targetG = isLast ? totalG : Math.max(prevG + 5, Math.min(maxG, rawG));
+      out.push({start_s: startS, end_s: endS, target_g: targetG});
+      prevEnd = endS;
+      prevG = targetG;
+    }
+    if (out.length) return out;
+  }
+  return _buildQuickStages(totalS, totalG, quickPourCount);
+}
+
+function _syncFinishInputsFromStages(editedIdx = -1) {
+  if (!timerFinishing || timerMode !== 'live') return;
+  timerStagesAutoSeeded = false;
+  if (!timerStages.length) return;
+  const lastStage = timerStages[timerStages.length - 1];
+  const finWaterEl = $('tm-fin-water');
+  if (finWaterEl) {
+    const curW = _finishWaterG();
+    const targetW = Math.round(Math.max(30, Math.min(2000, Number(lastStage.target_g) || curW)));
+    if (editedIdx === timerStages.length - 1 || targetW > curW) {
+      finWaterEl.value = String(targetW);
+    }
+  }
+  const curDurS = _finishDurationSec();
+  const maxEndS = Math.max(...timerStages.map(s => Number(s.end_s) || 0));
+  if (maxEndS > curDurS) {
+    const nextDurS = Math.min(900, Math.ceil(maxEndS));
+    if ($('tm-fin-min')) $('tm-fin-min').value = String(Math.floor(nextDurS / 60));
+    if ($('tm-fin-sec')) $('tm-fin-sec').value = String(nextDurS % 60);
+  }
+}
+
+function _onFinishInputsChanged() {
+  if (timerFinishing && timerStagesAutoSeeded) {
+    timerStages = _buildFinishSeedStages(_finishDurationSec(), _finishWaterG());
+    if (selectedCurveIdx >= timerStages.length) selectedCurveIdx = timerStages.length - 1;
+  }
+  _saveTimerSession();
+  _paintTimerRing();
+  _renderTimerCurve();
 }
 
 function _buildQuickStages(durationS, finalG, pourCount) {
@@ -577,11 +664,21 @@ function _nudgeStage(idx, deltaG, deltaS) {
   const list = _activeCurveStages();
   const st = list[idx];
   if (!st) return;
-  const durS = timerMode === 'quick' ? _quickDurationSec() : Math.max(_targetDurationSec(), st.end_s + 20);
-  const maxW = timerMode === 'quick' ? Math.max(2000, _quickWaterG() + 120) : Math.max(2000, _targetTotalWater() + 200);
+  const durS = timerMode === 'quick'
+    ? _quickDurationSec()
+    : (timerFinishing
+      ? Math.min(900, Math.max(_finishDurationSec(), st.end_s + Math.max(20, deltaS + 5)))
+      : Math.max(_targetDurationSec(), st.end_s + 20));
+  const maxW = timerMode === 'quick'
+    ? Math.max(2000, _quickWaterG() + 120)
+    : (timerFinishing
+      ? 2000
+      : Math.max(2000, _targetTotalWater() + 200));
   _clampStageAt(list, idx, st.end_s + deltaS, st.target_g + deltaG, durS, maxW);
   if (timerMode === 'live') {
+    if (timerFinishing) _syncFinishInputsFromStages(idx);
     if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
+    _saveTimerSession();
     _renderStageChips();
     _paintTimerRing();
   }
@@ -627,8 +724,10 @@ function _renderCurveEditorBar() {
       rm.type = 'button';
       rm.addEventListener('click', () => {
         timerStages.splice(selectedCurveIdx, 1);
+        timerStagesAutoSeeded = false;
         selectedCurveIdx = -1;
         if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
+        _saveTimerSession();
         _renderStageChips();
         _renderTimerGuide();
         _paintTimerRing();
@@ -651,7 +750,7 @@ function _renderTimerCurve() {
   }
   pane.hidden = false;
   const isQuick = timerMode === 'quick';
-  if ($('tm-curve-title')) $('tm-curve-title').textContent = isQuick ? '可拖拽注水曲线' : '实时注水预览';
+  if ($('tm-curve-title')) $('tm-curve-title').textContent = (isQuick || timerFinishing) ? '可拖拽注水曲线' : '实时注水预览';
 
   const W = 340, H = 184, padL = 34, padR = 14, padT = 16, padB = 24;
   const plotW = W - padL - padR;
@@ -661,14 +760,22 @@ function _renderTimerCurve() {
   const recipeMarks = _getTimerRecipeMarks();
   const targetDur = _targetDurationSec();
   const targetWater = Math.max(_targetTotalWater(), recipeMarks.length ? recipeMarks[recipeMarks.length - 1] : 0);
+  const finDur = timerFinishing ? _finishDurationSec() : 0;
+  const finWater = timerFinishing ? _finishWaterG() : 0;
 
-  const maxDur = isQuick
+  const baseMaxDur = isQuick
     ? _quickDurationSec()
-    : Math.max(targetDur, nowSec + 15, stages.length ? stages[stages.length - 1].end_s + 20 : 120);
+    : (timerFinishing
+      ? Math.max(finDur, stages.length ? stages[stages.length - 1].end_s + 2 : 20)
+      : Math.max(targetDur, nowSec + 15, stages.length ? stages[stages.length - 1].end_s + 20 : 120));
   const stageMaxG = stages.length ? stages[stages.length - 1].target_g : 0;
-  const maxWater = isQuick
+  const baseMaxWater = isQuick
     ? Math.max(_quickWaterG(), stageMaxG, 60) * 1.12
-    : Math.max(targetWater, stageMaxG, 60) * 1.12;
+    : (timerFinishing
+      ? Math.max(finWater, stageMaxG, 60) * 1.12
+      : Math.max(targetWater, stageMaxG, 60) * 1.12);
+  const maxDur = tmCurveDrag ? Math.max(baseMaxDur, tmCurveDrag.baseMaxDur || 0) : baseMaxDur;
+  const maxWater = tmCurveDrag ? Math.max(baseMaxWater, tmCurveDrag.baseMaxWater || 0) : baseMaxWater;
 
   const sx = sec => padL + (Math.max(0, Math.min(maxDur, sec)) / maxDur) * plotW;
   const sy = g => padT + plotH - (Math.max(0, Math.min(maxWater, g)) / maxWater) * plotH;
@@ -730,7 +837,11 @@ function _renderTimerCurve() {
       d += ` L${sx(st.start_s).toFixed(1)} ${sy(prevG).toFixed(1)} L${sx(st.end_s).toFixed(1)} ${sy(st.target_g).toFixed(1)}`;
       prevG = st.target_g;
     }
-    const tailEnd = isQuick ? maxDur : Math.max(nowSec, stages[stages.length - 1].end_s);
+    const tailEnd = isQuick
+      ? maxDur
+      : (timerFinishing
+        ? Math.max(finDur, stages[stages.length - 1].end_s)
+        : Math.max(nowSec, stages[stages.length - 1].end_s));
     const tailD = d + ` L${sx(tailEnd).toFixed(1)} ${sy(prevG).toFixed(1)}`;
     const areaD = tailD + ` L${sx(tailEnd).toFixed(1)} ${sy(0).toFixed(1)} L${sx(0).toFixed(1)} ${sy(0).toFixed(1)} Z`;
     html += `<path d="${areaD}" fill="url(#tm-cv-g)"/>`;
@@ -757,7 +868,7 @@ function _renderTimerCurve() {
   }
 
   // Live clock vertical cursor
-  if (!isQuick && (timerRunning || nowSec > 0)) {
+  if (!isQuick && !timerFinishing && (timerRunning || nowSec > 0)) {
     const lx = sx(nowSec).toFixed(1);
     const curG = stages.length ? stages[stages.length - 1].target_g : 0;
     html += `<line x1="${lx}" y1="${padT}" x2="${lx}" y2="${padT + plotH}" stroke="#c27d38" stroke-width="1.3" stroke-dasharray="3 3"/>`;
@@ -777,6 +888,8 @@ function _renderTimerCurve() {
       meta.textContent = `${activeIdx + 1}段 · ${_fmtClock(st.end_s * 1000)} · ${st.target_g}g · ${rate}g/s`;
     } else if (isQuick) {
       meta.textContent = `拖拽圆点可调 · ${_quickWaterG()}g / ${_fmtClock(_quickDurationSec() * 1000)}`;
+    } else if (timerFinishing) {
+      meta.textContent = `拖拽圆点可调 · ${finWater}g / ${_fmtClock(finDur * 1000)}`;
     } else {
       meta.textContent = `虚线参考 ${targetWater}g · ${_fmtClock(targetDur * 1000)}`;
     }
@@ -808,7 +921,12 @@ function _initCurvePointerEvents() {
     if (!Number.isInteger(idx) || !list[idx]) return;
     ev.preventDefault();
     selectedCurveIdx = idx;
-    tmCurveDrag = {idx, pointerId: ev.pointerId};
+    tmCurveDrag = {
+      idx,
+      pointerId: ev.pointerId,
+      baseMaxDur: svg._bounds?.maxDur || 0,
+      baseMaxWater: svg._bounds?.maxWater || 0,
+    };
     svg.setPointerCapture?.(ev.pointerId);
     svg.classList.add('dragging');
     _renderTimerCurve();
@@ -819,8 +937,11 @@ function _initCurvePointerEvents() {
     const pt = clientToData(ev);
     if (!pt) return;
     const list = _activeCurveStages();
-    _clampStageAt(list, tmCurveDrag.idx, pt.sec, pt.g, pt.maxDur, Math.min(2000, Math.round(pt.maxWater)));
+    const dragMaxDur = (timerMode === 'live' && timerFinishing) ? 900 : pt.maxDur;
+    const dragMaxWater = (timerMode === 'live' && timerFinishing) ? 2000 : Math.min(2000, Math.round(pt.maxWater));
+    _clampStageAt(list, tmCurveDrag.idx, pt.sec, pt.g, dragMaxDur, dragMaxWater);
     if (timerMode === 'live') {
+      if (timerFinishing) _syncFinishInputsFromStages(tmCurveDrag.idx);
       _renderStageChips();
       _paintTimerRing();
     }
@@ -832,6 +953,7 @@ function _initCurvePointerEvents() {
     svg.releasePointerCapture?.(tmCurveDrag.pointerId);
     tmCurveDrag = null;
     svg.classList.remove('dragging');
+    if (timerMode === 'live') _saveTimerSession();
     _renderTimerCurve();
   };
   svg.addEventListener('pointerup', endDrag);
@@ -846,7 +968,7 @@ function _renderStageChips() {
   const total = Math.max(_targetTotalWater(), marks.length ? marks[marks.length - 1] : 0);
   const nextSuggest = _suggestNextStageWater();
   if ($('tm-stage-suggest')) $('tm-stage-suggest').textContent = `建议 ${nextSuggest}g`;
-  if (!timerStages.length) {
+  if (!timerStages.length || timerFinishing) {
     list.hidden = true;
     return;
   }
@@ -954,6 +1076,7 @@ function _setMobileLiveCurve(open) {
     btn.classList.toggle('active', mobileLiveCurveOpen);
     btn.setAttribute('aria-expanded', String(mobileLiveCurveOpen));
   }
+  if (mobileLiveCurveOpen && timerMode === 'live') _renderTimerCurve();
 }
 
 function _resetTimerState() {
@@ -962,6 +1085,7 @@ function _resetTimerState() {
   timerStartAt = 0;
   timerElapsedMs = 0;
   timerStages = [];
+  timerStagesAutoSeeded = false;
   selectedCurveIdx = -1;
   cancelAnimationFrame(timerRaf);
   _releaseTimerWakeLock();
@@ -1166,6 +1290,14 @@ async function _submitManualBrew(payload, btn) {
 }
 
 function _startOrResumeTimer() {
+  if (timerStagesAutoSeeded) {
+    timerStages = [];
+    timerStagesAutoSeeded = false;
+    selectedCurveIdx = -1;
+    if ($('tm-stage-g')) $('tm-stage-g').value = String(_suggestNextStageWater());
+    _renderStageChips();
+    _renderTimerGuide();
+  }
   timerFinishing = false;
   timerStartAt = Date.now() - timerElapsedMs;
   timerRunning = true;
@@ -1173,6 +1305,7 @@ function _startOrResumeTimer() {
   _saveTimerSession();
   _syncTimerControls();
   _paintTimerRing();
+  _renderTimerCurve();
   _tickTimer();
 }
 
@@ -1188,6 +1321,7 @@ function _pauseTimer() {
 }
 
 function _recordTimerStage() {
+  timerStagesAutoSeeded = false;
   const nowS = Math.max(3, Math.round((timerRunning ? (Date.now() - timerStartAt) : timerElapsedMs) / 100) / 10);
   const gVal = _suggestNextStageWater();
   const prev = timerStages[timerStages.length - 1];
@@ -1216,10 +1350,50 @@ function _enterFinishConfirm() {
   _releaseTimerWakeLock();
 
   _populateFinishInputs(elapsedMs);
+  if (!timerStages.length) {
+    timerStages = _buildFinishSeedStages(_finishDurationSec(), _finishWaterG());
+    timerStagesAutoSeeded = true;
+  }
   _saveTimerSession();
   _syncTimerControls();
+  _renderStageChips();
   _paintTimerRing();
   _renderTimerCurve();
+}
+
+function _reconcileFinishStages(rawStages, durS, finalG) {
+  if (!Array.isArray(rawStages) || !rawStages.length) return [];
+  const valid = rawStages.filter(s => s && Number.isFinite(Number(s.target_g)) && Number(s.target_g) > 0);
+  if (!valid.length) return [];
+  const maxRawEnd = Math.max(...valid.map(s => Math.max(2, Number(s.end_s) || 2)));
+  const maxRawG = Math.max(...valid.map(s => Number(s.target_g) || 0));
+  const tScale = maxRawEnd > durS ? (durS / maxRawEnd) : 1;
+  const gScale = maxRawG > finalG ? (finalG / maxRawG) : 1;
+  const out = [];
+  let prevEnd = 0;
+  let prevG = 0;
+  const n = valid.length;
+  for (let i = 0; i < n; i++) {
+    const s = valid[i];
+    const rem = n - 1 - i;
+    const scaledStart = Math.max(0, (Number(s.start_s) || 0) * tScale);
+    const scaledEnd = Math.max(2, (Number(s.end_s) || 2) * tScale);
+    const endCap = Math.max(prevEnd + 2, durS - rem * 2);
+    const startCap = Math.max(prevEnd, endCap - 2);
+    const startS = Math.max(prevEnd, Math.min(startCap, scaledStart));
+    const endS = Math.min(durS, Math.max(startS + 2, Math.min(endCap, scaledEnd)));
+    const scaledG = (Number(s.target_g) || 0) * gScale;
+    const gCap = Math.max(prevG + 1, finalG - rem);
+    const targetG = Math.min(finalG, Math.max(prevG + 1, Math.min(gCap, scaledG)));
+    out.push({
+      start_s: Math.round(startS * 10) / 10,
+      end_s: Math.round(endS * 10) / 10,
+      target_g: Math.round(targetG * 10) / 10,
+    });
+    prevEnd = endS;
+    prevG = targetG;
+  }
+  return out;
 }
 
 async function _finishLiveTimer() {
@@ -1228,17 +1402,6 @@ async function _finishLiveTimer() {
   const durS = Math.round((mins * 60 + secs) * 10) / 10;
   const finalG = Number($('tm-fin-water')?.value || 0);
   const notes = ($('tm-notes')?.value || '').trim();
-  // Include stages ending right at or slightly near durS (clamped inside [0, durS]) so tapping save after a stage never drops it
-  const stagesToSend = timerStages.length
-    ? timerStages
-        .filter(s => s.end_s <= durS + 1.5 && s.target_g <= finalG + 5)
-        .map(s => {
-          const endS = Math.min(durS, Math.max(2, Number(s.end_s) || 2));
-          const startS = Math.min(Math.max(0, endS - 2), Math.max(0, Number(s.start_s) || 0));
-          return {start_s: Math.round(startS * 10) / 10, end_s: Math.round(endS * 10) / 10, target_g: Math.min(finalG, Number(s.target_g) || 0)};
-        })
-        .filter(s => s.target_g >= 1)
-    : [];
   const beanId = $('tm-bean-select')?.value ? Number($('tm-bean-select').value) : null;
   const doseG = $('tm-dose')?.value !== '' && $('tm-dose')?.value != null ? Number($('tm-dose').value) : null;
   const tempC = $('tm-temp')?.value !== '' && $('tm-temp')?.value != null ? Number($('tm-temp').value) : null;
@@ -1250,6 +1413,7 @@ async function _finishLiveTimer() {
     _handleBrewParamInvalid(check);
     return;
   }
+  const stagesToSend = _reconcileFinishStages(timerStages, durS, finalG);
   await _submitManualBrew({
     source: 'web_timer',
     duration_s: durS,
@@ -1348,9 +1512,9 @@ function initBrewTimerUI() {
   });
   $('tm-notes')?.addEventListener('input', _updateTimerParamSummary);
   $('tm-stage-g')?.addEventListener('input', () => _paintTimerRing());
-  $('tm-fin-water')?.addEventListener('input', () => { _saveTimerSession(); _paintTimerRing(); });
-  $('tm-fin-min')?.addEventListener('input', _saveTimerSession);
-  $('tm-fin-sec')?.addEventListener('input', _saveTimerSession);
+  $('tm-fin-water')?.addEventListener('input', _onFinishInputsChanged);
+  $('tm-fin-min')?.addEventListener('input', _onFinishInputsChanged);
+  $('tm-fin-sec')?.addEventListener('input', _onFinishInputsChanged);
   document.querySelectorAll('.tm-fin-step').forEach(btn => {
     btn.addEventListener('click', () => {
       const inp = $('tm-fin-water');
@@ -1358,8 +1522,7 @@ function initBrewTimerUI() {
       const delta = Number(btn.dataset.delta || 0);
       const next = Math.max(30, Math.min(2000, Math.round(Number(inp.value || _targetTotalWater()) + delta)));
       inp.value = String(next);
-      _saveTimerSession();
-      _paintTimerRing();
+      _onFinishInputsChanged();
     });
   });
   for (const qid of ['qk-water', 'qk-min', 'qk-sec']) {
