@@ -203,12 +203,17 @@ class AIReviewTests(unittest.TestCase):
             if name == "bean_advisor":
                 advisor_calls.append(user_p)
                 return {"pick_today": "花神", "reason": f"烘焙第 {len(advisor_calls)} 次刷新。", "leftover_plan": "余量充足，可按 15g 常规冲。"}
-            share_calls.append(user_p)
+            share_calls.append((sys_p, user_p, schema))
             return {
                 "headline": f"花神 · 明亮柑橘与干净回甘 ({len(share_calls)})",
                 "consensus": "大家一致觉得这杯柑橘酸质清透。",
                 "next_pot": "维持 93°C，闷蒸延长 5 秒更甜。",
                 "copy_text": "分杯今日一壶：花神\n柑橘清透、尾韵干净",
+                "temp_arc": [
+                    {"stage": "热饮 · 65°C+", "note": "茉莉花香扬起，柑橘清亮"},
+                    {"stage": "温热 · 55°C", "note": "白桃甜感舒展，口感圆润"},
+                    {"stage": "放凉 · 45°C", "note": "蜂蜜余韵绵长，酸质柔和"},
+                ],
             }
 
         reviewer = Reviewer(store, api_key="sk-test-key", caller=lambda *a, **kw: {})
@@ -234,6 +239,14 @@ class AIReviewTests(unittest.TestCase):
             code, card = req("/api/brews/2/share-card", {})
             self.assertEqual(code, 200)
             self.assertIn("花神", card["headline"])
+            self.assertEqual(len(card["temp_arc"]), 3)
+            self.assertEqual(card["temp_arc"][0]["stage"], "热饮 · 65°C+")
+            sys_p, user_p, used_schema = share_calls[0]
+            self.assertIn("temp_arc", used_schema["properties"])
+            self.assertIn("14", user_p)
+            self.assertIn("禁止 emoji", user_p)
+            self.assertIn("正向风味", user_p)
+            self.assertIn("严禁", sys_p)
 
             # Verify share_card persists across bootstrap and brew annotation POST (?compact=1).
             code, boot = req("/api/bootstrap")
@@ -278,6 +291,87 @@ class AIReviewTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_share_card_temp_arc_schema_and_legacy_cache(self):
+        from server import beans, notebook
+        from server.ai_review import SHARE_SCHEMA, generate_share_card, read_kv, write_kv
+
+        # Validate SHARE_SCHEMA includes temp_arc with stage and note fields
+        self.assertIn("temp_arc", SHARE_SCHEMA["properties"])
+        self.assertIn("temp_arc", SHARE_SCHEMA["required"])
+        arc_schema = SHARE_SCHEMA["properties"]["temp_arc"]
+        self.assertEqual(arc_schema["type"], "array")
+        item_schema = arc_schema["items"]
+        self.assertEqual(item_schema["type"], "object")
+        self.assertEqual(set(item_schema["required"]), {"stage", "note"})
+        self.assertFalse(item_schema["additionalProperties"])
+
+        store = Store(self.path)
+        with closing(store.connect()) as db:
+            bean, _ = beans.create_bean(
+                db, self.path,
+                {"name": "花神", "origin": "危地马拉", "process": "水洗", "roast_level": "浅烘", "notes": "茉莉、白桃、柑橘", "weight_g": 200, "active": True},
+            )
+        for p in [
+            self.make_sample(0, 0, 0),
+            self.make_sample(1000, 800, 1000),
+            self.make_sample(20000, 24000, 20000),
+            self.make_sample(20000, 24000, 22000),
+        ]:
+            store.save(p, "bookoo-s3-01")
+        with closing(store.connect()) as db:
+            notebook.annotate(db, 1, {"dose_g": 15, "temp_c": 92, "bean_id": bean["id"]})
+            notebook.add_comment(db, 1, {"author": "林深", "content": "入口干净，甜感很稳"})
+            # Legacy cached share_card without temp_arc must remain readable
+            write_kv(db, "share_card:1", {
+                "headline": "花神 · 干净甜润",
+                "consensus": "柑橘与白桃风味清晰。",
+                "next_pot": "维持当前 92°C。",
+                "copy_text": "花神手冲记录",
+            })
+            legacy = read_kv(db, "share_card:1")
+            self.assertEqual(legacy["headline"], "花神 · 干净甜润")
+            self.assertNotIn("temp_arc", legacy)
+
+        # New generate_share_card with temp_arc + positive-only prompt rules
+        captured = {}
+
+        def with_arc_caller(api_key, sys_p, user_p, name, schema, **kwargs):
+            captured["sys_p"] = sys_p
+            captured["user_p"] = user_p
+            captured["schema"] = schema
+            return {
+                "headline": "花神 · 清亮花果香",
+                "consensus": "白桃甜感与柑橘酸质平衡。",
+                "next_pot": "保持 92°C 绕圈注水。",
+                "copy_text": "花神今日共饮\n清亮花果香",
+                "temp_arc": [
+                    {"stage": "热饮 · 65°C+", "note": "茉莉花香扬起，柑橘清亮"},
+                    {"stage": "温热 · 55°C", "note": "白桃甜感舒展，口感圆润"},
+                    {"stage": "放凉 · 45°C", "note": "蜂蜜余韵绵长，酸质柔和"},
+                ],
+            }
+
+        card = generate_share_card(store, 1, "sk-test-key", caller=with_arc_caller)
+        self.assertEqual(len(card["temp_arc"]), 3)
+        self.assertEqual(card["temp_arc"][1]["stage"], "温热 · 55°C")
+        self.assertIn("不超过 14 个汉字", captured["user_p"])
+        self.assertIn("禁止 emoji", captured["user_p"])
+        self.assertIn("严禁提及任何冲煮失误", captured["user_p"])
+        self.assertIn("茉莉、白桃、柑橘", captured["user_p"])
+
+        # Backward-compatible caller omitting temp_arc still succeeds without crashing
+        def without_arc_caller(api_key, sys_p, user_p, name, schema, **kwargs):
+            return {
+                "headline": "花神 · 经典版",
+                "consensus": "干净甜润。",
+                "next_pot": "保持不变。",
+                "copy_text": "花神经典分享",
+            }
+
+        card_legacy_out = generate_share_card(store, 1, "sk-test-key", caller=without_arc_caller)
+        self.assertEqual(card_legacy_out["headline"], "花神 · 经典版")
+        self.assertNotIn("temp_arc", card_legacy_out)
 
     def test_comment_triggers_auto_coach_reply_and_evolves_shared_bean_recipe(self):
         from server import beans, notebook
