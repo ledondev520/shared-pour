@@ -1301,8 +1301,7 @@ function renderHeroCoaching(data) {
     box.append(element('span', 'ai-spinner'), element('span', '', 'Leon 正在复盘...'));
     setHeroPrimary('写品鉴', 'comment', () => {
       if (typeof applyBrewRole === 'function') applyBrewRole('taster');
-      $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
-      setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+      requestAnimationFrame(() => $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
     }, true);
     return;
   }
@@ -1330,8 +1329,7 @@ function renderHeroCoaching(data) {
     } else {
       setHeroPrimary('写品鉴', 'comment', () => {
         if (typeof applyBrewRole === 'function') applyBrewRole('taster');
-        $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
-        setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+        requestAnimationFrame(() => $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
       }, true);
     }
     return;
@@ -1346,8 +1344,7 @@ function renderHeroCoaching(data) {
   box.hidden = true;
   setHeroPrimary('写品鉴', 'comment', () => {
     if (typeof applyBrewRole === 'function') applyBrewRole('taster');
-    $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'});
-    setTimeout(() => $('comment-content')?.focus({preventScroll: true}), 250);
+    requestAnimationFrame(() => $('tasting-section')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
   }, true);
 }
 

@@ -703,10 +703,27 @@ function renderBeans(force = false) {
   if (!force && sig === lastBeansSig && container.childElementCount === filtered.length) return;
   lastBeansSig = sig;
 
+  let anchorId = null, anchorTop = null;
+  if (typeof view !== 'undefined' && view === 'beans' && container.childElementCount > 0) {
+    const activeCard = document.activeElement?.closest?.('.bean-card[data-bean-id]');
+    if (activeCard && container.contains(activeCard)) {
+      anchorId = activeCard.dataset.beanId;
+      anchorTop = activeCard.getBoundingClientRect().top;
+    } else if (window.scrollY > 40) {
+      for (const el of container.children) {
+        const id = el.dataset?.beanId;
+        if (!id) continue;
+        const r = el.getBoundingClientRect();
+        if (r.bottom > 60) { anchorId = id; anchorTop = r.top; break; }
+      }
+    }
+  }
+
   const frag = document.createDocumentFragment();
   for (const b of filtered) {
     const finished = b.remaining_g === 0 && b.weight_g > 0;
     const card = finished ? finishedBeanCard(b) : element('article', 'bean-card' + (b.active ? ' active' : ''));
+    card.dataset.beanId = String(b.id);
     const head = element('div', 'bean-head');
     const showingArt = Boolean(b.has_art && (b.show_art || !b.has_image));
     const displayUrl = beanDisplayThumb(b, showingArt);
@@ -1068,6 +1085,13 @@ function renderBeans(force = false) {
     frag.append(card);
   }
   container.replaceChildren(frag);
+  if (anchorId != null && anchorTop != null) {
+    const rebuilt = container.querySelector(`.bean-card[data-bean-id="${anchorId}"]`);
+    if (rebuilt) {
+      const delta = rebuilt.getBoundingClientRect().top - anchorTop;
+      if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+    }
+  }
 }
 
 function _sharedBeanShareUrl(code) {

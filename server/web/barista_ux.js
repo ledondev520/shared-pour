@@ -335,7 +335,13 @@ function initTempWheel() {
     if (!drawer) return;
     const nextOpen = drawer.hidden;
     syncNotesFoldUI($('notes')?.value || '', nextOpen);
-    if (nextOpen) setTimeout(() => $('notes')?.focus({preventScroll: true}), 30);
+    if (nextOpen) {
+      const inp = $('notes');
+      if (inp) {
+        inp.focus({preventScroll: true});
+        if (typeof scrollReplyInputIntoView === 'function') scrollReplyInputIntoView(inp);
+      }
+    }
   });
   $('notes')?.addEventListener('input', () => syncNotesFoldUI($('notes')?.value || ''));
 

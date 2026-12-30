@@ -808,7 +808,13 @@ function _renderSensoryComposer() {
   radarRow.append(slidersWrap, previewWrap);
 
   syncAllAxes(-1);
+  const hadChildren = host.childElementCount > 0;
+  const topBefore = hadChildren ? host.getBoundingClientRect().top : null;
   host.replaceChildren(head, swRow, ...(fruitGroups ? [fruitGroups] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);
+  if (topBefore != null) {
+    const delta = host.getBoundingClientRect().top - topBefore;
+    if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+  }
 }
 
 function _formatBrewMetaText(brew) {

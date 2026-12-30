@@ -509,11 +509,14 @@ function closeLatteDetailSheet() {
 function openLatteDetailSheet(a) {
   const bd = $('latte-detail-backdrop'), body = $('latte-detail-body'), title = $('latte-detail-title');
   if (!bd || !body) return;
+  const preserveScroll = openLatteDetailId === a.id && !bd.hidden;
+  const prevTop = preserveScroll ? body.scrollTop : 0;
   openLatteDetailId = a.id;
   if (title) title.textContent = a.title || a.critique?.detected_pattern || a.pattern || '拉花详情';
   body.replaceChildren(buildLatteCard(a, true, true));
   bd.hidden = false;
   bd.setAttribute('aria-hidden', 'false');
+  body.scrollTop = prevTop;
 }
 
 function buildLatteCard(a, isFeatured, inModal = false) {

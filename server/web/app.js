@@ -174,9 +174,11 @@ function renderList(forceSheet = false) {
   if (!mobileMq.matches) {
     const list = $('brew-list');
     if (sig !== lastDeskListSig) {
+      const prevScroll = list.scrollTop;
       const frag = document.createDocumentFragment();
       for (const b of filtered) frag.append(buildRecordButton(b, false));
       list.replaceChildren(frag);
+      list.scrollTop = prevScroll;
       lastDeskListSig = sig;
       lastDeskSelectedId = nextId;
     } else if (lastDeskSelectedId !== nextId) {
@@ -189,9 +191,11 @@ function renderList(forceSheet = false) {
   if (sheetOpen) {
     const sheetList = $('sheet-list');
     if (sig !== lastSheetListSig) {
+      const prevScroll = sheetList.scrollTop;
       const frag = document.createDocumentFragment();
       for (const b of filtered) frag.append(buildRecordButton(b, true));
       sheetList.replaceChildren(frag);
+      sheetList.scrollTop = prevScroll;
       lastSheetListSig = sig;
       lastSheetSelectedId = nextId;
     } else if (lastSheetSelectedId !== nextId) {
@@ -897,6 +901,17 @@ function renderComments(comments, force = false, opts = null) {
     if (prevCard) {
       anchorId = prevCard.dataset.commentId;
       anchorTop = prevCard.getBoundingClientRect().top;
+    }
+  } else if (anchorId == null && list.childElementCount > 0 && window.scrollY > 100) {
+    for (const el of list.children) {
+      const cid = el.dataset?.commentId;
+      if (!cid) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top < window.innerHeight && r.bottom > 60) {
+        anchorId = cid;
+        anchorTop = r.top;
+        break;
+      }
     }
   }
   $('comment-count').textContent = String(items.length);
