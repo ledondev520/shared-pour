@@ -359,14 +359,30 @@ class UIRestraintTests(unittest.TestCase):
         html = (WEB_DIR / "index.html").read_text("utf-8")
         self.assertNotIn('id="share-link-copy"', html)
         poster_js = (WEB_DIR / "share_poster.js").read_text("utf-8")
+        sensory_js = (WEB_DIR / "sensory_ui.js").read_text("utf-8")
         for forbidden in ("Leon 教练点评", "粉床观察："):
             self.assertNotIn(
                 forbidden, poster_js,
                 f"Brewing critique block string '{forbidden}' must not appear in share_poster.js",
             )
         self.assertIn("风味表现", poster_js)
+        self.assertIn("虚线为建议轨迹", poster_js)
+        self.assertIn("五维风味雷达", sensory_js)
         for word in BANNED_MODIFIERS:
             self.assertNotIn(word, poster_js, f"Banned modifier '{word}' found in share_poster.js")
+
+    def test_grind_rail_preserves_five_sugar_svg_swatches(self):
+        html = (WEB_DIR / "index.html").read_text("utf-8")
+        rail_start = html.index('id="grind-rail"')
+        ref_end = html.index('id="grind-ref-note"', rail_start)
+        chunk = html[rail_start:ref_end]
+        for grade in ("极细", "偏细", "中细", "偏粗", "粗"):
+            self.assertIn(f'data-grind="{grade}"', chunk)
+        self.assertEqual(chunk.count('class="grind-swatch"'), 5)
+        self.assertIn('class="grind-step-btn is-sugar-ref"', chunk)
+        self.assertIn('id="grind-ref-bar"', chunk)
+        for ref_lbl in ("细盐", "白砂糖", "粗海盐"):
+            self.assertIn(ref_lbl, chunk)
 
     def test_dynamic_js_buttons_stay_within_four_cjk_chars(self):
         html = (WEB_DIR / "index.html").read_text("utf-8")

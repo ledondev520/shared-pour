@@ -9,6 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +24,53 @@ jobs:
       - name: Check JS and Python syntax
         run: |
           for f in server/web/*.js; do node --check "$f"; done
-          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py
+          python -m py_compile server/*.py scripts/prod_audit.py scripts/stitch_loop_sync.py scripts/stitch_pr_gate.py scripts/autodeploy_main.py
       - name: Run full unit & UI restraint test suite
         run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+  auto-merge:
+    needs: test
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'stitch/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Evaluate Stitch PR safety gate & auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch origin "$BASE_REF"
+          set +e
+          OUT=$(python3 scripts/stitch_pr_gate.py --base "origin/$BASE_REF" --head HEAD --branch "$HEAD_BRANCH")
+          RC=$?
+          set -e
+          echo "Gate verdict (rc=$RC): $OUT"
+          if [ "$RC" -eq 2 ]; then
+            MSG=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("自动合入已拦截，等待人工确认：\n" + "\n".join("- " + r for r in d["reasons"]))' "$OUT")
+            gh pr comment "$PR_NUMBER" --body "$MSG" || true
+            exit 0
+          elif [ "$RC" -ne 0 ]; then
+            exit "$RC"
+          fi
+
+          MERGEABLE=$(gh pr view "$PR_NUMBER" --json mergeable --jq '.mergeable')
+          if [ "$MERGEABLE" = "CONFLICTING" ]; then
+            gh pr comment "$PR_NUMBER" --body "自动合入已跳过：与主干存在合并冲突，待人工或下一轮解决后再合并。" || true
+            exit 0
+          fi
+
+          gh pr merge "$PR_NUMBER" --squash --delete-branch || gh pr comment "$PR_NUMBER" --body "自动合入未立即完成（可能分支刚变更或需重试），CI 与红线门禁均已通过。"
