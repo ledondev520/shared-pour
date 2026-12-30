@@ -290,7 +290,6 @@ function resetSensoryComposer() {
   _sensDraft.colors = [];
   _sensDraft.notes = [];
   _sensDraft.activeColor = '';
-  _sensoryRadarOpen = false;
   _renderSensoryComposer();
 }
 
@@ -594,31 +593,22 @@ function _buildInteractiveRadarSvg(accentHex, onDragAxis) {
   return {svg, sync};
 }
 
-let _sensoryRadarOpen = false;
-
 function _renderSensoryComposer() {
   const host = $('sensory-composer');
   if (!host) return;
   const leadColor = _sensDraft.colors.length ? SENSORY_COLOR_MAP[_sensDraft.colors[0]] : null;
   const accentHex = leadColor?.hex || '#385b43';
   host.style.setProperty('--sc-accent', accentHex);
-  const hasRadarDraft = SENSORY_AXES.some(a => Number(_sensDraft.radar[a.key]) > 0);
-  if (hasRadarDraft) _sensoryRadarOpen = true;
 
   const head = element('div', 'sc-head');
   const titleWrap = element('div', 'sc-head-left');
   titleWrap.append(element('span', 'sc-title', '风味色'));
   const headActs = element('div', 'sc-head-actions');
 
-  const radarToggle = element('button', 'sc-radar-toggle' + (_sensoryRadarOpen ? ' active' : ''), _sensoryRadarOpen ? '收起' : '调五维');
-  radarToggle.type = 'button';
-  radarToggle.setAttribute('aria-expanded', String(_sensoryRadarOpen));
-
   const clr = element('button', 'sc-clear-btn', '清空');
   clr.type = 'button';
   clr.hidden = !getDraftSensory();
   clr.addEventListener('click', () => {
-    _sensoryRadarOpen = false;
     resetSensoryComposer();
   });
 
@@ -631,7 +621,7 @@ function _renderSensoryComposer() {
     if (typeof form.requestSubmit === 'function') form.requestSubmit();
     else form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
   });
-  headActs.append(radarToggle, clr, saveBtn);
+  headActs.append(clr, saveBtn);
   head.append(titleWrap, headActs);
 
   // Step 1: 6 flavor color circles (each person freely selects any color(s) they perceive)
@@ -816,14 +806,6 @@ function _renderSensoryComposer() {
   interactiveRadar = _buildInteractiveRadarSvg(accentHex, (key, val, idx) => setAxisValue(key, val, idx));
   previewWrap.append(interactiveRadar.svg);
   radarRow.append(slidersWrap, previewWrap);
-  radarRow.hidden = !_sensoryRadarOpen;
-  radarToggle.addEventListener('click', () => {
-    _sensoryRadarOpen = !_sensoryRadarOpen;
-    radarRow.hidden = !_sensoryRadarOpen;
-    radarToggle.textContent = _sensoryRadarOpen ? '收起' : '调五维';
-    radarToggle.classList.toggle('active', _sensoryRadarOpen);
-    radarToggle.setAttribute('aria-expanded', String(_sensoryRadarOpen));
-  });
 
   syncAllAxes(-1);
   host.replaceChildren(head, swRow, ...(fruitGroups ? [fruitGroups] : []), ...(pickedWrap ? [pickedWrap] : []), radarRow);

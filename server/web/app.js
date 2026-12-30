@@ -833,7 +833,55 @@ function computeCommentsSig(items) {
   ).join(';');
 }
 
-function renderComments(comments, force = false) {
+let _replyVvCleanup = null;
+function scrollReplyInputIntoView(inp) {
+  if (!inp || !inp.isConnected) return;
+  const adjust = (smooth) => {
+    if (!inp.isConnected) return;
+    const vv = window.visualViewport;
+    const viewTop = vv ? vv.offsetTop : 0;
+    const viewH = vv ? vv.height : window.innerHeight;
+    const r = inp.getBoundingClientRect();
+    const kbOpen = Boolean(vv && vv.height < window.innerHeight - 100);
+    const bottomPad = (!kbOpen && window.innerWidth <= 760) ? 74 : 20;
+    const safeTop = viewTop + 64;
+    const safeBottom = viewTop + viewH - bottomPad;
+    if (r.top < safeTop || r.bottom > safeBottom) {
+      const targetTop = viewTop + Math.max(64, Math.round((viewH - r.height) * 0.52));
+      const delta = r.top - targetTop;
+      if (Math.abs(delta) > 4) {
+        if (smooth) window.scrollBy({top: delta, behavior: 'smooth'});
+        else window.scrollBy(0, delta);
+      }
+    }
+  };
+  requestAnimationFrame(() => adjust(true));
+  if (_replyVvCleanup) { _replyVvCleanup(); _replyVvCleanup = null; }
+  const vv = window.visualViewport;
+  const onResize = () => { requestAnimationFrame(() => adjust(false)); };
+  if (vv && typeof vv.addEventListener === 'function') {
+    vv.addEventListener('resize', onResize);
+  }
+  const t1 = setTimeout(() => adjust(true), 280);
+  const t2 = setTimeout(() => {
+    if (_replyVvCleanup) { _replyVvCleanup(); _replyVvCleanup = null; }
+  }, 750);
+  _replyVvCleanup = () => {
+    clearTimeout(t1);
+    clearTimeout(t2);
+    if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onResize);
+  };
+}
+
+function _setReplyToggleLabel(btn, open, replyCount) {
+  if (!btn) return;
+  btn.replaceChildren(
+    svgIcon('comment', open),
+    element('span', '', open ? '收起' : (replyCount ? `继续聊 (${replyCount})` : '回复')),
+  );
+}
+
+function renderComments(comments, force = false, opts = null) {
   const items = comments || [];
   const sig = computeCommentsSig(items);
   if (!force && sig === lastCommentsSig) return;
@@ -842,6 +890,15 @@ function renderComments(comments, force = false) {
   const restoreFocus = Boolean(prevEl && prevEl.classList?.contains('thread-reply-input'));
   const selPos = restoreFocus ? prevEl.selectionStart : null;
   const list = $('comment-list');
+  let anchorId = opts?.anchorCommentId != null ? String(opts.anchorCommentId) : null;
+  let anchorTop = typeof opts?.anchorTop === 'number' ? opts.anchorTop : null;
+  if (anchorId == null && restoreFocus && prevEl) {
+    const prevCard = prevEl.closest?.('.comment-card[data-comment-id]');
+    if (prevCard) {
+      anchorId = prevCard.dataset.commentId;
+      anchorTop = prevCard.getBoundingClientRect().top;
+    }
+  }
   $('comment-count').textContent = String(items.length);
   if ($('hero-tasting-label')) $('hero-tasting-label').textContent = items.length ? `品鉴 ${items.length}` : '写品鉴';
   const tsum = $('taste-summary');
@@ -867,6 +924,7 @@ function renderComments(comments, force = false) {
   let focusInput = null;
   for (const root of roots) {
     const card = element('div', 'comment-card' + (root._optimistic ? ' optimistic' : ''));
+    card.dataset.commentId = String(root.id);
     const replies = byParent.get(root.id) || [];
     const isOpen = activeThreadReply.brewId === current?.id && activeThreadReply.parentId === root.id;
     const hasPending = replies.some(r => r.ai_reply_status === 'pending' || r.guide_status === 'pending');
@@ -887,19 +945,57 @@ function renderComments(comments, force = false) {
     if (replies.length && isExpanded && !isOpen && !hasPending) {
       const collapseBtn = element('button', 'thread-toggle-btn thread-collapse-btn', `收起 ${replies.length} 条追问`);
       collapseBtn.type = 'button';
-      collapseBtn.addEventListener('click', () => { expandedThreads.delete(root.id); renderComments(current?.comments || [], true); });
+      collapseBtn.addEventListener('click', () => {
+        const top = card.getBoundingClientRect().top;
+        expandedThreads.delete(root.id);
+        renderComments(current?.comments || [], true, {anchorCommentId: root.id, anchorTop: top});
+      });
       foot.append(collapseBtn);
     }
     if (!root._optimistic) {
       const replyBtn = element('button', 'thread-toggle-btn');
       replyBtn.type = 'button';
-      replyBtn.append(svgIcon('comment', isOpen), element('span', '', isOpen ? '收起' : (replies.length ? `继续聊 (${replies.length})` : '回复')));
+      replyBtn.dataset.replyToggle = String(root.id);
+      replyBtn.dataset.replyCount = String(replies.length);
+      _setReplyToggleLabel(replyBtn, isOpen, replies.length);
       replyBtn.addEventListener('click', () => {
-        if (!isOpen) expandedThreads.add(root.id);
-        activeThreadReply = isOpen ? {brewId: current?.id, parentId: null, draft: '', photo: null} : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
-        renderComments(current?.comments || [], true);
-        const inp = list.querySelector('.thread-reply-input');
-        if (inp) inp.focus({preventScroll: true});
+        const currentlyOpen = activeThreadReply.brewId === current?.id && activeThreadReply.parentId === root.id;
+        const canMutateInPlace = (!replies.length || isExpanded) && !(currentlyOpen && replies.length && !hasPending);
+        if (canMutateInPlace && typeof buildThreadReplyBox === 'function') {
+          if (!currentlyOpen) expandedThreads.add(root.id);
+          activeThreadReply = currentlyOpen
+            ? {brewId: current?.id, parentId: null, draft: '', photo: null}
+            : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
+          for (const existing of list.querySelectorAll('.thread-reply-wrap')) existing.remove();
+          for (const btn of list.querySelectorAll('[data-reply-toggle]')) {
+            const isTarget = btn === replyBtn && !currentlyOpen;
+            _setReplyToggleLabel(btn, isTarget, Number(btn.dataset.replyCount) || 0);
+          }
+          if (!currentlyOpen) {
+            card.querySelector('.thread-collapse-btn')?.remove();
+            const built = buildThreadReplyBox(root.id);
+            card.append(built.wrap);
+            lastCommentsSig = computeCommentsSig(current?.comments || []);
+            built.inp.focus({preventScroll: true});
+            scrollReplyInputIntoView(built.inp);
+          } else {
+            lastCommentsSig = computeCommentsSig(current?.comments || []);
+          }
+          return;
+        }
+        const top = card.getBoundingClientRect().top;
+        if (!currentlyOpen) expandedThreads.add(root.id);
+        activeThreadReply = currentlyOpen
+          ? {brewId: current?.id, parentId: null, draft: '', photo: null}
+          : {brewId: current?.id, parentId: root.id, draft: '', photo: null};
+        renderComments(current?.comments || [], true, {anchorCommentId: root.id, anchorTop: top});
+        if (!currentlyOpen) {
+          const inp = list.querySelector('.thread-reply-input');
+          if (inp) {
+            inp.focus({preventScroll: true});
+            scrollReplyInputIntoView(inp);
+          }
+        }
       });
       foot.append(replyBtn);
     }
@@ -912,8 +1008,15 @@ function renderComments(comments, force = false) {
     frag.append(card);
   }
   list.replaceChildren(frag);
+  if (anchorId != null && anchorTop != null) {
+    const anchored = list.querySelector(`.comment-card[data-comment-id="${anchorId}"]`);
+    if (anchored) {
+      const delta = anchored.getBoundingClientRect().top - anchorTop;
+      if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+    }
+  }
   if (restoreFocus && focusInput) {
-    focusInput.focus();
+    focusInput.focus({preventScroll: true});
     if (selPos != null) try { focusInput.setSelectionRange(selPos, selPos); } catch {}
   }
 }

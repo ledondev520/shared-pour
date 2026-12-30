@@ -156,6 +156,17 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn(".bean-media .media-toggle{display:none}", mobile_css)
         self.assertIn(".bean-recipe:not(.mobile-open) .bean-recipe-body{display:none}", mobile_css)
 
+        # Comment cards must never use content-visibility:auto (breaks iOS Safari scroll anchor on reply)
+        comment_card_line = [ln for ln in css.splitlines() if ln.startswith(".comment-card{")][0]
+        self.assertNotIn("content-visibility", comment_card_line)
+        app_js = (WEB_DIR / "app.js").read_text("utf-8")
+        self.assertIn("scrollReplyInputIntoView", app_js)
+
+        # 5D sensory radar & sliders stay directly visible in composer without an extra toggle click
+        sensory_js = (WEB_DIR / "sensory_ui.js").read_text("utf-8")
+        self.assertNotIn("_sensoryRadarOpen", sensory_js)
+        self.assertNotIn("调五维", sensory_js)
+
 
 if __name__ == "__main__":
     unittest.main()

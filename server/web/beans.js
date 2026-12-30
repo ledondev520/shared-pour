@@ -1445,8 +1445,10 @@ function buildThreadFoldBar(rootId, replies) {
   chev.append(pl);
   bar.append(left, chev);
   bar.addEventListener('click', () => {
+    const card = bar.closest('.comment-card');
+    const top = card ? card.getBoundingClientRect().top : null;
     expandedThreads.add(rootId);
-    renderComments(current?.comments || [], true);
+    renderComments(current?.comments || [], true, top != null ? {anchorCommentId: rootId, anchorTop: top} : null);
   });
   return bar;
 }
