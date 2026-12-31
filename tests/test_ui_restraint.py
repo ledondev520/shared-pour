@@ -565,6 +565,41 @@ class UIRestraintTests(unittest.TestCase):
         self.assertIn("'已按参考预填'", timer_js)
         self.assertIn("source: timerElapsedMs > 0 ? 'web_timer' : 'manual'", timer_js)
 
+    def test_ios_pagehide_abort_and_localized_sync_retry(self):
+        app_js = (WEB_DIR / "app.js").read_text("utf-8")
+        perf_js = (WEB_DIR / "perf_cache.js").read_text("utf-8")
+
+        # app.js aborts active polls on pagehide and resets unloading flag on pageshow/visible
+        self.assertIn("window.addEventListener('pagehide'", app_js)
+        self.assertIn("_pageUnloading = true", app_js)
+        self.assertIn("_pageUnloading = false", app_js)
+
+        # perf_cache.js suppresses suspending telemetry, retries 1st transient sync error silently, and localizes copy
+        self.assertIn("function _isPageSuspending()", perf_js)
+        self.assertIn("function _formatNetworkError(error)", perf_js)
+        self.assertIn("suppressNetworkReport: true", perf_js)
+        self.assertIn("_syncFailStreak === 1", perf_js)
+        self.assertIn("网络暂时中断，稍后自动重试", perf_js)
+        self.assertIn("_formatNetworkError(error)", perf_js)
+
+    def test_direct_log_syncs_drawer_edits_and_collapses_mobile_curve(self):
+        timer_js = (WEB_DIR / "brew_timer.js").read_text("utf-8")
+
+        # Direct-log finish card tracks manual overrides and syncs drawer edits
+        self.assertIn("let timerFinishWaterDirty = false;", timer_js)
+        self.assertIn("let timerFinishTimeDirty = false;", timer_js)
+        self.assertIn("function _syncDirectLogFinishFromDrawer(", timer_js)
+        self.assertIn("_syncDirectLogFinishFromDrawer({resetDirty: Boolean(forceOverride)});", timer_js)
+        self.assertIn("_syncDirectLogFinishFromDrawer();", timer_js)
+
+        # Mobile live curve collapses cleanly across timer transitions without new chrome
+        for fn in ("_startOrResumeTimer", "_resetTimerState", "setTimerMode", "closeBrewTimerSheet"):
+            m = re.search(rf"\bfunction\s+{fn}\s*\([^)]*\)\s*\{{", timer_js)
+            self.assertIsNotNone(m, f"{fn}() not found in brew_timer.js")
+            block = _extract_balanced_block(timer_js, m.end() - 1, "{", "}")
+            self.assertIn("_setMobileLiveCurve(false)", block, f"{fn}() must reset mobile curve pane")
+        self.assertIn("if (window.innerWidth < 760) _setMobileLiveCurve(selectedCurveIdx >= 0);", timer_js)
+
 
 if __name__ == "__main__":
     unittest.main()

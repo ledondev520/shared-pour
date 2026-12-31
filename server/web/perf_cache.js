@@ -15,6 +15,19 @@ const RAM_DETAIL_MAX = 30;
 const PERSIST_DETAIL_MAX = 12;
 const SNAP_TTL_MS = 86400000 * 7;
 
+let _pageUnloading = false;
+let _syncFailStreak = 0;
+
+function _isPageSuspending() {
+  return Boolean(_pageUnloading || (typeof document !== 'undefined' && document.hidden));
+}
+
+function _formatNetworkError(error) {
+  if (error && error.status && error.message) return String(error.message);
+  if (error && error.name === 'TimeoutError') return '网络较慢，正在重试同步';
+  return '网络暂时中断，稍后自动重试';
+}
+
 function element(tag, className, text) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -557,7 +570,11 @@ async function api(path, body, opts = {}) {
     }
     return data;
   } catch (err) {
-    if (err && err.name !== 'AbortError' && !err.status && !path.startsWith('/api/client-error') && !path.startsWith('/api/event')) {
+    if (
+      err && err.name !== 'AbortError' && !err.status &&
+      !opts.suppressNetworkReport && !_isPageSuspending() &&
+      !path.startsWith('/api/client-error') && !path.startsWith('/api/event')
+    ) {
       const kind = err.name === 'TimeoutError' ? 'api_timeout' : 'network_error';
       reportClientError(kind, `${err.name || 'Error'} ${String(path).split('?')[0]}: ${err.message || ''}`, _bundleVersionTag());
     }
@@ -725,8 +742,9 @@ async function bootstrapLoad() {
     registerAppServiceWorker();
   } catch (error) {
     if ($('boot-skeleton')) $('boot-skeleton').hidden = true;
-    if ($('app').hidden) { showLogin(); $('login-error').textContent = error.message; }
-    else { $('network-error').textContent = error.message; $('network-error').hidden = false; }
+    if ((error && error.name === 'AbortError') || _isPageSuspending()) return;
+    if ($('app').hidden) { showLogin(); $('login-error').textContent = _formatNetworkError(error); }
+    else { $('network-error').textContent = _formatNetworkError(error); $('network-error').hidden = false; }
   } finally {
     busy = false;
     schedulePoll();
@@ -795,6 +813,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
   try {
     if (!syncSupported) {
       await legacyPollStatus();
+      _syncFailStreak = 0;
       $('network-error').hidden = true;
       lastPollAt = Date.now();
       return;
@@ -816,12 +835,14 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
       res = await api(`/api/sync?${qs.toString()}`, undefined, {
         signal: ctrl.signal,
         noStore: true,
+        suppressNetworkReport: true,
         timeoutMs: useWait > 0 ? (useWait * 1000 + 12000) : 25000,
       });
     } catch (err) {
       if (err && err.status === 404) {
         syncSupported = false;
         await legacyPollStatus();
+        _syncFailStreak = 0;
         $('network-error').hidden = true;
         lastPollAt = Date.now();
         return;
@@ -830,6 +851,7 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     }
 
     lastPollAt = Date.now();
+    _syncFailStreak = 0;
     if (inflightMutations > 0 && !force) return;
     if (res && res._notModified) {
       $('network-error').hidden = true;
@@ -893,8 +915,17 @@ async function syncState({wait = 0, force = false, initial = false} = {}) {
     $('network-error').hidden = true;
     if (useWait > 0 && res.unchanged && (Date.now() - startedAt) < 1200) nextDelay = 2500;
   } catch (error) {
-    if (error && error.name === 'AbortError') return;
-    $('network-error').textContent = error.message;
+    if ((error && error.name === 'AbortError') || _isPageSuspending()) return;
+    _syncFailStreak += 1;
+    if (!error?.status && _syncFailStreak === 1) {
+      nextDelay = 1800;
+      return;
+    }
+    if (!error?.status && _syncFailStreak === 2) {
+      const kind = error?.name === 'TimeoutError' ? 'api_timeout' : 'network_error';
+      reportClientError(kind, `${error?.name || 'Error'} /api/sync: ${error?.message || ''}`, _bundleVersionTag());
+    }
+    $('network-error').textContent = _formatNetworkError(error);
     $('network-error').hidden = false;
     nextDelay = Math.max(4000, pollDelayMs);
   } finally {
@@ -1008,7 +1039,8 @@ if (typeof window !== 'undefined') {
     const r = ev.reason;
     const msg = (r && typeof r === 'object') ? (r.message || r.name || String(r)) : String(r || '');
     if (!msg || /AbortError/i.test(msg)) return;
-    const kind = /NetworkError|Load failed|Failed to fetch|Timeout/i.test(msg) ? 'network_error' : 'promise';
-    reportClientError(kind, msg, 'unhandledrejection');
+    const isNet = /NetworkError|Load failed|Failed to fetch|Timeout/i.test(msg);
+    if (isNet && _isPageSuspending()) return;
+    reportClientError(isNet ? 'network_error' : 'promise', msg, 'unhandledrejection');
   });
 }

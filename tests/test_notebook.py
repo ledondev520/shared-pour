@@ -321,3 +321,52 @@ class NotebookTests(unittest.TestCase):
         self.send(30000, 30000, 110000)
         self.assertEqual(len(self.brews()), 3)
         self.assertEqual(self.brews()[0]['final_cg'], 30000)
+
+    def test_short_false_start_carafe_bump_restores_pending_dose_for_real_brew(self):
+        def steady(weight_cg, uptime, boot='boot-bump'):
+            b = bytearray.fromhex(frame(0x0B))
+            b[2:5] = (0).to_bytes(3, 'big')
+            b[6] = ord('-' if weight_cg < 0 else '+')
+            b[7:10] = abs(weight_cg).to_bytes(3, 'big')
+            b[10] = ord('+')
+            b[11:13] = (0).to_bytes(2, 'big')
+            b[-1] = 0
+            for x in b[:-1]:
+                b[-1] ^= x
+            p = {'device_id': 'bookoo-s3-01', 'boot_id': boot, 'scale_address': 'aa:bb:cc:dd:ee:ff', 'dropped': 0,
+                 'samples': [{'seq': self.seq, 'uptime_ms': uptime, 'unix_ms': 1794750000000 + uptime,
+                              'characteristic': 'ff11', 'raw': b.hex()}]}
+            self.seq += 1
+            self.store.save(p, 'bookoo-s3-01')
+
+        # 1. Weigh 16.2g beans cleanly and lift bean cup
+        steady(0, 1000)
+        steady(1620, 2000)
+        steady(1620, 3500)
+        steady(-8500, 4200)
+        with closing(self.store.connect()) as db:
+            self.assertEqual(overview(db)['pending_dose']['g'], 16.2)
+
+        # 2. Place 272g carafe -> impact falsely starts timer for 2.2s, user stops & tares
+        self.send(0, 27270, 5000, boot='boot-bump')
+        self.send(2200, 30590, 7200, boot='boot-bump')
+        self.send(2200, 27270, 9000, boot='boot-bump')  # frozen idle finishes short false-start brew
+        steady(0, 10000)  # tare to 0 before real pour
+
+        with closing(self.store.connect()) as db:
+            # 16.2g dose must be restored and NOT lost to the 2.2s false start
+            self.assertEqual(overview(db)['pending_dose']['g'], 16.2)
+
+        # 3. Start real 150s brew 3 seconds later -> receives 16.2g automatically!
+        self.send(100, 500, 13000, boot='boot-bump')
+        self.send(150700, 27610, 163700, boot='boot-bump')
+        self.send(150700, 27610, 165500, boot='boot-bump')
+
+        brews = self.brews()
+        self.assertEqual(len(brews), 2)
+        real_brew, false_start = brews[0], brews[1]
+        self.assertTrue(false_start['practice'])
+        self.assertIsNone(false_start['dose_g'])
+        self.assertFalse(real_brew['practice'])
+        self.assertEqual(real_brew['dose_g'], 16.2)
+

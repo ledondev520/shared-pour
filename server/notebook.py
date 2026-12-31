@@ -31,6 +31,7 @@ DOSE_STABLE_MS = 1200
 DOSE_JITTER_CG = 40
 DOSE_MAX_FLOW_CGPS = 100
 DOSE_TTL_MS = 900_000
+PRACTICE_MIN_DURATION_MS = 15000
 
 TASTE_FEEDBACK_LABELS = {
     '': '',
@@ -451,6 +452,21 @@ def index_samples(db):
         if bid and bid not in finished_ids:
             finished_ids.append(bid)
 
+    def release_or_restore_auto_dose(st, bid):
+        saved = st.pop('auto_dose', None)
+        if not saved or not bid:
+            return
+        row = db.execute('SELECT duration_ms, final_cg, dose_g FROM brews WHERE id=?', (bid,)).fetchone()
+        if not row:
+            return
+        if row['duration_ms'] < PRACTICE_MIN_DURATION_MS or (row['final_cg'] or 0) <= 0:
+            trk = st.setdefault('dose_trk', {})
+            cur_pend = trk.get('pending')
+            if not cur_pend or int(cur_pend.get('at_ms') or 0) < int(saved.get('at_ms') or 0):
+                trk['pending'] = saved
+            if row['dose_g'] is not None and abs(float(row['dose_g']) - float(saved['g'])) < 1e-6:
+                db.execute('UPDATE brews SET dose_g=NULL WHERE id=?', (bid,))
+
     for r in db.execute('SELECT rowid AS sample_id,* FROM samples WHERE rowid>? ORDER BY rowid', (cursor,)).fetchall():
         cursor = r['sample_id']
         if r['kind'] == 'weight':
@@ -476,6 +492,7 @@ def index_samples(db):
                     mark_finished(s['brew'])
                 else:
                     db.execute("UPDATE brews SET status='interrupted',has_gap=1 WHERE id=? AND status='running'", (s['brew'],))
+                release_or_restore_auto_dose(s, s['brew'])
             kept_pend = get_pending_dose(s, r['received_ms'])
             s = {'dose_trk': {'pending': kept_pend}} if kept_pend else {}
         previous = s.get('timer')
@@ -492,6 +509,7 @@ def index_samples(db):
                 else:
                     if db.execute("UPDATE brews SET status='finished' WHERE id=? AND status='running'", (active,)).rowcount:
                         mark_finished(active)
+            release_or_restore_auto_dose(s, active)
             active = None
             locked = False
             s.pop('peak_w', None)
@@ -520,11 +538,16 @@ def index_samples(db):
             active_bean = db.execute('SELECT id, name FROM beans WHERE space_id=0 AND active=1 ORDER BY updated_ms DESC LIMIT 1').fetchone()
             bean_id = active_bean['id'] if active_bean else None
             bean_name = active_bean['name'] if active_bean else ''
+            pending_snapshot = get_pending_dose(s, r['received_ms'])
             auto_dose = consume_pending_dose(s, r['received_ms'])
             active = db.execute(
                 'INSERT INTO brews(device_id,started_ms,last_received_ms,partial,bean_id,bean,dose_g) VALUES (?,?,?,?,?,?,?)',
                 (device, stamp - timer, r['received_ms'], int(partial), bean_id, bean_name, auto_dose),
             ).lastrowid
+            if pending_snapshot and auto_dose is not None:
+                s['auto_dose'] = dict(pending_snapshot)
+            else:
+                s.pop('auto_dose', None)
             s.pop('peak_w', None)
             s.pop('drop_since', None)
             if previous == 0 and s.get('sample_id') and not reset:
@@ -540,6 +563,7 @@ def index_samples(db):
                                (timer, r['weight_cg'], r['weight_cg'], r['received_ms'], active))
                     settle_brew_liftoff(db, active)
                     mark_finished(active)
+                    release_or_restore_auto_dose(s, active)
                     frozen_idle = True
                 else:
                     prev_upd = pending_running.get(active)
@@ -559,6 +583,7 @@ def index_samples(db):
                             flush_running(active)
                             if settle_brew_liftoff(db, active):
                                 mark_finished(active)
+                                release_or_restore_auto_dose(s, active)
                                 locked = True
                     else:
                         s.pop('drop_since', None)
@@ -568,6 +593,7 @@ def index_samples(db):
                     mark_finished(active)
                 elif db.execute("UPDATE brews SET status='finished' WHERE id=? AND status='running'", (active,)).rowcount:
                     mark_finished(active)
+                release_or_restore_auto_dose(s, active)
                 frozen_idle = True
         elif previous == timer and timer and timer > 0 and r['uptime_ms'] - s.get('uptime', r['uptime_ms']) >= 1500:
             frozen_idle = True
@@ -617,7 +643,7 @@ def public_brew(row, comment_count=0, ai_status=None, ver=None):
         b[key] = bool(b.get(key, 0))
     if b['status'] == 'running' and time.time() * 1000 - b['last_received_ms'] > 30000:
         b['status'] = 'interrupted'
-    b['practice'] = b['duration_ms'] < 15000 or (b['final_cg'] or 0) <= 0
+    b['practice'] = b['duration_ms'] < PRACTICE_MIN_DURATION_MS or (b['final_cg'] or 0) <= 0
     b['comment_count'] = int(comment_count)
     b['ai_status'] = ai_status
     if ver is not None:

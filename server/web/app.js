@@ -1383,12 +1383,23 @@ $('like').addEventListener('click', async () => {
   }
 });
 
-window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => {
+  if (typeof _pageUnloading !== 'undefined') _pageUnloading = true;
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+window.addEventListener('pagehide', () => {
+  if (typeof _pageUnloading !== 'undefined') _pageUnloading = true;
+  pause();
+  abortActivePoll();
+  clearTimeout(pollTimer);
+});
 window.addEventListener('online', () => {
+  if (typeof _pageUnloading !== 'undefined') _pageUnloading = false;
   if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
   if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
 });
 window.addEventListener('pageshow', e => {
+  if (typeof _pageUnloading !== 'undefined') _pageUnloading = false;
   if (e.persisted || (Date.now() - lastPollAt) > 2500) {
     if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
     if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
@@ -1400,6 +1411,7 @@ window.addEventListener('focus', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { pause(); abortActivePoll(); clearTimeout(pollTimer); }
   else {
+    if (typeof _pageUnloading !== 'undefined') _pageUnloading = false;
     if (dirty && current && !current._partial) { _paramRetryAttempt = 0; saveCurrentBrewParams(true); }
     if (typeof wakeAndSync === 'function') wakeAndSync({forceAbort: true});
     else if (isLiveMode() || (Date.now() - lastPollAt) > 3000) syncState({wait: 0});
